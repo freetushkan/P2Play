@@ -23,7 +23,7 @@ namespace p2p {
 
     namespace {
         constexpr size_t kMaxHead = 32 * 1024;
-        constexpr size_t kMaxBody = 16 * 1024 * 1024;  // a .torrent upload
+        constexpr size_t kMaxBody = HttpServer::kDefaultMaxRequestBodyBytes;  // default for ordinary API routes
 
         std::string lower(std::string s) {
             std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -184,8 +184,9 @@ namespace p2p {
         stop();
     }
 
-    bool HttpServer::start(uint16_t port, Handler handler, bool loopbackOnly) {
+    bool HttpServer::start(uint16_t port, Handler handler, bool loopbackOnly, BodyLimit bodyLimit) {
         m_handler = std::move(handler);
+        m_bodyLimit = std::move(bodyLimit);
         m_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (m_fd < 0) {
             return false;
@@ -244,6 +245,7 @@ namespace p2p {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         m_handler = {};
+        m_bodyLimit = {};
         m_port = 0;
     }
 
@@ -305,7 +307,8 @@ namespace p2p {
             response.text(400, "bad request\n");
         } else {
             size_t length = static_cast<size_t>(strtoull(request.header("content-length").c_str(), nullptr, 10));
-            if (length > kMaxBody) {
+            const size_t maxBody = m_bodyLimit ? m_bodyLimit(request) : kMaxBody;
+            if (length > maxBody) {
                 response.text(413, "too large\n");
             } else {
                 request.body = data.substr(headEnd + 4);

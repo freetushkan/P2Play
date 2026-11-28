@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import urllib.parse
@@ -25,11 +26,47 @@ spec.loader.exec_module(ct)
 check = ct.check
 
 
-def call(path, body=None, method=None, raw=None):
+def rejected_from_headers(path, content_length, token=None):
+    parsed = urllib.parse.urlsplit(ct.BASE)
+    headers = [
+        f"POST {path} HTTP/1.1",
+        f"Host: {parsed.netloc}",
+        f"Content-Length: {content_length}",
+        "Content-Type: application/x-ndjson",
+        "Connection: close",
+    ]
+    if token:
+        headers.append("Authorization: Bearer " + token)
+    with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as conn:
+        conn.settimeout(5)
+        conn.sendall(("\r\n".join(headers) + "\r\n\r\n").encode("ascii"))
+        response = conn.recv(1024)
+    return response.split(b"\r\n", 1)[0].endswith(b"413 Payload Too Large")
+
+
+def large_replacement_body():
+    marker = "x" * 480
+    base = {"title": "Large upload probe", "tags": [marker] * 64, "trackers": [marker] * 64}
+    sample = json.dumps({"ih": "0" * 40, **base}, separators=(",", ":")).encode("utf-8")
+    check(len(sample) < 64 * 1024, "large replacement fixture respects the per-record limit")
+    count = (16 * 1024 * 1024 // (len(sample) + 1)) + 1
+    body = b"".join(
+        (json.dumps({"ih": f"{i + 1:040x}", **base}, separators=(",", ":")) + "\n").encode("utf-8")
+        for i in range(count)
+    )
+    check(16 * 1024 * 1024 < len(body) <= 256 * 1024 * 1024,
+          "large replacement fixture is above the default cap and within the catalog cap")
+    return body, count
+
+
+def call(path, body=None, method=None, raw=None, content_type=None):
+
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
     url = ct.BASE + urllib.parse.quote(path, safe="/?=&,%")
     req = urllib.request.Request(url, data=data, method=method or ("POST" if data is not None else "GET"))
     req.add_header("Authorization", "Bearer " + ct.OWNER_TOKEN)
+    if content_type:
+        req.add_header("Content-Type", content_type)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, json.loads(r.read() or b"null")
@@ -64,6 +101,16 @@ def main():
         status, out = call("/api/v1/publish", {"name": "Test 0 list", "description": "for the test"})
         pk = out.get("pubkey", "")
         check(status == 201 and len(pk) == 64 and os.path.exists(os.path.join(a, "keys", pk + ".seed")), "a list made, its key kept")
+        too_large = 16 * 1024 * 1024 + 1
+        check(rejected_from_headers("/api/v1/auth/login", too_large),
+              "ordinary unauthenticated API routes retain the 16 MiB request cap")
+        check(rejected_from_headers(f"/api/v1/publish/{pk}/replace", too_large),
+              "unauthenticated catalog replacement does not receive an elevated body cap")
+        unknown_key = "f" * 64
+        check(rejected_from_headers(f"/api/v1/publish/{unknown_key}/replace", too_large, ct.OWNER_TOKEN),
+              "a non-owned catalog key does not receive an elevated body cap")
+        check(rejected_from_headers(f"/api/v1/publish/{pk}/release", too_large, ct.OWNER_TOKEN),
+              "other authorized publish routes retain the 16 MiB request cap")
         status, child = call("/api/v1/publish", {"name": "Child 0 list"})
         child_pk = child.get("pubkey", "")
         status, meta = call("/api/v1/publish", {"name": "Meta list", "type": "meta"})
@@ -127,11 +174,20 @@ def main():
         src = os.path.join(root, "published-v3")
         shutil.copytree(os.path.join(a, "lists", pk), src)
 
+        large_body, large_count = large_replacement_body()
+        status, out = call(f"/api/v1/publish/{pk}/replace", raw=large_body,
+                           content_type="application/x-ndjson")
+        check(status == 200 and out["seq"] == 4 and out["records"] == large_count
+              and out["input_records"] == large_count,
+              "authorized full replacement accepts a catalog larger than the default 16 MiB HTTP cap")
+        check(call(f"/api/v1/publish/{pk}/status")[1]["seq"] == 4,
+              "large replacement is committed under the existing list key")
+
         status, out = call(f"/api/v1/publish/{pk}/replace", raw=b"")
-        check(status == 200 and out["seq"] == 4 and out["records"] == 0
+        check(status == 200 and out["seq"] == 5 and out["records"] == 0
               and out["input_records"] == 0
-              and call("/api/v1/catalog/search?q=curated")[1]["results"] == [],
-              "empty replacement clears the catalog")
+              and call("/api/v1/catalog/search?q=large")[1]["results"] == [],
+              "empty replacement clears the catalog after a large upload")
 
         ct.stop_daemon(proc)
         proc = None

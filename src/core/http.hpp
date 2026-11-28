@@ -5,6 +5,7 @@
 // (Lampa calls the server from a browser page).
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -69,11 +70,14 @@ namespace p2p {
     class HttpServer {
     public:
         using Handler = std::function<void(const HttpRequest &, HttpResponse &)>;
+        using BodyLimit = std::function<size_t(const HttpRequest &)>;
+        static constexpr size_t kDefaultMaxRequestBodyBytes = 16u * 1024u * 1024u;
 
         ~HttpServer();
 
-        // port 0: any free one (port() tells which)
-        bool start(uint16_t port, Handler handler, bool loopbackOnly = false);
+        // port 0: any free one (port() tells which). The optional policy can raise
+        // the body limit for a narrowly matched, authenticated upload route.
+        bool start(uint16_t port, Handler handler, bool loopbackOnly = false, BodyLimit bodyLimit = {});
 
         // Stop the listener without terminating already accepted connections.
         void stopAccepting();
@@ -98,6 +102,7 @@ namespace p2p {
         int m_fd = -1;
         uint16_t m_port = 0;
         Handler m_handler;
+        BodyLimit m_bodyLimit;
         std::thread m_thread;
         std::atomic<bool> m_running{false};
         std::atomic<int> m_connections{0};

@@ -41,6 +41,41 @@ namespace p2p {
     namespace {
 
 
+        size_t requestBodyLimit(const HttpRequest &request, const std::string &httpPrefix,
+                                const Auth &auth, const Mesh &mesh) {
+            const size_t defaultLimit = HttpServer::kDefaultMaxRequestBodyBytes;
+            if (request.method != "POST") return defaultLimit;
+            if (request.header("content-type").rfind("application/x-ndjson", 0) != 0) return defaultLimit;
+
+            std::string path = request.path;
+            if (!httpPrefix.empty()) {
+                if (path.rfind(httpPrefix + "/", 0) != 0) return defaultLimit;
+                path.erase(0, httpPrefix.size());
+            }
+
+            static const std::string routePrefix = "/api/v1/publish/";
+            static const std::string routeSuffix = "/replace";
+            if (path.size() != routePrefix.size() + 64 + routeSuffix.size() ||
+                path.compare(0, routePrefix.size(), routePrefix) != 0 ||
+                path.compare(routePrefix.size() + 64, routeSuffix.size(), routeSuffix) != 0) {
+                return defaultLimit;
+            }
+
+            const User user = auth.byToken(request);
+            if (!user.valid() || user.rank < 50) return defaultLimit;
+
+            const std::string pubkey = path.substr(routePrefix.size(), 64);
+            if (!std::all_of(pubkey.begin(), pubkey.end(), [](unsigned char ch) {
+                    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+                })) {
+                return defaultLimit;
+            }
+
+            MeshList list;
+            if (!mesh.list(pubkey, list) || !list.own || list.meta) return defaultLimit;
+            return Mesh::kMaxVersionTextBytes;
+        }
+
         bool normalizeHttpPrefix(std::string &prefix) {
             if (prefix.empty()) return true;
             if (prefix.front() != '/') prefix.insert(prefix.begin(), '/');
@@ -485,7 +520,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
         m_idleThread = std::thread(&Core::idleLoop, this);
 
         if (!m_http.start(m_config.httpPort, [this](const HttpRequest &req, HttpResponse &res) { handle(req, res); },
-                          m_config.httpLoopbackOnly)) {
+                          m_config.httpLoopbackOnly,
+                          [this](const HttpRequest &req) {
+                              return requestBodyLimit(req, m_config.httpPrefix, m_auth, m_mesh);
+                          })) {
             log("[Web] cannot listen on port %d", m_config.httpPort);
             stop();
             return false;
