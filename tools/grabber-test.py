@@ -238,7 +238,6 @@ class GrabberTests(unittest.TestCase):
         example = json.loads((Path(__file__).parent / "grabber-profile.example.json").read_text())
         csv = example["sources"][0]
         csv.update(enabled=True, path=str(self.csv_path))
-        csv.pop("repo")
         self.csv_path.write_text("infohash,name,size_bytes\n" + "a" * 40 +
             ",[SubsPlease] Example 1080p AAC.mkv,100\n" + "b" * 40 +
             ",Film x264 AAC,200\n" + "c" * 40 + ",Album FLAC,300\n")
@@ -250,7 +249,7 @@ class GrabberTests(unittest.TestCase):
         report = inventory()
         source = report["sources"][csv["id"]]
         groups = {c["name"]: c for c in source["category_group_summary"]["groups"]}
-        self.assertEqual({k: v["records"] for k, v in groups.items()}, {"Anime": 1, "Video": 1, "Music": 1})
+        self.assertEqual({k: v["records"] for k, v in groups.items()}, {"Anime": 1, "Movie": 1, "Music": 1})
         self.assertTrue(all(v["catalog_ndjson_bytes"] > 0 and v["catalog_zlib_estimate_bytes"] > 0 for v in groups.values()))
         self.assertTrue(all(v["forum_count"] is None for v in groups.values()))
         csv["enabled"] = False
@@ -1202,6 +1201,35 @@ class GrabberTests(unittest.TestCase):
         ], {})
         self.assertIn("same-priority live/tombstone conflict", conflict)
 
+    def test_publish_lists_prepares_local_snapshots_without_inventory(self):
+        tools = Path(__file__).resolve().parent
+        work = self.root / "publish"
+        data = self.root / "inputs"
+        data.mkdir()
+        (data / "torrents.csv").write_text(
+            "infohash,name,size_bytes,seeders\n" + "1" * 40 + ",Album FLAC,123,\n"
+            + "2" * 40 + ",Album MP3,456,0\n", encoding="utf-8")
+        self.rutor_json[0].update(IMDBID="tt0133093", KPID=301)
+        self.write_rutor()
+        (data / "rutor.ls").write_bytes(self.rutor_path.read_bytes())
+        command = [str(tools / "publish-lists.sh"), "prepare", "--work-dir", str(work),
+                   "--profile", str(tools / "grabber-profile.example.json"),
+                   "--local-dir", str(data)]
+        subprocess.run(command + ["torrents-csv-data", "--keep", "tags", "--skip-zero-seeds"],
+                       check=True, capture_output=True, text=True)
+        rows = self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")
+        self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["Music"]}])
+        subprocess.run(command + ["rutor", "--drop", "trackers", "--movie-ids"],
+                       check=True, capture_output=True, text=True)
+        rows = self.read_rows(work / "rutor" / "catalog.ndjson")
+        enriched = next(row for row in rows if row["ih"] == "c" * 40)
+        self.assertNotIn("trackers", enriched)
+        self.assertTrue({"imdb:tt0133093", "kp:301"}.issubset(enriched["tags"]))
+        failed = subprocess.run(command + ["rutracker"], capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("rutracker*.xml", failed.stderr)
+        self.assertFalse((work / "rutracker" / "ready.json").exists())
+
     def test_checked_in_example_profile_validates(self):
         profile_path = Path(__file__).resolve().parent / "grabber-profile.example.json"
         config = g._load_config(profile_path)
@@ -1210,7 +1238,9 @@ class GrabberTests(unittest.TestCase):
         self.assertTrue({"csv", "torrents-csv-data", "rutor", "rutracker",
                          "torznab", "jackett-torznab", "rss", "template"}.issubset(
                              ga.SOURCE_ADAPTERS))
-        self.assertTrue(all(source.get("enabled") is False for source in config["sources"]))
+        self.assertEqual({s["id"] for s in config["sources"] if s["enabled"]},
+                         {"torrents-csv-data", "rutor", "rutracker"})
+        self.assertTrue(all("path" not in s for s in config["sources"]))
 
     def test_local_source_paths_override_network_and_git(self):
         from unittest.mock import patch

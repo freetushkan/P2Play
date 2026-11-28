@@ -40,8 +40,9 @@ not change signed MediaMesh records or automatically publish/split catalogs.
 
 The current implementation is `tools/grabber.py` plus the standard-library module
 `tools/grabber_lib.py`. It uses JSON profile version 1 and local SQLite state.
-The example profile is `tools/grabber-profile.example.json`; sources are disabled
-by default and must be explicitly enabled/configured by the operator.
+The default catalog profile is `tools/grabber-profile.example.json`. It enables
+Rutor and CSV over HTTPS and expects a local RuTracker dump. See
+[the two-step publishing guide](publish-lists.md) for local inputs and field selection.
 
 Implemented adapters in this first slice:
 
