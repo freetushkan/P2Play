@@ -462,13 +462,18 @@ class GrabberTests(unittest.TestCase):
     def test_inventory_example_uses_conservative_csv_labels(self):
         profile = Path(__file__).resolve().parent / "profiles/catalog-inventory.example.json"
         csv_source, rutor, rutracker = g._load_config(profile)["sources"][:3]
-        groups = g._compile_inventory_title_groups(csv_source)
-        for title, expected in {"Film 2160p.mkv": "MovieUHD", "Film x264 AAC": "Movie",
-                                "Album.FLAC": "MusicLossless", "Album.mp3": "MusicLossy",
-                                "Album.flac + album.mp3": "MusicMixed", "Album.m4a": "MusicUnknown",
-                                "Album 4K.flac": "MusicLossless"}.items():
-            self.assertEqual(next((name for name, patterns in groups.items()
-                                   if any(pattern.search(title) for pattern in patterns)), None), expected)
+        default_csv = g._load_config(profile.parents[1] / "grabber-profile.example.json")["sources"][0]
+        for source in (csv_source, default_csv):
+            groups = g._compile_inventory_title_groups(source)
+            self.assertEqual(list(groups), ["Anime", "MovieUHD", "Movie", "Music"])
+            self.assertEqual(source["inventory_shard_map"]["Music"], "music")
+            for title, expected in {"[SubsPlease] Show 2160p.mkv": "Anime",
+                                    "Film 2160p.mkv": "MovieUHD", "Film x264 AAC": "Movie",
+                                    "Album.FLAC": "Music", "Album.mp3": "Music", "Track.mp2": "Music",
+                                    "Album.flac + album.mp3": "Music", "Album.m4a": "Music",
+                                    "Album 4K.flac": "Music"}.items():
+                self.assertEqual(next((name for name, patterns in groups.items()
+                                       if any(pattern.search(title) for pattern in patterns)), None), expected)
         mapping = rutor["inventory_shard_map"]
         self.assertEqual(mapping["CartoonMovie"], mapping["CartoonSeries"])
         self.assertEqual(mapping["DocMovie"], mapping["DocSeries"])
@@ -1201,6 +1206,29 @@ class GrabberTests(unittest.TestCase):
         ], {})
         self.assertIn("same-priority live/tombstone conflict", conflict)
 
+    def test_publish_lists_rutracker_partitions_forums_before_export(self):
+        import publish_lists as wrapper
+
+        with wrapper.DEFAULT_PROFILE.open(encoding="utf-8") as profile:
+            source = next(s for s in json.load(profile)["sources"] if s["id"] == "rutracker")
+        all_forums = {str(forum) for forum in source["forum_include_ids"]}
+        selected = set()
+        for target in wrapper.RUTRACKER_GROUPS:
+            config = dict(source)
+            wrapper.restrict_rutracker(config, target)
+            forums = set(config["forum_include_ids"])
+            self.assertTrue(forums)
+            self.assertFalse(selected & forums)
+            selected |= forums
+        self.assertEqual(selected, all_forums)
+
+        video_id = source["category_groups"]["Movie"][0]
+        config = dict(source, forum_include_ids=[video_id])
+        wrapper.restrict_rutracker(config, "rutracker-video")
+        self.assertEqual(config["forum_include_ids"], [str(video_id)])
+        with self.assertRaisesRegex(ValueError, "не осталось форумов"):
+            wrapper.restrict_rutracker(config, "rutracker-music-lossy")
+
     def test_publish_lists_prepares_local_snapshots_without_inventory(self):
         tools = Path(__file__).resolve().parent
         work = self.root / "publish"
@@ -1228,7 +1256,7 @@ class GrabberTests(unittest.TestCase):
         failed = subprocess.run(command + ["rutracker"], capture_output=True, text=True)
         self.assertEqual(failed.returncode, 1)
         self.assertIn("rutracker*.xml", failed.stderr)
-        self.assertFalse((work / "rutracker" / "ready.json").exists())
+        self.assertFalse((work / "rutracker-video" / "ready.json").exists())
 
     def test_checked_in_example_profile_validates(self):
         profile_path = Path(__file__).resolve().parent / "grabber-profile.example.json"

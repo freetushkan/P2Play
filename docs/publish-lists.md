@@ -13,6 +13,21 @@ tools/publish-lists.sh publish
 
 Чтобы обработать один список, добавь после подкоманды `rutor`, `torrents-csv-data` или `rutracker`. Собственный профиль можно передать через `--profile` в обе команды. Если указан `--work-dir`, используй одну папку в обеих командах.
 
+### RuTracker: видео и две части музыки
+
+`rutracker` теперь выбирает три независимых списка. Один и тот же локальный дамп читается отдельно для каждой части; форумы отбираются до нормализации и экспорта. Используются `category_groups` и пересечение с `forum_include_ids` из профиля. Разметка шардов сохраняется.
+
+```bash
+tools/publish-lists.sh prepare rutracker --local-dir "$HOME/snapshots"
+tools/publish-lists.sh publish rutracker
+```
+
+Можно подготовить и выпустить одну часть, заменив `rutracker` на `rutracker-video`, `rutracker-music-lossless-plus` или `rutracker-music-lossy`. Каждая часть сохраняет собственный ключ. Старый единый список и его `work/publish/rutracker/` скрипт не меняет. `--skip-zero-seeds` на RuTracker не действует.
+
+По замеру inventory: видео — 408 471 записей / 178,32 MiB несжатого NDJSON; музыка без потерь и прочее — 399 125 / 139,82 MiB; музыка с потерями — 383 602 / 130,42 MiB. Вместе музыка занимает около 270,24 MiB, выше лимита 256 MiB. Это оценки по снимку со статусом `degraded`, не размеры готового экспорта.
+
+### Поля публикации
+
 ```bash
 # Убрать поля из белого списка профиля:
 tools/publish-lists.sh prepare rutor --local-dir "$HOME/snapshots" --drop size,files --movie-ids

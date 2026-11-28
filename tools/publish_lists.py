@@ -17,7 +17,44 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 DEFAULT_PROFILE = TOOLS / 'grabber-profile.example.json'
-NAMES = {'rutor': 'Rutor', 'torrents-csv-data': 'Torrents CSV', 'rutracker': 'RuTracker'}
+RUTRACKER_GROUPS = {
+    'rutracker-video': {'Series', 'CartoonMovie', 'CartoonSeries', 'Anime', 'DocMovie', 'DocSeries', 'TVShow', 'Movie'},
+    'rutracker-music-lossless-plus': {'MusicLossless', 'MusicHiResReview', 'MusicMixed', 'MusicUnknown'},
+    'rutracker-music-lossy': {'MusicLossy'},
+}
+NAMES = {'rutor': 'Rutor', 'torrents-csv-data': 'Torrents CSV',
+         'rutracker-video': 'RuTracker — Video',
+         'rutracker-music-lossless-plus': 'RuTracker — Lossless and other music',
+         'rutracker-music-lossy': 'RuTracker — Lossy music'}
+
+
+def restrict_rutracker(source, target):
+    groups = source.get('category_groups', {})
+    if not isinstance(groups, dict):
+        raise ValueError('RuTracker: category_groups должен быть объектом.')
+    configured = source.get('forum_include_ids', [])
+    if not isinstance(configured, list) or any(not re.fullmatch(r'[0-9]+', str(value)) for value in configured):
+        raise ValueError('RuTracker: forum_include_ids должен быть массивом ID форумов.')
+    allowed = {str(value) for value in configured}
+    owners = {}
+    for name, ids in groups.items():
+        if not isinstance(ids, list) or any(not re.fullmatch(r'[0-9]+', str(value)) for value in ids):
+            raise ValueError(f'RuTracker: неверные ID форумов в группе {name}.')
+        for value in ids:
+            forum = str(value)
+            if forum in owners and owners[forum] != name:
+                raise ValueError(f'RuTracker: форум {forum} входит в несколько групп.')
+            owners[forum] = name
+    covered = set().union(*RUTRACKER_GROUPS.values())
+    unknown = {name for forum, name in owners.items() if (not allowed or forum in allowed) and name not in covered}
+    if unknown or allowed - owners.keys():
+        raise ValueError('RuTracker: профиль содержит форумы вне групп публикации. Проверь category_groups и forum_include_ids.')
+    selected = sorted(forum for forum, name in owners.items()
+                      if name in RUTRACKER_GROUPS[target] and (not allowed or forum in allowed))
+    if not selected:
+        raise ValueError(f'RuTracker: для {target} не осталось форумов в профиле.')
+    source['forum_include_ids'] = selected
+
 REQUIRED = {'ih', 'title', 'shard'}
 sys.path.insert(0, str(TOOLS))
 import grabber_lib as g
@@ -25,12 +62,13 @@ import p2play_publisher as p
 
 
 def parser():
-    cli = argparse.ArgumentParser(prog='publish-lists.sh', description='Подготовка и публикация трёх списков P2Play.')
+    cli = argparse.ArgumentParser(prog='publish-lists.sh', description='Подготовка и публикация списков P2Play.')
     sub = cli.add_subparsers(dest='action', required=True)
     for action, help_text in [('prepare', 'собрать каталоги, ничего не публикуя'),
                               ('publish', 'выпустить готовые каталоги с подтверждением')]:
         cmd = sub.add_parser(action, help=help_text)
-        cmd.add_argument('source', nargs='?', choices=NAMES, help='по умолчанию: все три')
+        cmd.add_argument('source', nargs='?', choices=[*NAMES, 'rutracker'],
+                         help='rutracker: все части RuTracker; без аргумента: все списки')
         cmd.add_argument('--profile', type=Path, default=Path(os.getenv('P2PLAY_PROFILE', str(DEFAULT_PROFILE))),
                          help='JSON-профиль (по умолчанию: встроенный)')
         cmd.add_argument('--work-dir', type=Path, help='папка для подготовленных файлов и ключей')
@@ -123,10 +161,13 @@ def prepare(sid, folder, profile, args):
     ready = folder / 'ready.json'
     ready.unlink(missing_ok=True)
     cfg = load(profile)
-    sources = [s for s in cfg['sources'] if s['id'] == sid]
+    source_id = 'rutracker' if sid in RUTRACKER_GROUPS else sid
+    sources = [s for s in cfg['sources'] if s['id'] == source_id]
     if len(sources) != 1:
-        raise ValueError(f'В профиле ожидается один блок {sid}.')
+        raise ValueError(f'В профиле ожидается один блок {source_id}.')
     source = sources[0]
+    if sid in RUTRACKER_GROUPS:
+        restrict_rutracker(source, sid)
     source['enabled'] = True
     cfg['sources'] = sources
     pub = cfg.setdefault('publisher', {})
@@ -134,8 +175,8 @@ def prepare(sid, folder, profile, args):
     if args.movie_ids and sid == 'rutor' and 'tags' not in whitelist:
         raise ValueError('--movie-ids требует поле tags.')
     if args.local_dir:
-        source['path'] = str(local_file(args.local_dir.resolve(), sid))
-    elif sid == 'rutracker' and not source.get('path'):
+        source['path'] = str(local_file(args.local_dir.resolve(), source_id))
+    elif source_id == 'rutracker' and not source.get('path'):
         raise ValueError('Для RuTracker задай --local-dir или path в профиле.')
     for key in ('path', 'repo'):
         if source.get(key):
@@ -162,7 +203,7 @@ def prepare(sid, folder, profile, args):
             if code:
                 raise ValueError('Граббер остановился. Если превышен лимит (1 млн записей / 256 MiB), сузь источник в профиле.')
             report = load(folder / 'run.json')
-            result = report.get('sources', {}).get(sid, {})
+            result = report.get('sources', {}).get(source_id, {})
             if result.get('status') != 'success' or not report.get('counts', {}).get('full'):
                 raise ValueError(f"Нет готового каталога: {result.get('reason') or result.get('status')}. См. run.json.")
             groups = g._compile_inventory_title_groups(source) if sid == 'torrents-csv-data' else {}
@@ -284,7 +325,8 @@ def main():
     args = parser().parse_args()
     os.umask(0o077)
     profile = args.profile.expanduser().resolve()
-    selected = [args.source] if args.source else list(NAMES)
+    selected = list(RUTRACKER_GROUPS) if args.source == 'rutracker' else (
+        [args.source] if args.source else list(NAMES))
     if not profile.is_file():
         raise ValueError(f'Нет профиля: {profile}')
     root = args.work_dir or (Path.cwd() / 'work' / 'publish' if profile == DEFAULT_PROFILE
