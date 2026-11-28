@@ -802,6 +802,20 @@ def browser():
         page.click("#search-form button")
         page.wait_for_selector("#results .row")
         check("Ёжик" in page.inner_text("#results"), "found in Cyrillic, ё as е")
+        check("Files:" not in page.inner_text("#results .catalog-meta"),
+              "catalog search omits an unknown file count")
+        check("List: UI list" in page.inner_text("#results .catalog-sources") and
+              "Shard: default" in page.inner_text("#results .catalog-sources"),
+              "search shows the list name and the merged record shard")
+        page.select_option("#language-select", "ru")
+        check(wait_text(page, "#results .catalog-sources", "Шард: default") and
+              "Список: UI list" in page.inner_text("#results .catalog-sources"),
+              "existing catalog results are relabeled in Russian")
+        wait_idle(page)
+        page.select_option("#language-select", "en")
+        check(wait_text(page, "#results .catalog-sources", "Shard: default"),
+              "English catalog labels can be restored")
+        wait_idle(page)
         page.click("#results .row button")
         page.wait_for_selector("#results .row button:disabled")
         check(any(t["hash"] == ih for t in call("/api/v1/torrents")["torrents"]), "added: in the owner's library")
@@ -814,6 +828,10 @@ def browser():
         page.fill("#add-query", "ежик")
         page.click("#add-search-form button[type=submit]")
         check(wait_text(page, "#add-search-results", "Ёжик"), "catalog search is available inside the add dialog")
+        check("List: UI list" in page.inner_text("#add-search-results .catalog-sources") and
+              "Shard: default" in page.inner_text("#add-search-results .catalog-sources") and
+              "Files:" not in page.inner_text("#add-search-results .catalog-meta"),
+              "the add dialog uses the same catalog metadata presentation")
         page.click("#add-search-results .row button")
         check(page.locator("#add-modal").is_visible() and page.locator("#add-form-panel").is_visible(),
               "selecting a catalog result returns to the parent add dialog")

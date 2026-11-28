@@ -131,6 +131,11 @@ and P2Play's `android/app` / `ci/android-apk.sh`.
 | Change daemon URL/token | Plugin-private BoltDB settings | rank 50+ |
 | Add release | Server-side record lookup, then `ts.torrent.add` | rank 10+, own library |
 
+Search forwards the existing list keys and, when present, the validated `shard`
+from the daemon response. The UI resolves names through Subscribed lists. The
+shard describes the merged record; it is not a per-list shard mapping. No catalog
+format change is required.
+
 The daemon token defines the plugin's daemon-side access, not the Silo user's
 individual daemon identity. All Silo members rank 10+ share that daemon's catalog
 view. Subscribe requires the daemon token to have admin rights; Silo additionally

@@ -141,7 +141,11 @@
         var limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
         var data = daemon("get", "/api/v1/catalog/search?q=" + encodeURIComponent(q) + "&tag=" + encodeURIComponent(tag) + "&limit=" + limit);
         if (!Array.isArray(data.results)) fail(502, "Invalid daemon search response.");
-        res.json({ results: data.results.slice(0, limit).map(publicRecord) });
+        res.json({ results: data.results.slice(0, limit).map(function (r) {
+            var result = publicRecord(r);
+            if (typeof r.shard === "string" && /^[a-z0-9_-]{1,64}$/.test(r.shard)) result.shard = r.shard;
+            return result;
+        }) });
     });
     route("get", "/api/record", 10, function (req, res) { res.json(publicRecord(record(text(req.query.hash, 64)))); });
     route("get", "/api/lists", 10, function (req, res) { res.json(publicLists(daemon("get", "/api/v1/lists"))); });

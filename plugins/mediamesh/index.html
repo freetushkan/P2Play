@@ -17,7 +17,7 @@
       <button type="button" data-view="search" id="search-tab"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>Search torrents</button>
     </nav>
     <div class="top-actions">
-      <button id="add-open" type="button" class="primary core-only" hidden><span aria-hidden="true">＋</span> Add torrent</button>
+      <button id="add-open" type="button" class="primary core-only" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"></path></svg>Add torrent</button>
       <label class="language-switch" aria-label="Interface language">
         <span class="sr-only">Language</span>
         <select id="language-select" aria-label="Language"><option value="en">EN</option><option value="ru">RU</option></select>
@@ -34,8 +34,10 @@
       <div id="account-menu-wrap" class="account-menu-wrap" hidden>
         <button id="account-menu-trigger" class="account-trigger" type="button" aria-haspopup="true" aria-expanded="false">
           <svg class="account-avatar button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a8 8 0 0 1 16 0v2"></path></svg>
-          <span id="identity-name" class="account-name"></span>
-          <span id="identity-role" class="account-role"></span>
+          <span class="account-copy">
+            <span id="identity-name" class="account-name"></span>
+            <span id="identity-role" class="account-role"></span>
+          </span>
         </button>
         <div id="account-popover" class="account-popover" hidden>
           <button id="logout" class="quiet" type="button">Log out</button>
@@ -55,13 +57,13 @@
     </section>
 
     <section id="search-view" aria-labelledby="search-heading" hidden>
-      <h2 id="search-heading">Search catalogs</h2>
+      <h2 id="search-heading" class="icon-heading"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 5 5"></path></svg>Search catalogs</h2>
       <form id="search-form" class="search-form">
         <label>Title<input id="query" type="search" maxlength="512" placeholder="Film, series or release name"></label>
         <label>Tag<input id="tag" maxlength="128" placeholder="Any tag"></label>
         <button type="submit"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>Search</button>
       </form>
-      <div id="results" class="rows"></div>
+      <div id="results" class="rows" aria-live="polite"></div>
     </section>
 
     <section id="library-view" class="core-only" hidden aria-labelledby="library-heading">
@@ -127,21 +129,21 @@
           <label class="wide">Or upload an image<input id="library-poster-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
           <p class="hint wide">JPEG, PNG, WebP or GIF · up to 2 MiB. A selected poster takes priority.</p>
           <div class="modal-actions wide">
-            <button type="button" id="add-search-open" class="secondary">Search catalogs</button>
+            <button type="button" id="add-search-open" class="secondary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 5 5"></path></svg>Search catalogs</button>
             <span class="spacer"></span>
             <button type="button" id="add-cancel" class="quiet">Cancel</button>
-            <button type="submit" class="primary">Add to library</button>
+            <button type="submit" class="primary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"></path></svg>Add to library</button>
           </div>
         </form>
       </div>
       <div id="add-search-panel" hidden>
-        <div class="modal-header search-modal-heading"><div><p class="eyebrow">CATALOG SEARCH</p><h3>Find a release</h3></div><button id="add-search-close" type="button" class="secondary">Back to add</button></div>
+        <div class="modal-header search-modal-heading"><div><p class="eyebrow">CATALOG SEARCH</p><h3>Find a release</h3></div><button id="add-search-close" type="button" class="secondary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 6-6 6 6 6m-6-6h16"></path></svg>Back to add</button></div>
         <form id="add-search-form" class="search-form compact-search">
           <label>Title<input id="add-query" type="search" maxlength="512" placeholder="Film, series or release name"></label>
           <label>Tag<input id="add-tag" maxlength="128" placeholder="Any tag"></label>
           <button type="submit" class="primary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>Search</button>
         </form>
-        <div id="add-search-results" class="rows"></div>
+        <div id="add-search-results" class="rows" aria-live="polite"></div>
         <div class="modal-actions"><span class="spacer"></span><button type="button" id="add-search-cancel" class="quiet">Cancel search</button></div>
       </div>
     </div>
