@@ -1,5 +1,10 @@
 #pragma once
 
+#ifndef P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY
+// Keep direct/non-CMake integrations compatible with the traditional Linux default.
+#define P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY 1
+#endif
+
 // The P2Play core: libtorrent session, library, streaming, native REST API and users.
 // Torrents are downloaded only around what is read (the readers' windows), as in
 // P2Play; with the RAM storage nothing else is kept.
@@ -68,7 +73,7 @@ namespace p2p {
         // UseDisk, which is the old unlimited mode. Chosen when a torrent is activated.
         bool diskCacheEnabled = false;
         int64_t diskCacheSize = 8LL << 30;
-        bool cacheListsInMemory = true; // MediaMesh records indexed in RAM (off: read from disk)
+        bool cacheListsInMemory = P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY != 0; // platform default; stored settings override
         // A torrent added without a poster (a magnet, a .torrent file, a torrs:// card without
         // one) gets the image found inside it; with none there, a frame of its video through
         // ffmpeg when that binary is present. Off: only posters given by the client.

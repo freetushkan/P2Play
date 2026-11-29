@@ -11,6 +11,15 @@ include(cmake/toolchain.cmake)
 
 project(p2play C CXX)
 
+# MediaMesh list RAM caching is a platform default, not a persisted override.
+# Linux has ample memory in the typical target profile; embedded/console targets
+# default to disk-backed lists to keep the resident footprint bounded.
+if (PLATFORM_LINUX)
+    add_compile_definitions(P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY=1)
+else ()
+    add_compile_definitions(P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY=0)
+endif ()
+
 set(VERSION_MAJOR "0")
 set(VERSION_MINOR "1")
 

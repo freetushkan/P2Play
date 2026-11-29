@@ -343,5 +343,6 @@
   "Files: ": "Файлы: ",
   "No lists subscribed.": "Нет подписанных списков.",
   "No public lists available.": "Нет общедоступных списков.",
-  "Library is empty. Add a magnet or .torrent file above.": "Библиотека пуста. Добавьте magnet или файл .torrent."
+  "Library is empty. Add a magnet or .torrent file above.": "Библиотека пуста. Добавьте magnet или файл .torrent.",
+  "Active torrent": "Активный торрент"
 }

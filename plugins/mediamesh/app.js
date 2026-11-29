@@ -58,6 +58,7 @@ function el(tag,value,cls){var n=document.createElement(tag);if(value!==undefine
 function buttonIcon(name){var paths={search:"M11 19a8 8 0 1 1 5.657-2.343L21 21",trash:"M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v7m6-7v7",play:"m8 5 12 7-12 7z",folder:"M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3z",copy:"M8 8V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3M5 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z",refresh:"M20 11a8 8 0 1 0 2 5M20 4v7h-7",plus:"M12 5v14m-7-7h14",user:"M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8",key:"M21 2l-2 2m-7.5 7.5a5 5 0 1 1-7.07 7.07 5 5 0 0 1 7.07-7.07zm0 0L17 6l3 3-2 2",check:"m5 12 4 4L19 6",rotate:"M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5",bolt:"m13 2-3 9h7l-6 11 2-9H6z",external:"M14 3h7v7m-1-6-9 9M5 5h5m-5 5v9h9v-5",shield:"M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"};var d=paths[name];if(!d)return null;var ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),p=document.createElementNS(ns,"path");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("class","button-icon");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");p.setAttribute("d",d);svg.append(p);return svg;}
 function button(label,fn,cls,icon){var b=el("button",label,cls);b.type="button";var icons={"Search":"search","Remove":"trash","Delete":"trash","Play":"play","Open":"external","Details / files":"folder","Copy stream link":"copy","Copy torrent stream link":"copy","Refresh":"refresh","Refresh files":"refresh","Reload":"refresh","Subscribe":"plus","Request refresh":"refresh","Add user":"user","Reset API token":"key","Reset password":"key","Reset progress":"rotate","Reset all progress":"rotate","Reset folder":"rotate","Mark all watched":"check","Mark all unviewed":"check","Mark folder watched":"check","Wake torrent":"bolt","Set role":"shield"};var name=icon||icons[label]||(label.indexOf(tr("Add to "))===0?"plus":"");var svg=buttonIcon(name);if(svg)b.insertBefore(svg,b.firstChild);b.addEventListener("click",function(){run(function(){return fn(b);});});return b;}
 function bytes(n){n=Number(n);if(!Number.isFinite(n)||n<0)return tr("Size unknown");if(n===0)return tr("0 B");var u=["B","KiB","MiB","GiB","TiB"],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++;}return n.toFixed(i?1:0)+" "+u[i];}
+function isActiveTorrent(item){var state=Number(item&&item.state);return Number.isInteger(state)&&state>=1&&state<=3;}
 function formatDuration(seconds){
  var value=Number(seconds);if(!Number.isFinite(value)||value<0)value=0;
  var total=Math.floor(value),hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60),secs=total%60,parts=[];
@@ -168,7 +169,14 @@ function renderLibrary(items){
   var title=el("h3",item.title||"Untitled torrent","torrent-title");title.tabIndex=0;title.setAttribute("role","button");title.title=tr("Click to edit");
   title.addEventListener("click",function(){editTorrentTitle(item,title);});
   title.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();editTorrentTitle(item,title);}});
-  copy.append(title,el("p",bytes(item.size)+" · "+tr("Files: ")+Number(item.file_count||0),"hint"));
+  var meta=el("p",undefined,"hint");
+  if(isActiveTorrent(item)){
+   var dot=el("span",undefined,"torrent-active-dot");
+   dot.setAttribute("role","img");dot.setAttribute("aria-label",tr("Active torrent"));dot.title=tr("Active torrent");
+   meta.append(dot);
+  }
+  meta.append(document.createTextNode(bytes(item.size)+" · "+tr("Files: ")+Number(item.file_count||0)));
+  copy.append(title,meta);
   var category=el("input",undefined,"category-editor");category.type="text";category.maxLength=128;category.value=item.category||"";category.placeholder=tr("Category");category.setAttribute("aria-label",tr("Category"));
   category.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();category.blur();}});
   category.addEventListener("blur",function(){saveLibraryField(item,"category",category.value,function(value){category.value=value;});});

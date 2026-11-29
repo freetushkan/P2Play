@@ -90,11 +90,39 @@ def main():
     os.makedirs(b)
     proc = None
     try:
+        # A fresh Linux server keeps the traditional in-memory default. A stored
+        # CacheListsInMemory value must override that platform default; the catalog
+        # nodes below set it explicitly to exercise the RAM-backed API path.
+        defaults = os.path.join(root, "defaults")
+        os.makedirs(defaults)
+        with open(os.path.join(defaults, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"DisableDHT": True, "DisableMeshDirectory": True}, f)
+        default_proc = ct.start_daemon(daemon, defaults)
+        try:
+            status, configured = call("/api/v1/settings")
+            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is True,
+                  "fresh Linux server defaults MediaMesh list cache to RAM")
+        finally:
+            ct.stop_daemon(default_proc)
+
+        # A persisted user choice must override the Linux compile-time default.
+        overridden = os.path.join(root, "overridden")
+        os.makedirs(overridden)
+        with open(os.path.join(overridden, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": False}, f)
+        override_proc = ct.start_daemon(daemon, overridden)
+        try:
+            status, configured = call("/api/v1/settings")
+            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is False,
+                  "saved CacheListsInMemory=false overrides the Linux RAM-cache default")
+        finally:
+            ct.stop_daemon(override_proc)
+
         # This test covers local catalog APIs and manual import only. Keep its
         # nodes outside public DHT and the directory rendezvous.
         for data in (a, b):
             with open(os.path.join(data, "settings.json"), "w") as f:
-                json.dump({"DisableDHT": True, "DisableMeshDirectory": True}, f)
+                json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": True}, f)
         proc = ct.start_daemon(daemon, a)
         check(call("/api/v1/lists")[1]["lists"] == [], "fresh server has no catalog lists")
         check(call("/api/v1/catalog/search?q=anything")[1]["results"] == [], "search is empty before a list is added")
@@ -129,7 +157,14 @@ def main():
         status, out = call(f"/api/v1/publish/{pk}/records", raw=RECORDS.encode())
         check(status == 200 and out["count"] == 3 and out["pending"] == 3, "records waiting")
         status, out = call(f"/api/v1/publish/{pk}/release", {})
-        check(status == 200 and out["seq"] == 1 and out["records"] == 3, "version 1 released")
+        if not (status == 200 and out.get("seq") == 1 and out.get("records") == 3):
+            print(f"DEBUG version 1 release: HTTP {status}, body={out!r}", flush=True)
+            try:
+                with open(os.path.join(a, "stdout.log"), encoding="utf-8", errors="replace") as log:
+                    print("DEBUG daemon log tail:\\n" + log.read()[-6000:], flush=True)
+            except OSError:
+                pass
+        check(status == 200 and out.get("seq") == 1 and out.get("records") == 3, "version 1 released")
         check(call(f"/api/v1/publish/{pk}/release", {})[0] == 400, "nothing to release")
 
         res = call("/api/v1/catalog/search?q=" + urllib.parse.quote("сериал 1080P"))[1]["results"]
