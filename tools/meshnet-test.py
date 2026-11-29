@@ -58,7 +58,10 @@ def start(daemon, root, node):
     data = os.path.join(root, node)
     os.makedirs(data, exist_ok=True)
     with open(os.path.join(data, "settings.json"), "w") as f:
-        json.dump({"PeersListenPort": bt, "P2PDhtBootstrap": others, "P2PCatalogOnly": node == "c"}, f)
+        # Exercise directory discovery and list transfer with the optional record
+        # RAM cache disabled on publisher, subscriber and discovery-only node.
+        json.dump({"PeersListenPort": bt, "P2PDhtBootstrap": others,
+                   "P2PCatalogOnly": node == "c", "CacheListsInMemory": False}, f)
     with open(os.path.join(data, "auth.json"), "w") as f:
         json.dump({"users": [{"username": "owner", "password": ct.OWNER_PASSWORD, "api_token": ct.OWNER_TOKEN}]}, f)
     log = open(os.path.join(data, "stdout.log"), "a")

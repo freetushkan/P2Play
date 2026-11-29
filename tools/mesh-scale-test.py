@@ -31,7 +31,7 @@ POSTER_LIMIT = 2 * MIB
 RECORD_BUDGET = 64 * MIB
 MEDIA_BUDGET = 8 * MIB
 CACHE_BUDGET = 8 * MIB
-MOVIE_RECORDS = 20_000
+MOVIE_RECORDS = 100_000
 SERIES_RECORDS = 512
 
 
@@ -117,11 +117,27 @@ def loopback_counters():
 
 
 def proc_memory(pid):
+    root = Path(f"/proc/{pid}")
     values = {}
-    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+    for line in (root / "status").read_text().splitlines():
         if line.startswith(("VmRSS:", "VmHWM:")):
             key, value, *_ = line.split()
             values[key.rstrip(":")] = int(value) * 1024
+
+    # /proc/<pid>/stat stores user/system CPU ticks after the command name.
+    # Split after the final ')' because comm itself may contain spaces/parentheses.
+    stat_fields = (root / "stat").read_text().rsplit(")", 1)[1].split()
+    ticks_per_second = os.sysconf("SC_CLK_TCK")
+    values["cpu_seconds"] = (
+        int(stat_fields[11]) + int(stat_fields[12])
+    ) / ticks_per_second
+
+    # Distinguish logical process I/O from physical storage I/O. rchar/wchar
+    # include page-cache traffic; read_bytes/write_bytes count storage transfers.
+    for line in (root / "io").read_text().splitlines():
+        key, value = line.split(":", 1)
+        if key in ("rchar", "wchar", "read_bytes", "write_bytes"):
+            values[key] = int(value.strip())
     return values
 
 
@@ -218,8 +234,8 @@ def main():
         check(status == 400, "poster above 2 MiB refused")
 
         ndjson = build_records(description_ref, poster_ref)
-        check(8 * MIB < len(ndjson) < 15 * MIB,
-              f"catalog payload exercises the 8 MiB segment split ({len(ndjson)} bytes)")
+        check(40 * MIB < len(ndjson) < 55 * MIB,
+              f"100k-record catalog payload exercises multiple 8 MiB segment splits ({len(ndjson)} bytes)")
         metrics["record_upload_bytes"] = len(ndjson)
         metrics["movie_records"] = MOVIE_RECORDS
         metrics["unselected_series_records"] = SERIES_RECORDS
@@ -227,12 +243,37 @@ def main():
         metrics["poster_bytes"] = len(poster)
 
         started = time.monotonic()
-        status, accepted, _ = post_raw(
-            publisher, f"/api/v1/publish/{pubkey}/records",
-            ndjson, "application/x-ndjson"
-        )
-        check(status == 200 and json.loads(accepted)["count"] == MOVIE_RECORDS + SERIES_RECORDS,
-              "all large-catalog records accepted")
+        # /records intentionally retains the ordinary 16 MiB request-body cap.
+        # Send the 100k fixture as several newline-aligned NDJSON uploads rather
+        # than weakening the production API limit for this test.
+        upload_limit = 8 * MIB
+        upload_position = 0
+        uploaded_records = 0
+        upload_chunks = 0
+        while upload_position < len(ndjson):
+            upload_end = min(len(ndjson), upload_position + upload_limit)
+            if upload_end < len(ndjson):
+                newline = ndjson.rfind(b"\n", upload_position, upload_end)
+                if newline < upload_position:
+                    raise AssertionError("an NDJSON record exceeds the chunk upload limit")
+                upload_end = newline + 1
+            chunk = ndjson[upload_position:upload_end]
+            status, accepted, _ = post_raw(
+                publisher, f"/api/v1/publish/{pubkey}/records",
+                chunk, "application/x-ndjson"
+            )
+            if status != 200:
+                raise AssertionError(
+                    f"record upload chunk {upload_chunks + 1} failed: HTTP {status}, "
+                    f"{accepted[:1000]!r}"
+                )
+            uploaded_records += json.loads(accepted)["count"]
+            upload_chunks += 1
+            upload_position = upload_end
+        check(uploaded_records == MOVIE_RECORDS + SERIES_RECORDS
+              and publisher.call(f"/api/v1/publish/{pubkey}/status")[1]["pending"] == uploaded_records,
+              f"all large-catalog records accepted in {upload_chunks} bounded NDJSON uploads")
+        metrics["record_upload_chunks"] = upload_chunks
         status, released = publisher.call(f"/api/v1/publish/{pubkey}/release", {})
         check(status == 200 and released["records"] == MOVIE_RECORDS + SERIES_RECORDS,
               "multi-shard version released")
@@ -384,13 +425,57 @@ def main():
         memory_before_restart = proc_memory(subscriber.proc.pid)
         publisher.stop()
         subscriber.stop()
+
+        # The list is already present on disk. Restart explicitly in disk-backed
+        # mode: startup must load signed cards/descriptors without materializing
+        # the selected records into a temporary in-memory index.
+        settings_path = Path(subscriber.data) / "settings.json"
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+        settings["CacheListsInMemory"] = False
+        settings_path.write_text(json.dumps(settings), encoding="utf-8")
+
         started = time.monotonic()
         subscriber.start()
-        metrics["cold_start_seconds"] = round(time.monotonic() - started, 3)
+        metrics["disk_backed_cold_start_seconds"] = round(time.monotonic() - started, 3)
         memory_after_restart = proc_memory(subscriber.proc.pid)
-        status, result = subscriber.call(f"/api/v1/catalog/search?q={query}&limit=5")
-        check(status == 200 and any(r["hash"] == f"{1235:040x}" for r in result["results"]),
-              "large catalog index survives a cold daemon restart")
+        metrics["disk_backed_rss_after_start_bytes"] = memory_after_restart.get("VmRSS", 0)
+        metrics["disk_backed_rss_high_water_after_start_bytes"] = memory_after_restart.get("VmHWM", 0)
+        startup_log = (Path(subscriber.data) / "stdout.log").read_text(errors="replace")
+        check("disk-backed index" in startup_log,
+              "MediaMesh restart honored CacheListsInMemory=false")
+        search_before = proc_memory(subscriber.proc.pid)
+        search_times = []
+        for iteration in range(50):
+            search_started = time.monotonic()
+            status, result = subscriber.call(f"/api/v1/catalog/search?q={query}&limit=5")
+            search_times.append(time.monotonic() - search_started)
+            if status != 200 or not any(r["hash"] == f"{1235:040x}" for r in result.get("results", [])):
+                print(f"DEBUG disk-backed search {iteration + 1}: HTTP {status}, body={result!r}", flush=True)
+                print("DEBUG subscriber log tail:\\n" +
+                      (Path(subscriber.data) / "stdout.log").read_text(errors="replace")[-12000:], flush=True)
+            check(status == 200 and any(r["hash"] == f"{1235:040x}" for r in result["results"]),
+                  f"disk-backed search iteration {iteration + 1} finds the expected record")
+        status, broad = subscriber.call("/api/v1/catalog/search?limit=5")
+        check(status == 200 and len(broad["results"]) == 5
+              and any(r["hash"] == f"{1:040x}" for r in broad["results"]),
+              "unfiltered disk-backed search keeps only the best five records")
+        search_after = proc_memory(subscriber.proc.pid)
+        metrics["disk_backed_repeated_search_count"] = len(search_times)
+        metrics["disk_backed_repeated_search_total_seconds"] = round(sum(search_times), 3)
+        metrics["disk_backed_repeated_search_cpu_seconds"] = round(
+            search_after.get("cpu_seconds", 0) - search_before.get("cpu_seconds", 0), 3)
+        for key in ("rchar", "wchar", "read_bytes", "write_bytes"):
+            metrics["disk_backed_repeated_search_" + key + "_delta_bytes"] = max(
+                0, search_after.get(key, 0) - search_before.get(key, 0))
+        check(search_after.get("cpu_seconds", 0) > search_before.get("cpu_seconds", 0),
+              "repeated disk-backed searches perform measurable CPU work")
+        check(search_after.get("rchar", 0) > search_before.get("rchar", 0),
+              "repeated disk-backed searches read catalog data")
+        memory_after_search = search_after
+        metrics["disk_backed_rss_after_search_bytes"] = memory_after_search.get("VmRSS", 0)
+        metrics["disk_backed_rss_high_water_after_search_bytes"] = memory_after_search.get("VmHWM", 0)
+        check(memory_after_search.get("VmHWM", 0) < 256 * MIB,
+              "disk-backed startup and bounded search stay below 256 MiB RSS high-water")
         restarted_list = next(x for x in subscriber.lists() if x["pubkey"] == pubkey)
         check(restarted_list["records"] == MOVIE_RECORDS,
               "all selected records remain indexed after restart")
@@ -401,7 +486,7 @@ def main():
         metrics["rss_high_water_before_restart_bytes"] = memory_before_restart.get("VmHWM", 0)
         metrics["rss_after_restart_bytes"] = memory_after_restart.get("VmRSS", 0)
         metrics["rss_high_water_after_restart_bytes"] = memory_after_restart.get("VmHWM", 0)
-        metrics["profile"] = "20k selected records + 512 unselected records"
+        metrics["profile"] = "100k selected records + 512 unselected records; restart with CacheListsInMemory=false"
         metrics["record_segments"] = len(movie_segments) + len(series_segments)
         metrics["record_budget_bytes"] = RECORD_BUDGET
         metrics["media_budget_bytes"] = MEDIA_BUDGET

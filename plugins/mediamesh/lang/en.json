@@ -343,5 +343,6 @@
   "Files: ": "Files: ",
   "No lists subscribed.": "No lists subscribed.",
   "No public lists available.": "No public lists available.",
-  "Library is empty. Add a magnet or .torrent file above.": "Library is empty. Add a magnet or .torrent file above."
+  "Library is empty. Add a magnet or .torrent file above.": "Library is empty. Add a magnet or .torrent file above.",
+  "Active torrent": "Active torrent"
 }

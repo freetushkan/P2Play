@@ -5,6 +5,7 @@
 // Record segments retain the portable built-in zlib format; media packs contain raw bytes.
 // See docs/media-shards.md for the wire format, bounds and network integration contract.
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -129,7 +130,10 @@ namespace p2p {
             std::vector<MeshFile> files;
         };
         std::string read(const std::string &dir, Loaded &out, const std::string *manifest = nullptr,
-                         const MeshPolicy *policyOverride = nullptr) const;
+                         const MeshPolicy *policyOverride = nullptr, bool loadRecords = true, bool retainRecords = true,
+                         std::function<bool(const MeshRecord &)> recordFilter = {},
+                         std::function<int(const MeshRecord &)> recordRank = {},
+                         size_t recordLimit = 0) const;
         std::string publish(const std::string &pubkey, bool snapshot, int64_t &seq,
                             const std::string *replacement = nullptr, int *inputRecords = nullptr);
         void rebuild();

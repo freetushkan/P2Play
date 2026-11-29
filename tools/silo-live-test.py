@@ -420,11 +420,11 @@ class SiloServer:
 def prepare_torrent(root, tracker_url, seed_port):
     folder = Path(root) / "seed" / "MediaMesh"
     folder.mkdir(parents=True)
-    data = bytes((i * 73 + 19) % 256 for i in range(256 * 1024))
+    data = bytes((i * 73 + 19) % 256 for i in range(4 * 1024 * 1024))
     (folder / "playback-fixture.bin").write_bytes(data)
     storage = lt.file_storage()
     lt.add_files(storage, str(folder))
-    creator = lt.create_torrent(storage, 16 * 1024)
+    creator = lt.create_torrent(storage, 64 * 1024)
     creator.add_tracker(tracker_url)
     lt.set_piece_hashes(creator, str(folder.parent))
     info = lt.torrent_info(creator.generate())
@@ -538,6 +538,59 @@ def main():
         publisher = p2p_nodes["publisher"]
         subscriber = p2p_nodes["silo-node"]
         second = p2p_nodes["second-holder"]
+
+        # Exercise P2Play's own HTTP Range streamer, not only Silo's separate
+        # torrent engine. The configured stream cache must remain RAM-backed.
+        status, engine_config, _ = subscriber.call("/api/v1/settings")
+        engine_settings = engine_config.get("settings", {}) if isinstance(engine_config, dict) else {}
+        check(status == 200
+              and engine_settings.get("CacheSize") == 128 * 1024 * 1024
+              and engine_settings.get("UseDisk") is False
+              and engine_settings.get("DiskCacheEnabled") is False,
+              "P2Play streaming keeps the 128 MiB RAM cache with disk torrent storage disabled")
+
+        magnet = "magnet:?xt=urn:btih:" + infohash + "&tr=" + urllib.parse.quote(tracker.url, safe="")
+        status, added, _ = subscriber.call(
+            "/api/v1/torrents", method="POST",
+            body={"link": magnet, "title": "P2Play RAM cache fixture"},
+        )
+        check(status == 201 and added.get("torrent", {}).get("hash") == infohash,
+              "add the real loopback-seeded torrent to P2Play's native engine")
+
+        def p2play_metadata():
+            response_status, response, _ = subscriber.call(f"/api/v1/torrents/{infohash}")
+            details = response.get("details", {}) if isinstance(response, dict) else {}
+            return details if response_status == 200 and details.get("file_stats") else None
+
+        p2play_details = wait_for("P2Play native torrent metadata", p2play_metadata, 60)
+        p2play_file = p2play_details["file_stats"][0]["id"]
+        p2play_stream_started = time.monotonic()
+        status, p2play_streamed, p2play_headers = http_request(
+            subscriber.base,
+            f"/api/v1/torrents/{infohash}/files/{p2play_file}/stream",
+            headers={"Range": f"bytes=0-{len(media_bytes) - 1}"},
+            bearer=P2P_TOKEN,
+            timeout=90,
+        )
+        p2play_stream_seconds = time.monotonic() - p2play_stream_started
+        check(status == 206 and p2play_streamed == media_bytes
+              and p2play_headers.get("Content-Range", "").startswith(f"bytes 0-{len(media_bytes) - 1}/"),
+              "P2Play's native RAM-backed stream delivers the complete 4 MiB torrent from the local seeder")
+        check(p2play_stream_seconds < 90,
+              f"P2Play streams 4 MiB through RAM in {p2play_stream_seconds:.2f} seconds")
+
+        status, p2play_cache, _ = subscriber.call(f"/api/v1/torrents/{infohash}/cache")
+        check(status == 200 and p2play_cache.get("storage") == "ram"
+              and p2play_cache.get("capacity") == 128 * 1024 * 1024
+              and p2play_cache.get("filled", 0) >= len(media_bytes)
+              and p2play_cache.get("global_cache", {}).get("bytes", 0) >= len(media_bytes)
+              and p2play_cache.get("global_cache", {}).get("pieces", 0) >= 1,
+              "P2Play retains the complete 4 MiB stream in its 128 MiB RAM cache")
+        status, p2play_stats, _ = subscriber.call("/api/v1/system/stats")
+        p2play_global = p2play_stats.get("stats", {}) if isinstance(p2play_stats, dict) else {}
+        check(status == 200 and p2play_global.get("disk_cache_enabled") is False
+              and p2play_global.get("disk_cache_bytes") == 0,
+              "P2Play stream payload does not enter the disk torrent cache")
 
         status, identity, _ = publisher.call(
             "/api/v1/publish", method="POST",

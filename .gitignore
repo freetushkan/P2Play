@@ -12,3 +12,9 @@ release/
 *.sqlite3-wal
 /work/
 /quarantine/
+
+# Local/CI dependency caches and captured job logs
+/.cache/p2play-boost-headers/
+/job.log
+/build.log
+*.py[cod]

@@ -12,6 +12,7 @@ Cyrillic, add a result, and the torrent is in the owner's library.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,13 @@ def native_library():
     })
     check(status == 201 and added["torrent"]["hash"] == magnet_hash,
           "native API adds a magnet to the current user's library")
+    status, active_library = api_v1("GET", "/api/v1/library/torrents?q=%D1%91%D0%B6%D0%B8%D0%BA")
+    active_items = [item for item in active_library.get("items", [])
+                    if item.get("hash") == magnet_hash]
+    check(status == 200 and len(active_items) == 1
+          and isinstance(active_items[0].get("state"), int)
+          and 1 <= active_items[0]["state"] <= 3,
+          "the library card exposes an active torrent state for the Web-UI marker")
 
     for scheme in ("http", "https"):
         status, rejected = api_v1("POST", "/api/v1/torrents", {
@@ -723,8 +731,50 @@ def ui_assets():
         app = source.read()
     with open(os.path.join(PLUGIN, "style.css"), encoding="utf-8") as source:
         css = source.read()
+    with open(os.path.join(PLUGIN, "lang", "en.json"), encoding="utf-8") as source:
+        en = json.load(source)
     with open(os.path.join(PLUGIN, "lang", "ru.json"), encoding="utf-8") as source:
         ru = json.load(source)
+    check("function isActiveTorrent(item)" in app and "state>=1&&state<=3" in app and
+          "torrent-active-dot" in app and ".torrent-active-dot" in css and
+          en.get("Active torrent") == "Active torrent" and ru.get("Active torrent") == "Активный торрент",
+          "library active-torrent marker uses the active state and localized label")
+
+    # Verify the actual card metadata construction: the marker must precede the
+    # size text and carry an accessible label (in addition to testing the predicate).
+    marker_start = app.find("if(isActiveTorrent(item)){")
+    marker_end = app.find("copy.append(title,meta);", marker_start)
+    marker_block = app[marker_start:marker_end] if marker_start >= 0 and marker_end >= 0 else ""
+    dot_position = marker_block.find("meta.append(dot)")
+    size_position = marker_block.find("meta.append(document.createTextNode(bytes(item.size)")
+    check(dot_position >= 0 and size_position > dot_position and
+          'dot.setAttribute("role","img")' in marker_block and
+          'dot.setAttribute("aria-label",tr("Active torrent"))' in marker_block,
+          "Web-UI active dot precedes torrent size and exposes an accessible label")
+
+    # Execute the exact production predicate (not a Python reimplementation) against
+    # every documented state, plus missing and malformed values.
+    predicate_start = app.find("function isActiveTorrent(item){")
+    predicate_end = app.find("}", predicate_start)
+    if predicate_start < 0 or predicate_end < 0:
+        check(False, "Web-UI active-torrent predicate is present for state regression")
+    else:
+        active_predicate = app[predicate_start:predicate_end + 1]
+        state_test = active_predicate + """
+const cases = [
+    [{state: 1}, true], [{state: 2}, true], [{state: 3}, true],
+    [{state: 4}, false], [{state: 5}, false], [{state: 0}, false],
+    [{}, false], [null, false], [{state: "invalid"}, false]
+];
+if (cases.some(([item, expected]) => isActiveTorrent(item) !== expected)) process.exit(1);
+"""
+        try:
+            result = subprocess.run(["node", "-e", state_test], capture_output=True,
+                                    text=True, timeout=10, check=False)
+            check(result.returncode == 0,
+                  "Web-UI marker is shown for states 1-3 and hidden for 0, 4, 5 and invalid state")
+        except (OSError, subprocess.TimeoutExpired):
+            check(False, "Node.js is available to run the Web-UI state regression")
     check('data-settings-view="preferences" class="active">General</button>' in page,
           "settings starts at the General section")
     check('id="theme-select"' not in page and 'id="language-select-settings"' not in page and
@@ -856,6 +906,8 @@ def browser():
         check(custom_row.locator("img.cover-thumb").count() == 1 and
               custom_row.locator("img.cover-thumb").get_attribute("src").endswith("/poster"),
               "a user-selected poster is the library card image")
+        check(custom_row.locator(".torrent-active-dot").count() == 1,
+              "an active native-library torrent shows the small green card marker")
         page.locator("#library-rows .library-row").filter(has_text="Browser Library Entry").locator("button").filter(has_text="Details / files").click()
         page.wait_for_selector("#torrent-detail:not([hidden])")
         check(page.locator("#detail-cover-refresh").is_visible(), "the torrent detail offers a cover refresh")
@@ -974,7 +1026,10 @@ def main():
             browser()
         print("PASS")
     finally:
-        stop_daemon(proc)
+        try:
+            stop_daemon(proc)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
     prefixed_server_test(daemon)
 
 
