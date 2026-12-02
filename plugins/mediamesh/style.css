@@ -130,3 +130,72 @@ select{
 }
 
 .torrent-active-dot{display:inline-block;width:7px;height:7px;margin:0 7px 0 1px;border-radius:50%;background:var(--success);box-shadow:0 0 0 1px var(--surface);vertical-align:middle}
+
+/* Provider-scoped IDs are visually distinct from ordinary category tags. */
+.catalog-identifiers{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px;min-width:0}
+.catalog-identifier{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 8px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;background:var(--accent-soft);color:var(--text);font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.catalog-identifier strong{color:var(--accent);font-weight:750}
+
+/* The empty library call-to-action spans the same content width as its filter. */
+#library-rows .library-empty{grid-column:1/-1;width:100%;min-height:180px;gap:12px;padding:30px}
+#library-rows .library-empty p{max-width:34rem;margin:0}
+#library-rows .library-empty button{min-width:148px}
+
+.identifier-search-row{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:12px}
+.metadata-ratings{margin:-4px 0 12px}
+.rating-line{display:inline-flex;align-items:center;gap:9px;margin:0;padding:7px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12px;font-weight:650}
+@media(max-width:620px){.identifier-search-row{grid-template-columns:1fr}.identifier-search-row button{width:100%}}
+
+
+/* Compact file rows with on-demand media details. */
+.file-row-compact{display:block;padding:4px 0;border-bottom:1px solid var(--line);gap:0}
+.file-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;padding:4px 6px;border:0;border-radius:8px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.file-summary:hover,.file-row.expanded .file-summary{background:var(--surface-2)}
+.file-summary-toggle{display:flex;align-items:center;gap:9px;min-width:0;min-height:28px;line-height:1;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;padding:2px 0}
+.file-ordinal{flex:none;width:24px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;text-align:right}
+.file-summary-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.file-summary-size{flex:none;color:var(--muted);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.file-chevron{display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:none;width:24px;height:24px;color:var(--muted);font-size:16px;line-height:1;transform-origin:center;transition:transform .15s ease}
+.file-row.expanded .file-chevron{transform:rotate(180deg)}
+.file-summary-actions{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+.file-summary-actions button.icon-only{min-width:28px;min-height:28px;width:28px;height:28px;padding:4px;font-size:0;line-height:0}
+.file-summary-actions button.icon-only svg{width:15px;height:15px;margin:0}
+.file-extra{padding:7px 8px 10px 38px}
+.file-extra-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,190px);gap:12px;align-items:start}
+.file-extra-actions{display:flex;flex-direction:column;align-items:stretch;gap:5px}
+.file-extra-actions button{display:flex;align-items:center;justify-content:center;text-align:center;min-height:30px;padding:6px 9px;font-size:11px}
+.file-extra-left{min-width:0}
+.file-viewed-state{margin:0 0 5px;color:var(--muted);font-size:11px;font-weight:600}
+.file-extra-media{font-size:11px;line-height:1.45}
+.file-extra-media p{margin:3px 0}
+.file-media-line{overflow-wrap:anywhere}
+.file-media-cover{display:block;width:auto;max-width:180px;max-height:160px;margin:8px 0 2px;border-radius:8px;object-fit:contain;background:var(--surface-2)}
+.folder-row{min-height:46px;padding:10px 12px}
+@media(max-width:600px){.file-extra{padding-left:8px}.file-extra-grid{grid-template-columns:minmax(0,1fr)}.file-extra-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.file-summary{gap:4px;padding-left:2px;padding-right:2px}.file-summary-actions{gap:2px}.file-summary-actions button.icon-only{min-width:26px;width:26px;height:26px}.file-ordinal{width:18px}}
+
+.file-row.expanded .file-summary-actions{display:none}
+
+.file-path-full{margin:2px 0 6px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+
+/* Search result cards use the same compact disclosure pattern as torrent file rows. */
+.catalog-summary-toggle{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:32px;padding:4px 0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.catalog-title{flex:1;min-width:0;overflow:hidden;font-size:15px;font-weight:750;line-height:1.35;white-space:nowrap;mask-image:linear-gradient(to right,#000 0%,#000 calc(100% - 26px),transparent 100%)}
+.catalog-size{flex:none;color:var(--accent);font-size:16px;font-weight:850;font-variant-numeric:tabular-nums;white-space:nowrap}
+.catalog-chevron{display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:none;width:24px;height:24px;color:var(--muted);font-size:16px;line-height:1;transform-origin:center;transition:transform .15s ease}
+.catalog-row.expanded .catalog-chevron{transform:rotate(180deg)}
+.catalog-row.expanded{align-items:flex-start}
+.catalog-details{margin-top:9px;padding-top:9px;border-top:1px solid var(--line);font-size:12px}
+.catalog-details .catalog-meta{font-variant-numeric:tabular-nums}
+.catalog-tag-line{overflow-wrap:anywhere}
+.catalog-row .row-copy{min-width:0}
+.file-row.file-viewed{background:color-mix(in srgb,var(--surface-2) 78%,var(--surface));border-color:color-mix(in srgb,var(--muted) 24%,var(--line))}
+.file-row.file-viewed .file-summary-name{color:var(--muted);opacity:.72}
+.file-row.file-viewed .file-summary-size,.file-row.file-viewed .file-ordinal{opacity:.72}
+@media(max-width:620px){.catalog-summary-toggle{gap:7px}.catalog-title{font-size:14px}.catalog-size{font-size:14px}.catalog-chevron{font-size:16px}}
+
+/* Known catalog tags are visible on focus; the field remains free text. */
+.tag-input-label{position:relative}
+.tag-suggestions{position:absolute;z-index:30;top:calc(100% + 4px);left:0;right:0;max-height:240px;overflow:auto;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-card)}
+.tag-suggestions[hidden]{display:none}
+.tag-suggestion{display:block;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.tag-suggestion:hover,.tag-suggestion:focus-visible{background:var(--surface-2);outline:none}

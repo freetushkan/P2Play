@@ -1,6 +1,20 @@
 {
   "version": 1,
   "publisher": {
+    "field_whitelist": [
+      "ih",
+      "title",
+      "shard",
+      "date",
+      "size",
+      "files",
+      "tags",
+      "trackers",
+      "poster",
+      "description_ref",
+      "poster_ref",
+      "del"
+    ],
     "category_map": {},
     "shard_policy": {
       "default": "default",
@@ -625,6 +639,20 @@
         "history": false,
         "duplicate_hints": false
       },
+      "description_identifier_groups": [
+        "Movie",
+        "MovieUHD",
+        "Series",
+        "CartoonMovie",
+        "CartoonSeries",
+        "DocMovie",
+        "DocSeries",
+        "TVShow"
+      ],
+      "description_identifier_regexes": {
+        "imdb": "(?i)(?:(?:https?://)?(?:www\\.)?imdb\\.com/title/)?(tt[0-9]+)",
+        "kinopoisk": "(?i)(?:(?:https?://)?(?:www\\.)?kinopoisk\\.(?:ru|com)/(?:film|series)/|(?:kinopoisk|кинопоиск|kp)\\s*[:#]?\\s*)([0-9]{1,12})"
+      },
       "_how_to_get": "https://rutracker.org/forum/viewtopic.php?t=5591249",
       "category_groups": {
         "Series": [
@@ -1243,7 +1271,8 @@
         "categories": {
           "path": "$.categories[*]",
           "multiple": true
-        }
+        },
+        "identifiers": "$.identifiers"
       }
     },
     "generic-html": {

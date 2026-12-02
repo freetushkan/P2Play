@@ -15,7 +15,7 @@ MAX_REGEX_LENGTH = 512
 MAX_HTML_NODES = 250_000
 FIELD_NAMES = {
     "ih", "magnet", "title", "date", "size", "files", "categories",
-    "tags", "trackers", "source_id", "description", "poster",
+    "tags", "identifiers", "trackers", "source_id", "description", "poster",
 }
 
 

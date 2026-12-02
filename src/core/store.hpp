@@ -26,8 +26,15 @@ namespace p2p {
         std::string hash;    // hex, lower case
         std::string link;    // the magnet to start it again without the metadata file
         std::string title;
+        std::string originalTitle;
         std::string poster;
         std::string category;
+        std::vector<std::string> tags; // category and typed provider IDs, persisted with the library record
+        double imdbRating = 0.0;
+        int64_t imdbVotes = 0;
+        double kinopoiskRating = 0.0;
+        int64_t kinopoiskVotes = 0;
+        int64_t metadataUpdated = 0;
         std::string data;    // free text of the client (P2Play: JSON with the files)
         std::string name;    // the torrent's own name
         int64_t timestamp = 0;

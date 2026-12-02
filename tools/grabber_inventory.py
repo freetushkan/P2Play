@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import grabber_lib as g
 import grabber_progress as gp
+from identifier_tags import canonical_identifier_tag, identifier_tags_from_fields, normalize_tags, parse_identifier_tag
 
 
 SNAPSHOT_SOURCE_TYPES = {"csv", "torrents-csv-data", "rutor", "rutracker", "template"}
@@ -30,16 +31,16 @@ def _field_summary(source: Dict[str, Any], source_type: str) -> List[Dict[str, s
         rows = [
             ("infohash, name, size_bytes, files", "ih, title, size, files", "record"),
             (str(source.get("date_field", "created_unix")), "date", "record"),
-            ("published, scraped_date, seeders, leechers, completed",
-             "same names (valid integers only)", "local provenance"),
+            ("published, scraped_date, seeders, leechers, completed, IMDBID, KPID, TMDBID, TVDBID, TVMazeID, MALID, AniListID",
+             "same names (valid integers/IDs only)", "local provenance / typed ID tags"),
         ]
     elif source_type == "rutor":
         rows = [
             ("Hash / Magnet xt", "ih", "record"),
             ("Title, CreateDate, Size", "title, date, size", "record"),
             ("Categories, Magnet tr", "tags, trackers", "record"),
-            ("Name, Names, Year, Link, IMDBID, KPID, VideoQuality, AudioQuality, Seed, Peer",
-             "same names (non-empty; 8 KiB combined limit)", "local provenance"),
+            ("Name, Names, Year, Link, IMDBID, KPID, TMDBID, TVDBID, TVMazeID, MALID, AniListID, VideoQuality, AudioQuality, Seed, Peer",
+             "same names (non-empty; 8 KiB combined limit; known provider IDs become tags)", "local provenance / typed ID tags"),
         ]
     elif source_type == "rutracker":
         rows = [
@@ -56,6 +57,15 @@ def _field_summary(source: Dict[str, Any], source_type: str) -> List[Dict[str, s
             enabled = extras.get(option, True)
             rows.append((field, output if enabled else "—", "local provenance" if enabled
                          else f"dropped (extra_fields.{option}=false)"))
+    elif source_type in FEED_SOURCE_TYPES:
+        rows = [
+            ("Torznab attrs: imdbid, kpid, tmdbid, tvdbid, tvmazeid",
+             "id:imdb, id:kinopoisk, id:tmdb, id:tvdb, id:tvmaze", "typed ID tags"),
+        ]
+    elif source_type == "template":
+        rows = [
+            ("template fields.identifiers (provider/value map)", "id:<provider>:<value>", "typed ID tags"),
+        ]
     else:
         return []
     rows.append(("Other unlisted fields", "—", "not extracted"))
@@ -253,7 +263,241 @@ def _shard_summary(entries):
             for _, (entry, sizes) in sorted(entries.items())]
 
 
-def _source_metrics(state: g.State, source_id: str, total=None) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+def _zero_seed(value: Any) -> bool:
+    return ((type(value) in (int, float) and value == 0)
+            or (isinstance(value, str) and re.fullmatch(r"0+", value.strip()) is not None))
+
+
+def _prepare_rutor_identifier_index(state: g.State, include_ids: bool, skip_zero_seeds: bool = False) -> None:
+    """Build a bounded temporary infohash -> provider ID index in SQLite."""
+    state.db.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS inventory_rutor_ids ("
+        "ih TEXT NOT NULL, provider TEXT NOT NULL, value TEXT NOT NULL, "
+        "PRIMARY KEY(ih, provider, value)) WITHOUT ROWID"
+    )
+    state.db.execute("DELETE FROM inventory_rutor_ids")
+    if not include_ids:
+        return
+    cursor = state.db.execute(
+        "SELECT ih,record_json,provenance_json FROM observations "
+        "WHERE source_id='rutor' ORDER BY ih"
+    )
+    for row in cursor:
+        record = json.loads(row["record_json"])
+        if "del" in record:
+            continue
+        provenance = json.loads(row["provenance_json"] or "{}")
+        if skip_zero_seeds and _zero_seed(provenance.get("Seed")):
+            continue
+        values = set()
+        tags = record.get("tags", [])
+        if isinstance(tags, list):
+            for tag in tags:
+                parsed = parse_identifier_tag(tag)
+                if parsed:
+                    values.add(parsed)
+        for tag in identifier_tags_from_fields(provenance):
+            parsed = parse_identifier_tag(tag)
+            if parsed:
+                values.add(parsed)
+        if values:
+            state.db.executemany(
+                "INSERT OR IGNORE INTO inventory_rutor_ids(ih,provider,value) VALUES(?,?,?)",
+                ((row["ih"], provider, value) for provider, value in values),
+            )
+
+
+def _source_tag_summary(
+    state: g.State,
+    source: Dict[str, Any],
+    publisher: Dict[str, Any],
+    options: Optional[Dict[str, Any]] = None,
+    total=None,
+) -> Dict[str, Any]:
+    """Summarize publishable categories and provider-ID counts without exposing ID values."""
+    options = options or {}
+    source_id = str(source["id"])
+    source_type = str(source.get("type") or source_id)
+    export_fields = options.get("export_fields")
+    include_tags = options.get("include_tags", True) and (export_fields is None or "tags" in export_fields)
+    include_ids = include_tags and options.get("include_unique_ids", True) is not False
+    empty_ids = {"records": 0, "distinct": 0, "by_provider": {}}
+    if not include_tags:
+        return {"tags": [], "identifier_counts": empty_ids}
+
+    skip_zero = bool(options.get("skip_zero_seeds", False))
+    seed_field = ("Seed" if source_type == "rutor" else
+                  "seeders" if source_type in {"csv", "torrents-csv-data"} else None)
+    tag_counts: Dict[str, int] = {}
+    provider_record_counts: Dict[str, int] = {}
+    records_with_ids = 0
+
+    state.db.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS inventory_identifier_values ("
+        "source_id TEXT NOT NULL, provider TEXT NOT NULL, value TEXT NOT NULL, "
+        "PRIMARY KEY(source_id, provider, value)) WITHOUT ROWID"
+    )
+    state.db.execute("DELETE FROM inventory_identifier_values WHERE source_id=?", (source_id,))
+
+    cursor = state.db.execute(
+        "SELECT ih,record_json,categories_json,provenance_json "
+        "FROM observations WHERE source_id=? ORDER BY ih",
+        (source_id,),
+    )
+    for row in gp.track(cursor, total):
+        record = json.loads(row["record_json"])
+        if "del" in record:
+            continue
+        provenance = json.loads(row["provenance_json"] or "{}")
+        if skip_zero and seed_field and _zero_seed(provenance.get(seed_field)):
+            continue
+
+        record_tags = record.get("tags", [])
+        record_tags = record_tags if isinstance(record_tags, list) else []
+        ordinary = [
+            tag for tag in record_tags
+            if isinstance(tag, str) and tag.strip()
+            and not tag.casefold().startswith("id:")
+            and parse_identifier_tag(tag) is None
+        ]
+
+        # CSV prepare substitutes publication categories for source-specific labels.
+        categories = json.loads(row["categories_json"] or "[]")
+        if source_type in {"csv", "torrents-csv-data"} and categories:
+            ordinary = g._tags_for(categories, publisher)
+        for tag in sorted({str(value).strip() for value in ordinary
+                           if isinstance(value, str) and str(value).strip()},
+                          key=str.casefold):
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        if include_ids:
+            identifiers = set()
+            for tag in record_tags:
+                parsed = parse_identifier_tag(tag)
+                if parsed:
+                    identifiers.add(parsed)
+            for tag in identifier_tags_from_fields(provenance):
+                parsed = parse_identifier_tag(tag)
+                if parsed:
+                    identifiers.add(parsed)
+
+            # Match prepare: copy Rutor IDs to other publication sources by infohash.
+            if source_id != "rutor":
+                for id_row in state.db.execute(
+                    "SELECT provider,value FROM inventory_rutor_ids WHERE ih=?",
+                    (row["ih"],),
+                ):
+                    identifiers.add((id_row["provider"], id_row["value"]))
+
+            if identifiers:
+                records_with_ids += 1
+                providers = set()
+                state.db.executemany(
+                    "INSERT OR IGNORE INTO inventory_identifier_values(source_id,provider,value) "
+                    "VALUES(?,?,?)",
+                    ((source_id, provider, value) for provider, value in identifiers),
+                )
+                providers.update(provider for provider, _value in identifiers)
+                for provider in providers:
+                    provider_record_counts[provider] = provider_record_counts.get(provider, 0) + 1
+
+    by_provider = {}
+    if include_ids:
+        for id_row in state.db.execute(
+            "SELECT provider,COUNT(*) AS distinct_ids FROM inventory_identifier_values "
+            "WHERE source_id=? GROUP BY provider ORDER BY provider",
+            (source_id,),
+        ):
+            provider = id_row["provider"]
+            by_provider[provider] = {
+                "distinct": int(id_row["distinct_ids"]),
+                "records": int(provider_record_counts.get(provider, 0)),
+            }
+    identifier_counts = {
+        "records": records_with_ids,
+        "distinct": sum(item["distinct"] for item in by_provider.values()),
+        "by_provider": by_provider,
+    }
+    tags = [{"tag": tag, "records": tag_counts[tag]}
+            for tag in sorted(tag_counts, key=str.casefold)]
+    return {"tags": tags, "identifier_counts": identifier_counts}
+
+
+def _publish_projection(
+    state: g.State,
+    record: Dict[str, Any],
+    categories: Sequence[str],
+    provenance: Dict[str, Any],
+    source: Dict[str, Any],
+    publisher: Dict[str, Any],
+    export_fields=None,
+    include_ids: bool = True,
+) -> Dict[str, Any]:
+    """Mirror prepare's tags and field whitelist for published-size estimates."""
+    source_id = str(source.get("id") or "")
+    source_type = str(source.get("type") or source_id)
+    row = dict(record)
+
+    if export_fields is not None and "tags" not in export_fields:
+        row.pop("tags", None)
+    else:
+        raw_tags = record.get("tags", [])
+        raw_tags = raw_tags if isinstance(raw_tags, list) else []
+        ordinary = [
+            tag for tag in raw_tags
+            if isinstance(tag, str) and tag.strip()
+            and not tag.casefold().startswith("id:")
+            and parse_identifier_tag(tag) is None
+        ]
+        if source_type in {"csv", "torrents-csv-data"}:
+            mapped = g._tags_for(categories, publisher) if categories else []
+            if mapped:
+                ordinary = mapped
+            policy = publisher.get("shard_policy", {}) or {}
+            category_map = policy.get("category_map", {}) or {}
+            row["shard"] = next(
+                (category_map[name] for name in categories if name in category_map),
+                policy.get("default", "other"),
+            )
+
+        identifiers = set()
+        if include_ids:
+            for tag in raw_tags:
+                parsed = parse_identifier_tag(tag)
+                if parsed:
+                    identifiers.add(parsed)
+            for tag in identifier_tags_from_fields(provenance):
+                parsed = parse_identifier_tag(tag)
+                if parsed:
+                    identifiers.add(parsed)
+            if source_id != "rutor":
+                for id_row in state.db.execute(
+                    "SELECT provider,value FROM inventory_rutor_ids WHERE ih=?",
+                    (record.get("ih", ""),),
+                ):
+                    identifiers.add((id_row["provider"], id_row["value"]))
+
+        typed = [
+            canonical_identifier_tag(provider, value)
+            for provider, value in identifiers
+        ]
+        tags = normalize_tags(
+            ordinary + [tag for tag in typed if tag],
+            maximum=64,
+        )
+        if tags:
+            row["tags"] = tags
+        else:
+            row.pop("tags", None)
+
+    if export_fields is not None:
+        row = {key: value for key, value in row.items() if key in export_fields}
+    return row
+
+
+def _source_metrics(state: g.State, source: Dict[str, Any], publisher: Dict[str, Any], total=None, export_fields=None, include_ids=True, skip_zero_seeds=False) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    source_id = str(source["id"])
+    source_type = str(source.get("type") or source_id)
     metrics: Dict[str, Any] = {
         "unique_infohashes": 0,
         "active_records": 0,
@@ -288,20 +532,29 @@ def _source_metrics(state: g.State, source_id: str, total=None) -> Tuple[Dict[st
             entry["category_ids"].append(category_id)
 
     cursor = state.db.execute(
-        "SELECT ih,record_json,categories_json FROM observations WHERE source_id=? ORDER BY ih",
+        "SELECT ih,record_json,categories_json,provenance_json FROM observations WHERE source_id=? ORDER BY ih",
         (source_id,),
     )
     for row in gp.track(cursor, total):
-        metrics["unique_infohashes"] += 1
         record = json.loads(row["record_json"])
         record_categories = json.loads(row["categories_json"] or "[]")
+        provenance = json.loads(row["provenance_json"] or "{}")
+        seed_field = ("Seed" if source_type == "rutor" else
+                      "seeders" if source_type in {"csv", "torrents-csv-data"} else None)
+        if skip_zero_seeds and seed_field and _zero_seed(provenance.get(seed_field)):
+            continue
+        metrics["unique_infohashes"] += 1
         is_deleted = "del" in record
         if is_deleted:
             metrics["deleted_topics"] += 1
         else:
             metrics["active_records"] += 1
-            catalog_size.add(record)
-            metrics["normalized_record_bytes"] += len(row["record_json"].encode("utf-8"))
+            projected = _publish_projection(
+                state, record, record_categories, provenance, source, publisher,
+                export_fields, include_ids,
+            )
+            catalog_size.add(projected)
+            metrics["normalized_record_bytes"] += len(g._json(projected).encode("utf-8"))
             size = record.get("size")
             if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
                 metrics["records_with_size"] += 1
@@ -349,7 +602,7 @@ def _source_metrics(state: g.State, source_id: str, total=None) -> Tuple[Dict[st
     return metrics, ordered
 
 
-def _rutracker_group_summary(state: g.State, source: Dict[str, Any], total=None) -> Dict[str, Any]:
+def _rutracker_group_summary(state: g.State, source: Dict[str, Any], publisher: Dict[str, Any], total=None, export_fields=None, include_ids=True, skip_zero_seeds=False) -> Dict[str, Any]:
     """Derive groups from stored forum IDs, never from potentially ambiguous labels."""
     configured = source.get("category_groups", {})
     groups = {name: {**_empty_category(name), "category_ids": [str(i) for i in ids]}
@@ -363,22 +616,25 @@ def _rutracker_group_summary(state: g.State, source: Dict[str, Any], total=None)
               for shard in set(mapping.values())}
     observed_ids = set()
     for row in gp.track(state.db.execute(
-        "SELECT record_json,provenance_json FROM observations WHERE source_id=? ORDER BY ih",
+        "SELECT ih,record_json,provenance_json FROM observations WHERE source_id=? ORDER BY ih",
         (str(source["id"]),),
     ), total):
         record = json.loads(row["record_json"])
         provenance = json.loads(row["provenance_json"] or "{}")
+        projected = _publish_projection(
+            state, record, [], provenance, source, publisher, export_fields, include_ids,
+        )
         group = by_id.get(str(provenance.get("forum_id", "")))
         entry = groups[group] if group is not None else ungrouped
         if group is None and provenance.get("forum_id"):
             observed_ids.add(str(provenance["forum_id"]))
         if mapping:
-            _add_shard(shards, mapping, [group or "Other"], record, provenance)
+            _add_shard(shards, mapping, [group or "Other"], projected, provenance)
         if "del" in record:
             entry["deleted_topics"] += 1
             continue
         entry["records"] += 1
-        (sizes[group] if group is not None else other_size).add(record, provenance)
+        (sizes[group] if group is not None else other_size).add(projected, provenance)
         size = record.get("size")
         if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
             entry["records_with_size"] += 1
@@ -395,7 +651,7 @@ def _rutracker_group_summary(state: g.State, source: Dict[str, Any], total=None)
             "basis": "current profile category_groups applied to stored provenance forum_id"}
 
 
-def _category_summary(state: g.State, source: Dict[str, Any], categories, total=None) -> Dict[str, Any]:
+def _category_summary(state: g.State, source: Dict[str, Any], categories, publisher: Dict[str, Any], total=None, export_fields=None, include_ids=True, skip_zero_seeds=False) -> Dict[str, Any]:
     """Native/heuristic categories for all non-forum sources; labels may overlap."""
     entries = {c["name"]: {**_empty_category(c["name"]), "forum_count": None}
                for c in categories if c["name"] != "Other"}
@@ -406,14 +662,22 @@ def _category_summary(state: g.State, source: Dict[str, Any], categories, total=
     shards = {shard: ({**_empty_category(shard), "categories": set()}, _ExtraSizes())
               for shard in set(mapping.values())}
     for row in gp.track(state.db.execute(
-        "SELECT record_json,categories_json,provenance_json FROM observations WHERE source_id=? ORDER BY ih",
+        "SELECT ih,record_json,categories_json,provenance_json FROM observations WHERE source_id=? ORDER BY ih",
         (source["id"],),
     ), total):
         record = json.loads(row["record_json"])
         names = list(dict.fromkeys(json.loads(row["categories_json"] or "[]")))
         provenance = json.loads(row["provenance_json"] or "{}")
+        source_type = str(source.get("type") or source.get("id") or "")
+        seed_field = ("Seed" if source_type == "rutor" else
+                      "seeders" if source_type in {"csv", "torrents-csv-data"} else None)
+        if skip_zero_seeds and seed_field and _zero_seed(provenance.get(seed_field)):
+            continue
+        projected = _publish_projection(
+            state, record, names, provenance, source, publisher, export_fields, include_ids,
+        )
         if mapping:
-            _add_shard(shards, mapping, names or ["Other"], record, provenance)
+            _add_shard(shards, mapping, names or ["Other"], projected, provenance)
         for name in names or [None]:
             if name is None or name == "Other":
                 entry, size = other, other_size
@@ -426,7 +690,7 @@ def _category_summary(state: g.State, source: Dict[str, Any], categories, total=
                 entry["deleted_topics"] += 1
                 continue
             entry["records"] += 1
-            size.add(record, provenance)
+            size.add(projected, provenance)
             value = record.get("size")
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 entry["records_with_size"] += 1
@@ -446,14 +710,57 @@ def _visible_source(source):
             and source.get("metrics", {}).get("unique_infohashes", 0) > 0)
 
 
+def _ensure_publishable_hash_table(db: sqlite3.Connection) -> None:
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='inventory_publishable_hashes'"
+    ).fetchone()
+    if exists:
+        return
+    db.execute(
+        "CREATE TEMP TABLE inventory_publishable_hashes ("
+        "source_id TEXT NOT NULL, ih TEXT NOT NULL, PRIMARY KEY(source_id, ih)) WITHOUT ROWID"
+    )
+    for row in db.execute("SELECT source_id,ih,record_json FROM observations ORDER BY source_id,ih"):
+        if "del" not in json.loads(row["record_json"]):
+            db.execute(
+                "INSERT OR IGNORE INTO inventory_publishable_hashes(source_id,ih) VALUES(?,?)",
+                (row["source_id"], row["ih"]),
+            )
+
+
+def _build_publishable_hashes(state: g.State, skip_zero_seeds: bool = False) -> None:
+    """Materialize live rows that survive prepare's seed filter, disk-backed."""
+    state.db.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS inventory_publishable_hashes ("
+        "source_id TEXT NOT NULL, ih TEXT NOT NULL, PRIMARY KEY(source_id, ih)) WITHOUT ROWID"
+    )
+    state.db.execute("DELETE FROM inventory_publishable_hashes")
+    for row in state.db.execute(
+        "SELECT source_id,ih,record_json,provenance_json FROM observations ORDER BY source_id,ih"
+    ):
+        record = json.loads(row["record_json"])
+        if "del" in record:
+            continue
+        if skip_zero_seeds:
+            seed_field = ("Seed" if row["source_id"] == "rutor" else
+                          "seeders" if row["source_id"] in {"csv", "torrents-csv-data"} else None)
+            if seed_field:
+                provenance = json.loads(row["provenance_json"] or "{}")
+                if _zero_seed(provenance.get(seed_field)):
+                    continue
+        state.db.execute(
+            "INSERT OR IGNORE INTO inventory_publishable_hashes(source_id,ih) VALUES(?,?)",
+            (row["source_id"], row["ih"]),
+        )
+
+
 def _intersections(db: sqlite3.Connection) -> List[Dict[str, Any]]:
+    _ensure_publishable_hash_table(db)
     rows = db.execute(
         """
         SELECT a.source_id AS source_a, b.source_id AS source_b, COUNT(*) AS shared_infohashes
-        FROM observations a
-        JOIN observations b ON a.ih=b.ih AND a.source_id < b.source_id
-        WHERE substr(a.record_json,1,7)!='{"del":'
-          AND substr(b.record_json,1,7)!='{"del":'
+        FROM inventory_publishable_hashes a
+        JOIN inventory_publishable_hashes b ON a.ih=b.ih AND a.source_id < b.source_id
         GROUP BY a.source_id,b.source_id
         ORDER BY a.source_id,b.source_id
         """
@@ -467,16 +774,15 @@ def _intersections(db: sqlite3.Connection) -> List[Dict[str, Any]]:
 
 def _source_coverage(db: sqlite3.Connection, source_ids: Sequence[str]) -> List[Dict[str, Any]]:
     """Coverage by the UNION of other stored live inventories, not pairwise sums."""
+    _ensure_publishable_hash_table(db)
     counts = {}
     for row in db.execute(
         """SELECT a.source_id, COUNT(*) AS active,
                   SUM(CASE WHEN EXISTS (
-                      SELECT 1 FROM observations b
+                      SELECT 1 FROM inventory_publishable_hashes b
                       WHERE b.ih=a.ih AND b.source_id!=a.source_id
-                        AND substr(b.record_json,1,7)!='{"del":'
                   ) THEN 1 ELSE 0 END) AS covered
-           FROM observations a
-           WHERE substr(a.record_json,1,7)!='{"del":'
+           FROM inventory_publishable_hashes a
            GROUP BY a.source_id ORDER BY a.source_id"""
     ):
         counts[row["source_id"]] = (int(row["active"]), int(row["covered"]))
@@ -518,9 +824,24 @@ def _write_reports(
     source_configs: Sequence[Dict[str, Any]],
     source_results: Dict[str, Dict[str, Any]],
     selected_ids: Sequence[str],
+    publisher: Optional[Dict[str, Any]] = None,
+    tag_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     source_reports: Dict[str, Any] = {}
     category_files: Dict[str, str] = {}
+    export_fields = (tag_options or {}).get("export_fields")
+    include_tags = (tag_options or {}).get("include_tags", True) and (export_fields is None or "tags" in export_fields)
+    include_ids = include_tags and (tag_options or {}).get("include_unique_ids", True) is not False
+    rutor_config = next((item for item in source_configs if str(item.get("id")) == "rutor"), None)
+    rutor_status = (source_results.get("rutor") or {}).get("status")
+    rutor_available = (
+        rutor_config is not None
+        and rutor_config.get("enabled", True) is True
+        and rutor_status not in {"failed", "skipped", "unsupported", "disabled"}
+    )
+    skip_zero_seeds = bool((tag_options or {}).get("skip_zero_seeds", False))
+    _prepare_rutor_identifier_index(state, include_ids and rutor_available, skip_zero_seeds)
+    _build_publishable_hashes(state, skip_zero_seeds)
 
     for index, source in enumerate(source_configs):
         source_id = str(source["id"])
@@ -536,7 +857,16 @@ def _write_reports(
         total = (state.db.execute("SELECT COUNT(*) FROM observations WHERE source_id=?",
                                   (source_id,)).fetchone()[0] if gp.active() else None)
         gp.substage(f"{source_id}: calculating inventory metrics and sizes", .05, .45)
-        metrics, categories = _source_metrics(state, source_id, total)
+        export_fields = (tag_options or {}).get("export_fields")
+        include_projected_ids = include_ids and source_results.get(source_id, {}).get("status") not in {"failed", "skipped", "unsupported", "disabled"}
+        metrics, categories = _source_metrics(
+            state, source, publisher or {}, total, export_fields, include_projected_ids,
+            bool((tag_options or {}).get("skip_zero_seeds", False)),
+        )
+        tag_result = _source_tag_summary(state, source, publisher or {}, tag_options, total)
+        tag_summary = tag_result["tags"]
+        identifier_counts = tag_result["identifier_counts"]
+        tag_names = [item["tag"] for item in tag_summary]
         warnings = []
         if source_type in {"csv", "torrents-csv-data"} and source.get("filters"):
             warnings.append("CSV title filters are enabled; this inventory covers only matching rows.")
@@ -585,15 +915,24 @@ def _write_reports(
             "max_topics": result.get("topic_limit"),
             "metrics": metrics,
             "categories": categories,
+            "tags": tag_summary,
+            "tags_csv": ", ".join(tag_names),
+            "tag_count": len(tag_names),
+            "identifier_counts": identifier_counts,
         }
         field_summary = _field_summary(source, source_type)
         if field_summary:
             source_report["field_summary"] = field_summary
         gp.substage(f"{source_id}: calculating category sizes", .45, .9)
         if source_type != "rutracker":
-            source_report["category_group_summary"] = _category_summary(state, source, categories, total)
+            source_report["category_group_summary"] = _category_summary(
+                state, source, categories, publisher or {}, total, export_fields, include_projected_ids,
+                bool((tag_options or {}).get("skip_zero_seeds", False)),
+            )
         if source_type == "rutracker":
-            source_report["category_group_summary"] = _rutracker_group_summary(state, source, total)
+            source_report["category_group_summary"] = _rutracker_group_summary(
+                state, source, publisher or {}, total, export_fields, include_projected_ids,
+            )
             gp.substage(f"{source_id}: exporting deleted topics and category report", .9, 1)
             categories_dir.mkdir(parents=True, exist_ok=True)
             deleted_path = categories_dir / f"{_safe_name(source_id)}-deleted.ndjson"
@@ -625,6 +964,10 @@ def _write_reports(
                 "status": source_report["status"],
                 "metrics": metrics,
                 "categories": categories,
+                "tags": tag_summary,
+                "tags_csv": ", ".join(tag_names),
+                "tag_count": len(tag_names),
+                "identifier_counts": identifier_counts,
                 **({"category_group_summary": source_report["category_group_summary"]}
                    if "category_group_summary" in source_report else {}),
             }) + "\n").encode("utf-8"),
@@ -668,16 +1011,20 @@ def _write_reports(
     if visible_ids:
         placeholders = ",".join("?" for _ in visible_ids)
         row = state.db.execute(
-            f"SELECT COUNT(*), COUNT(DISTINCT ih), COUNT(DISTINCT CASE WHEN "
-            f"substr(record_json,1,7)!='{{\"del\":' THEN ih END) FROM observations "
+            f"SELECT COUNT(*), COUNT(DISTINCT ih) FROM observations "
             f"WHERE source_id IN ({placeholders})", visible_ids).fetchone()
-        result["visible_totals"] = dict(zip(("source_observations",
-            "unique_infohashes_across_sources_including_deletions",
-            "unique_live_infohashes_across_sources"), map(int, row)))
+        live_row = state.db.execute(
+            f"SELECT COUNT(DISTINCT ih) FROM inventory_publishable_hashes "
+            f"WHERE source_id IN ({placeholders})", visible_ids).fetchone()
+        result["visible_totals"] = {
+            "source_observations": int(row[0]),
+            "unique_infohashes_across_sources_including_deletions": int(row[1]),
+            "unique_live_infohashes_across_sources": int(live_row[0]),
+        }
     else:
         result["visible_totals"] = {key: 0 for key in result["totals"]}
     result["source_coverage_matrix"] = _coverage_matrix(source_reports, result["source_intersections"])
-    result["catalog_size_basis"] = "live normalized NDJSON incl newline; zlib level 6, independent <=8 MiB segments; estimate, not final publisher/SQLite size"
+    result["catalog_size_basis"] = "live NDJSON projected through the selected publish field whitelist and provider IDs; zlib level 6, independent <=8 MiB segments; estimate, not final publisher/SQLite size"
 
     failing = any(
         item["status"] in {"failed", "unsupported", "skipped"}
@@ -736,6 +1083,20 @@ def _group_html_row(entry: Dict[str, Any], esc, label: Optional[str] = None) -> 
         f"<td class='num'>{_format_bytes(entry.get('catalog_zlib_estimate_bytes'))}</td>"
         + _extra_html_row(entry, esc) + "</tr>"
     )
+
+
+def _identifier_counts_label(summary: Dict[str, Any]) -> str:
+    if not summary or not summary.get("distinct"):
+        return "Provider IDs: none"
+    labels = {"imdb": "IMDb", "kinopoisk": "Kinopoisk", "tmdb": "TMDb",
+              "tvdb": "TVDB", "tvmaze": "TVmaze", "mal": "MyAnimeList",
+              "anilist": "AniList"}
+    values = []
+    for provider, counts in sorted(summary.get("by_provider", {}).items()):
+        label = labels.get(provider, provider.upper())
+        values.append(f"{label}: {counts.get('distinct', 0):,} unique / {counts.get('records', 0):,} records")
+    return (f"Provider IDs: {summary.get('distinct', 0):,} unique across "
+            f"{summary.get('records', 0):,} records; " + ", ".join(values))
 
 
 def _render_html(report: Dict[str, Any]) -> str:
@@ -875,7 +1236,10 @@ def _render_html(report: Dict[str, Any]) -> str:
             f"<div><b>{_format_bytes(metrics.get('normalized_record_bytes'))}</b><span>normalized record JSON</span></div>"
             f"<div><b>{_format_bytes(metrics.get('catalog_ndjson_bytes'))}</b><span>Catalog NDJSON</span></div>"
             f"<div><b>{_format_bytes(metrics.get('catalog_zlib_estimate_bytes'))}</b><span>Catalog zlib estimate</span></div>"
-            f"</div>{warning_html}{group_html}"
+            f"</div><h3>Tags in the resulting list ({len(source.get('tags', []))})</h3>"
+            f"<p class='tag-list'>{esc(source.get('tags_csv') or '—')}</p>"
+            f"<p class='muted'>{esc(_identifier_counts_label(source.get('identifier_counts', {})))}</p>"
+            f"{warning_html}{group_html}"
             + _field_summary_html(source.get("field_summary", []), esc)
             + ("<details><summary>Native category / forum details</summary>" if summary is not None else "") +
             "<div class='table-wrap'><table><thead><tr>"
@@ -937,6 +1301,7 @@ def run_inventory(
     state_path: Path,
     categories_dir: Optional[Path] = None,
     source_ids: Optional[Sequence[str]] = None,
+    tag_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Inventory enabled sources independently, without a merged publisher export."""
     profile_path = profile_path.expanduser().resolve()
@@ -1060,7 +1425,7 @@ def run_inventory(
 
         report = _write_reports(
             state, report_path, categories_dir, run_id, sources,
-            source_results, sorted(selected),
+            source_results, sorted(selected), publisher, tag_options,
         )
         gp.stage("cleaning up inventory staging", 99, 99)
         state.db.execute("DELETE FROM runs WHERE id=?", (run_id,))

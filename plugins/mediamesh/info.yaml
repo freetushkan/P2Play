@@ -17,6 +17,7 @@ routes:
   - /api/session
   - /api/settings
   - /api/search
+  - /api/tags
   - /api/record
   - /api/lists
   - /api/discover

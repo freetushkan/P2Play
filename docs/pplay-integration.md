@@ -224,29 +224,36 @@ MediaMesh lists and the cover cache are all nested in pPlay's tree:
   A second pPlay instance (another user, another OS profile) gets its own directory and
   its own caches; nothing is shared through `/tmp`, a global cache directory or XDG paths.
 
-## 4b. Cover images and the double-cache rule
+## 4b. Cover images and provider poster ownership
 
-The server extracts a cover for a torrent added without a poster (an image file inside the
-torrent, then a frame of its video through ffmpeg) and caches it by infohash. Contract in
-[`covers.md`](covers.md); what pPlay must do:
+The P2Play instance is the sole network owner for every external provider poster. This
+applies to external daemons and to the embedded static core:
 
-- A poster the client sends (`poster` in `POST`/`PUT /api/v1/torrents`) wins. The server
-  never replaces it and reports `cover: false`. pPlay must keep passing its own poster when
-  it has one (catalog details, user choice) instead of relying on extraction.
-- `GET /api/v1/torrents/{hash}/cover` answers `200` with the bytes, `ETag` and
-  `Cache-Control: private, max-age=86400`, or `304` for a client that already has them.
-  The listing carries only `cover`/`cover_source`, never the bytes.
-- **Embedded network:** the cache already lives in
-  `<pPlay data>/p2play_embedded/covers/<infohash>.img`, inside pPlay's directory. pPlay
-  MUST NOT copy those bytes into `data/cache/posters`; it reads the file (or asks the
-  server for a path) and uses it directly. One file, one owner.
-- **External server:** pPlay keeps its own `PosterCache`, keyed `p2play-cover:<host>:<infohash>`,
-  which already stores one file per picture by md5. It must revalidate with the stored
-  `ETag` instead of re-downloading, and it must not keep a second copy of a picture it also
-  has locally.
-- Do not attach the cover cache to the download directory, the saved/offline storage or the
-  MediaMesh media packs: covers are per-torrent metadata and disappear with the last
-  library entry.
+- For a catalog record, pPlay calls authenticated `GET /api/v1/catalog/{hash}/metadata`.
+  P2Play looks up provider IDs, fetches any provider image itself, validates it and stores
+  the bytes in its infohash-owned cover cache. The response exposes ratings and, when an
+  image is available, a relative `poster_path` plus `poster_version`. It MUST NOT expose
+  the original external `poster_url`.
+- pPlay obtains image bytes only from that instance's
+  `GET /api/v1/catalog/{hash}/metadata/poster`. It uses the configured P2Play API root;
+  in embedded mode this resolves to `http://127.0.0.1:<port>/api/v1/...`. The request uses
+  the existing Bearer session. Do not fetch a provider host from pPlay, put the token in a
+  cache key, or bypass the configured TLS/credential policy.
+- Provider metadata and image share the server's access-based 30-day TTL. Reads of the
+  metadata and poster routes update `last_use`; writes are coalesced to at most once per
+  day. A failed poster fetch is retried at most once per hour; its provider URL remains in the server-only sidecar and is never part of the API response. The server is authoritative for refresh and expiry. pPlay may keep only its normal
+  bounded UI/cache representation; it must never become the external provider fetcher.
+- `POST /api/v1/catalog/{hash}/metadata` explicitly invalidates provider metadata so the
+  next metadata GET performs a fresh lookup. A cached user-selected/torrent-native cover
+  is not discarded to do so.
+- The separate library file-media route remains server-owned too:
+  `POST /api/v1/torrents/{hash}/files/{index}/metadata` must re-probe the file, including
+  attached-picture streams, after clearing that file's stale probe cache. An old
+  `probe` video frame may be replaced by a newly discovered `embedded:<file>` picture;
+  an explicit user/catalog poster is never replaced.
+- `GET /api/v1/torrents/{hash}/cover` continues to serve library cover bytes with ETag
+  and `Cache-Control: private, max-age=86400`; its `cover`/`cover_source` listing fields
+  remain separate from provider metadata enrichment.
 
 ## 5. Acceptance checks
 

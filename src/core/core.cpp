@@ -9,8 +9,8 @@
 #include <dirent.h>
 #include <fstream>
 #include <utime.h>
-#include <random>
 #include <sstream>
+#include <utility>
 
 #include <netdb.h>
 #include <sys/socket.h>
@@ -438,8 +438,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // one BitTorrent port for every socket, chosen once and kept (0: a random port per
         // socket, which the DHT cannot announce)
         if (m_settings.listenPort == 0) {
-            std::random_device rd;
-            m_settings.listenPort = 20000 + static_cast<int>(rd() % 40000);
+            // A listening port does not need cryptographic entropy. Keep first startup
+            // independent of std::random_device implementations unavailable on consoles.
+            const auto ticks = static_cast<uint64_t>(Clock::now().time_since_epoch().count());
+            m_settings.listenPort = 20000 + static_cast<int>(ticks % 40000ULL);
             json s = m_store.settings();
             s["PeersListenPort"] = m_settings.listenPort;
             m_store.setSettings(s);
@@ -450,7 +452,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
         sp.set_str(lt::settings_pack::listen_interfaces,
                    m_config.console ? "0.0.0.0:" + port : "0.0.0.0:" + port + ",[::]:" + port);
         sp.set_int(lt::settings_pack::alert_mask, lt::alert_category::status | lt::alert_category::error |
-                                                  lt::alert_category::storage | lt::alert_category::dht);
+                                                  lt::alert_category::storage | lt::alert_category::dht |
+                                                  lt::alert_category::peer | lt::alert_category::ip_block);
         sp.set_bool(lt::settings_pack::enable_outgoing_tcp, !m_settings.disableTcp);
         sp.set_bool(lt::settings_pack::enable_incoming_tcp, !m_settings.disableTcp);
         sp.set_bool(lt::settings_pack::enable_outgoing_utp, !m_settings.disableUtp);
@@ -536,8 +539,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // worker fills only those without a picture, and skips the cached misses
         for (const auto &entry : m_torrents) {
             const bool saved = entry.second->saved;
-            const std::string poster = entry.second->rec.poster;
-            if (saved && poster.empty()) coverRequest(entry.first);
+            if (saved) coverRequest(entry.first);
         }
         log("[Core] %s, libtorrent %s, storage %s, http port %d, %d torrents in the library, the owner's password %s",
             version(), LIBTORRENT_VERSION,
@@ -583,6 +585,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
         b("CoverFiles", m_settings.coverFiles);
         b("CoverEmbedded", m_settings.coverEmbedded);
         b("CoverProbe", m_settings.coverProbe);
+        if (s.contains("CoverMode") && s["CoverMode"].is_string()) {
+            CoverPolicy::Mode mode;
+            if (CoverPolicy::parse(s["CoverMode"].get<std::string>(), &mode)) m_settings.coverMode = mode;
+        }
         if (s.contains("DiskCacheSize") && s["DiskCacheSize"].is_number_integer())
             m_settings.diskCacheSize = s["DiskCacheSize"].get<int64_t>();
         if (m_settings.useDisk) m_settings.diskCacheEnabled = false;
@@ -688,6 +694,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 {"CoverFiles", m_settings.coverFiles},
                 {"CoverEmbedded", m_settings.coverEmbedded},
                 {"CoverProbe", m_settings.coverProbe},
+                {"CoverMode", CoverPolicy::toString(m_settings.coverMode)},
                 {"TorrentsSavePath", m_settings.savePath},
                 {"RemoveCacheOnDrop", false},
                 {"ForceEncrypt", false},
@@ -717,7 +724,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         static const std::set<std::string> used = {
                 "CacheSize", "ReaderReadAHead", "PreloadCache", "UseDisk", "TorrentsSavePath",
                 "DiskCacheEnabled", "DiskCacheSize", "CacheListsInMemory",
-                "CoverFiles", "CoverEmbedded", "CoverProbe",
+                "CoverFiles", "CoverEmbedded", "CoverProbe", "CoverMode",
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
                 "DisableUpload", "DisableTCP", "DisableUTP", "DisableDHT", "DisableMeshDirectory",
                 "DisableUPNP", "PeersListenPort"};
@@ -818,9 +825,82 @@ return "P2Play/" P2P_NATIVE_VERSION;
         return out;
     }
 
+    Core::TemporaryLease::TemporaryLease(Core *core, TorrentPtr torrent)
+        : m_core(core), m_torrent(std::move(torrent)) {}
+
+    Core::TemporaryLease::TemporaryLease(TemporaryLease &&other) noexcept
+        : m_core(std::exchange(other.m_core, nullptr)), m_torrent(std::move(other.m_torrent)) {}
+
+    Core::TemporaryLease &Core::TemporaryLease::operator=(TemporaryLease &&other) noexcept {
+        if (this != &other) {
+            reset();
+            m_core = std::exchange(other.m_core, nullptr);
+            m_torrent = std::move(other.m_torrent);
+        }
+        return *this;
+    }
+
+    Core::TemporaryLease::~TemporaryLease() { reset(); }
+
+    void Core::TemporaryLease::reset() {
+        if (m_core && m_torrent) m_core->releaseTemporary(m_torrent);
+        m_core = nullptr;
+        m_torrent.reset();
+    }
+
+    Core::TemporaryLease Core::addTemporary(const std::string &link, std::string &error) {
+        // add() acquires the reference while holding m_mutex, before activation can race
+        // with idle cleanup or a concurrent last-owner unlink.
+        TorrentPtr torrent = add(link, "", "", "", "", "", error, true);
+        return torrent ? TemporaryLease(this, std::move(torrent)) : TemporaryLease();
+    }
+
+    void Core::releaseTemporary(const TorrentPtr &torrent) {
+        if (!torrent) return;
+        bool orphaned = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (torrent->temporaryRefs > 0) --torrent->temporaryRefs;
+            torrent->lastUse = Clock::now();
+            orphaned = torrent->temporaryRefs == 0 && torrent->rec.users.empty() &&
+                       torrent->previewUsers.empty();
+        }
+        if (orphaned) remove(torrent);
+    }
+
+    void Core::expirePreviewLeases() {
+        const auto now = Clock::now();
+        std::vector<TorrentPtr> expired;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto &entry : m_torrents) {
+                const TorrentPtr &torrent = entry.second;
+                for (auto it = torrent->previewUsers.begin(); it != torrent->previewUsers.end();) {
+                    if (it->second <= now) it = torrent->previewUsers.erase(it);
+                    else ++it;
+                }
+                if (!torrent->saved && torrent->rec.users.empty() && torrent->previewUsers.empty() &&
+                    torrent->temporaryRefs == 0) expired.push_back(torrent);
+            }
+        }
+        for (const TorrentPtr &torrent : expired) remove(torrent);
+    }
+
     bool Core::owns(const TorrentPtr &t, const std::string &user) {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return t->rec.users.count(user) > 0 || t->previewUsers.count(user) > 0;
+        if (!t) return false;
+        bool owned = false, orphaned = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto now = Clock::now();
+            for (auto it = t->previewUsers.begin(); it != t->previewUsers.end();) {
+                if (it->second <= now) it = t->previewUsers.erase(it);
+                else ++it;
+            }
+            owned = t->rec.users.count(user) > 0 || t->previewUsers.count(user) > 0;
+            orphaned = !owned && t->rec.users.empty() && t->previewUsers.empty() && t->temporaryRefs == 0;
+        }
+        if (orphaned) remove(t);
+        return owned;
     }
 
     void Core::keep(const TorrentPtr &t, const std::string &user) {
@@ -835,17 +915,18 @@ return "P2Play/" P2P_NATIVE_VERSION;
     }
 
     void Core::unlink(const TorrentPtr &t, const std::string &user) {
-        bool last = false;
-        bool preview = false;
+        bool hasLibraryOwners = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            preview = t->previewUsers.erase(user) > 0;
-            if (!preview) t->rec.users.erase(user);
-            last = t->rec.users.empty() && t->previewUsers.empty();
+            // Preview grants and library ownership are independent. Removing either
+            // must never hide the other (or leave a stale database owner behind).
+            t->previewUsers.erase(user);
+            t->rec.users.erase(user);
+            hasLibraryOwners = !t->rec.users.empty();
         }
-        if (!preview) m_store.removeViewed(user, t->rec.hash, 0);
-        if (last) remove(t);
-        else if (!preview) save(t);
+        m_store.removeViewed(user, t->rec.hash, 0);
+        if (hasLibraryOwners) save(t);
+        else remove(t); // remove() defers final teardown while server leases still exist
     }
 
     void Core::removeUser(const std::string &user) {
@@ -862,6 +943,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 remove(t);
             }
         }
+        // Preview-only objects are not present in the persistent store's user index.
+        // Expire and collect any such objects after clearing the user's grants.
+        expirePreviewLeases();
     }
 
     Core::TorrentPtr Core::find(const std::string &hash) {
@@ -872,7 +956,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
     Core::TorrentPtr Core::add(const std::string &linkIn, const std::string &title, const std::string &poster,
                                const std::string &category, const std::string &data, const std::string &saveFor,
-                               std::string &error) {
+                               std::string &error, bool acquireTemporaryRef) {
         const bool save = !saveFor.empty();
         std::string link = linkIn;
         size_t amp;
@@ -888,7 +972,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             if (!fetchUrl(link, 16u * 1024u * 1024u, body, contentType, error)) {
                 return nullptr;
             }
-            return addMetadata(body, title, poster, category, data, saveFor, error);
+            return addMetadata(body, title, poster, category, data, saveFor, error, acquireTemporaryRef);
         }
         if (link.rfind("file://", 0) == 0 || (!link.empty() && link[0] == '/')) {
             std::string body;
@@ -896,7 +980,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 error = "cannot read " + link;
                 return nullptr;
             }
-            return addMetadata(body, title, poster, category, data, saveFor, error);
+            return addMetadata(body, title, poster, category, data, saveFor, error, acquireTemporaryRef);
         }
         // torrs://: the infohash, the trackers and the card's fields (those given win)
         std::string title2 = title, poster2 = poster, category2 = category;
@@ -950,17 +1034,25 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 }
                 m_torrents[hash] = t;
             }
-            // legacy compatibility's AddTorrent: a field given fills an empty one (set changes them)
-            const TorrentRecord before = t->rec;
-            if (!title2.empty() && (t->rec.title.empty() || t->rec.title == atp.name)) t->rec.title = title2;
-            if (!poster2.empty() && t->rec.poster.empty()) t->rec.poster = poster2;
-            if (!category2.empty() && t->rec.category.empty()) t->rec.category = category2;
-            if (!data.empty() && t->rec.data.empty()) t->rec.data = data;
-            filled = t->saved && (before.title != t->rec.title || before.poster != t->rec.poster ||
-                                  before.category != t->rec.category || before.data != t->rec.data);
+            // A transient preview must not mutate a record already owned by a library.
+            // This also covers metadata carried inside torrs:// itself (title/poster/category),
+            // not just the explicit fields supplied by the caller.
+            if (acquireTemporaryRef) ++t->temporaryRefs;
+            if (save || !t->saved) {
+                const TorrentRecord before = t->rec;
+                if (!title2.empty() && (t->rec.title.empty() || t->rec.title == atp.name)) t->rec.title = title2;
+                if (!poster2.empty() && t->rec.poster.empty()) t->rec.poster = poster2;
+                if (!category2.empty() && t->rec.category.empty()) t->rec.category = category2;
+                if (!data.empty() && t->rec.data.empty()) t->rec.data = data;
+                filled = t->saved && (before.title != t->rec.title || before.poster != t->rec.poster ||
+                                      before.category != t->rec.category || before.data != t->rec.data);
+            }
             t->lastUse = Clock::now();
         }
         if (!activate(t, error)) {
+            // Failed activation must not leave an ownerless transient object in memory.
+            if (acquireTemporaryRef) releaseTemporary(t);
+            else remove(t);
             return nullptr;
         }
         if (save) {
@@ -1031,7 +1123,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
     Core::TorrentPtr Core::addMetadata(const std::string &torrentFile, const std::string &title, const std::string &poster,
                                        const std::string &category, const std::string &data,
-                                       const std::string &saveFor, std::string &error) {
+                                       const std::string &saveFor, std::string &error, bool acquireTemporaryRef) {
         lt::error_code ec;
         auto ti = std::make_shared<lt::torrent_info>(torrentFile.data(), static_cast<int>(torrentFile.size()), ec);
         if (ec) {
@@ -1051,7 +1143,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
             }
         }
         std::string magnet = lt::make_magnet_uri(*ti);
-        return add(magnet, title.empty() ? ti->name() : title, poster, category, data, saveFor, error);
+        return add(magnet, title.empty() ? ti->name() : title, poster, category, data,
+                   saveFor, error, acquireTemporaryRef);
     }
 
     bool Core::activate(const TorrentPtr &t, std::string &error) {
@@ -1174,9 +1267,6 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // nothing is downloaded but the readers' windows
         h.prioritize_files(std::vector<lt::download_priority_t>(static_cast<size_t>(fs.num_files()), lt::dont_download));
 
-        // the metadata kept for the next opening: resume data (with the v2 piece layers once
-        // known; written again when the torrent is closed)
-        h.save_resume_data(lt::torrent_handle::save_info_dict);
         bool saved;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -1194,6 +1284,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
             saved = t->saved;
         }
         if (saved) {
+            // Only library torrents need a resume file. Preview/cover-worker activations
+            // are volatile and are cleaned up on close; do not write flash for them.
+            h.save_resume_data(lt::torrent_handle::save_info_dict);
             save(t);
             bool needsCover = false;
             {
@@ -1209,8 +1302,21 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
     bool Core::waitInfo(const TorrentPtr &t, std::chrono::seconds timeout) {
         std::unique_lock<std::mutex> lock(m_mutex);
-        return m_changed.wait_for(lock, timeout, [&] { return m_stopping || t->gotInfo || !t->active; }) &&
-               t->gotInfo && !m_stopping;
+        const bool signaled = m_changed.wait_for(lock, timeout, [&] {
+            return m_stopping || t->gotInfo || !t->active;
+        });
+        if (signaled && t->gotInfo && !m_stopping) return true;
+        const bool timedOut = !signaled && !m_stopping && t->active && !t->gotInfo;
+        const std::string hash = t->rec.hash;
+        const lt::torrent_handle handle = t->handle;
+        lock.unlock();
+        if (timedOut && handle.is_valid()) {
+            const auto status = handle.status();
+            log("[Torrent:%s] metadata timeout: peers=%d seeds=%d received=%lld bytes",
+                hash.c_str(), status.num_peers, status.num_seeds,
+                static_cast<long long>(status.total_download));
+        }
+        return false;
     }
 
     void Core::save(const TorrentPtr &t) {
@@ -1241,7 +1347,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             t->wanted.clear();
             t->pinned.clear();
             saved = t->saved;
-            if (!saved) {
+            if (!saved && t->previewUsers.empty() && t->temporaryRefs == 0) {
                 m_torrents.erase(t->rec.hash);
             }
         }
@@ -1272,20 +1378,34 @@ return "P2Play/" P2P_NATIVE_VERSION;
     }
 
     void Core::remove(const TorrentPtr &t) {
+        if (!t) return;
+        bool deferred = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            // An explicit library removal drops the database owner immediately, but the
+            // live object remains until server-owned previews/operations release it.
+            if (!t->rec.users.empty()) return;
+            const auto now = Clock::now();
+            for (auto it = t->previewUsers.begin(); it != t->previewUsers.end();) {
+                if (it->second <= now) it = t->previewUsers.erase(it);
+                else ++it;
+            }
             t->saved = false;
+            deferred = t->temporaryRefs > 0 || !t->previewUsers.empty();
         }
+        m_store.removeTorrent(t->rec.hash);
+        if (deferred) return;
+
         close(t);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_torrents.erase(t->rec.hash);
         }
-        m_store.removeTorrent(t->rec.hash);
         std::remove(m_store.metadataPath(t->rec.hash).c_str());
         std::remove(m_store.resumePath(t->rec.hash).c_str());
         if (!m_settings.useDisk) removeDirectoryTree(m_store.dir() + "/torrent-cache/" + t->rec.hash);
-        coverForget(t->rec.hash);
+        // Cover files are shared by infohash and intentionally outlive a library entry.
+        // coverCleanup() expires them by last access; only an explicit reset forgets one.
     }
 
     json Core::filesData(const TorrentPtr &t) {
@@ -1465,6 +1585,11 @@ return "P2Play/" P2P_NATIVE_VERSION;
                            lt::alert_cast<lt::listen_failed_alert>(a) || lt::alert_cast<lt::listen_succeeded_alert>(a) ||
                            lt::alert_cast<lt::metadata_failed_alert>(a)) {
                     log("[Torrent] %s", a->message().c_str());
+                } else if (lt::alert_cast<lt::peer_error_alert>(a) ||
+                           lt::alert_cast<lt::peer_blocked_alert>(a)) {
+                    log("[Peer] %s", a->message().c_str());
+                } else if (lt::alert_cast<lt::dht_error_alert>(a)) {
+                    log("[DHT] %s", a->message().c_str());
                 }
             }
         }
@@ -1486,12 +1611,13 @@ return "P2Play/" P2P_NATIVE_VERSION;
             for (int i = 0; i < 10 && !m_stopping; i++) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
+            expirePreviewLeases();
             std::vector<TorrentPtr> idle;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 for (const auto &e : m_torrents) {
                     const Torrent &t = *e.second;
-                    if (t.active && t.readers == 0 && !t.preloading &&
+                    if (t.active && t.readers == 0 && !t.preloading && t.temporaryRefs == 0 &&
                         Clock::now() - t.lastUse > std::chrono::seconds(m_settings.disconnectTimeout)) {
                         idle.push_back(e.second);
                     }

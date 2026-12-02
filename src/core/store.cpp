@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "torrent_tags.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -143,8 +144,18 @@ namespace p2p {
                 }
                 r.link = str(item, "link");
                 r.title = str(item, "title");
+                r.originalTitle = str(item, "original_title");
                 r.poster = str(item, "poster");
                 r.category = str(item, "category");
+                r.imdbRating = item.value("imdb_rating", 0.0);
+                r.imdbVotes = num(item, "imdb_votes");
+                r.kinopoiskRating = item.value("kinopoisk_rating", 0.0);
+                r.kinopoiskVotes = num(item, "kinopoisk_votes");
+                r.metadataUpdated = num(item, "metadata_updated");
+                if (item.contains("tags")) {
+                    std::string ignored;
+                    TorrentTags::fromJson(item["tags"], r.tags, &ignored);
+                }
                 r.data = str(item, "data");
                 r.name = str(item, "name");
                 r.timestamp = num(item, "timestamp");
@@ -379,8 +390,13 @@ namespace p2p {
             for (const auto &u : r.users) {
                 users[u.first] = u.second;
             }
-            t.push_back({{"hash", r.hash}, {"link", r.link}, {"title", r.title}, {"poster", r.poster},
-                         {"category", r.category}, {"data", r.data}, {"name", r.name},
+            t.push_back({{"hash", r.hash}, {"link", r.link}, {"title", r.title},
+                         {"original_title", r.originalTitle}, {"poster", r.poster},
+                         {"category", r.category}, {"tags", r.tags},
+                         {"imdb_rating", r.imdbRating}, {"imdb_votes", r.imdbVotes},
+                         {"kinopoisk_rating", r.kinopoiskRating}, {"kinopoisk_votes", r.kinopoiskVotes},
+                         {"metadata_updated", r.metadataUpdated},
+                         {"data", r.data}, {"name", r.name},
                          {"timestamp", r.timestamp}, {"size", r.size}, {"files", files}, {"users", users}});
         }
         writeFile("torrents.json", t.dump(1));

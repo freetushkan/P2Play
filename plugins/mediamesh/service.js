@@ -88,6 +88,11 @@
         if (!HASH.test(r.hash) || r.hash.toLowerCase() !== hash.toLowerCase()) fail(502, "Daemon returned the wrong torrent.");
         return r;
     }
+    function isIdentifierTag(value) {
+        return typeof value === "string" &&
+            (/^id:[a-z][a-z0-9_-]{0,23}:[A-Za-z0-9._~+-]{1,96}$/.test(value) ||
+             /^(?:imdb|kp|kinopoisk):/i.test(value));
+    }
     function publicRecord(r) {
         // Explicit projection: no raw upstream fields, external HTML or images in the browser.
         return { hash: text(r.hash, 64), title: text(r.title, 1024), size: r.size || 0,
@@ -136,6 +141,13 @@
         ts.storage.set("settings", JSON.stringify({ url: url, token: token }));
         res.json({ status: "saved", token_configured: !!token });
     });
+    route("get", "/api/tags", 10, function (req, res) {
+        var data = daemon("get", "/api/v1/catalog/tags");
+        if (!Array.isArray(data.tags)) fail(502, "Invalid daemon tag response.");
+        res.json({ tags: data.tags.slice(0, 10000).map(function (tag) {
+            return text(tag, 512);
+        }).filter(function (tag) { return !!tag; }) });
+    });
     route("get", "/api/search", 10, function (req, res) {
         var q = text(req.query.q, 512), tag = text(req.query.tag, 128);
         var limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
@@ -166,7 +178,8 @@
                 magnet += "&tr=" + encodeURIComponent(tracker);
         });
         try {
-            ts.torrent.add(magnet, { title: text(r.title, 1024), category: Array.isArray(r.tags) ? text(r.tags[0], 128) : "",
+            var category = Array.isArray(r.tags) ? r.tags.find(function (tag) { return !isIdentifierTag(tag); }) : "";
+            ts.torrent.add(magnet, { title: text(r.title, 1024), category: text(category || "", 128),
                 user_id: req.user.id, save_to_db: true });
         } catch (_) { fail(502, "Silo could not add this torrent. Check your torrent quota and server logs."); }
         res.status(201).json({ status: "added", hash: r.hash.toLowerCase() });

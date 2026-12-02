@@ -1,4 +1,5 @@
 #include "mesh.hpp"
+#include "mesh_identifier_tag.hpp"
 #include "torrs.hpp"
 
 #include <algorithm>
@@ -189,7 +190,11 @@ namespace p2p {
                 if (!j[key].is_array() || j[key].size() > 64) return "bad tags or trackers";
                 for (const auto &v : j[key]) {
                     if (!v.is_string() || v.get<std::string>().size() > 512) return "bad tags or trackers";
-                    (key[1] == 'a' ? r.tags : r.trackers).push_back(v.get<std::string>());
+                    const std::string tag = v.get<std::string>();
+                    // Tags are opaque protocol strings. Interpret the reserved ID
+                    // namespace for search/UI, but do not reject future providers or
+                    // values when receiving a signed list from another client.
+                    (key[1] == 'a' ? r.tags : r.trackers).push_back(tag);
                 }
             }
             if (j.contains("description_ref") && !parseRef(j["description_ref"], "description", r.descriptionRef)) return "bad description_ref";
@@ -327,7 +332,12 @@ namespace p2p {
         auto j = recordJson(*this); j.erase("ih"); j["hash"] = ih;
         j["lists"] = std::vector<std::string>(lists.begin(), lists.end());
         if (ih.size() == 40) {
-            Torrs t; t.hash = ih; t.title = title; t.poster = poster; t.category = tags.empty() ? "" : tags.front(); t.size = size; t.trackers = trackers;
+            Torrs t; t.hash = ih; t.title = title; t.poster = poster;
+            const auto category = std::find_if(tags.begin(), tags.end(), [](const std::string &tag) {
+                return !p2p::MeshIdentifierTag::isIdentifierTag(tag);
+            });
+            t.category = category == tags.end() ? "" : *category;
+            t.size = size; t.trackers = trackers;
             j["torrs"] = torrsPack(t);
         }
         return j;
@@ -407,7 +417,8 @@ namespace p2p {
                            const MeshPolicy *overridePolicy, bool loadRecords, bool retainRecords,
                         std::function<bool(const MeshRecord &)> recordFilter,
                         std::function<int(const MeshRecord &)> recordRank,
-                        size_t recordLimit) const {
+                        size_t recordLimit,
+                        std::function<void(const MeshRecord &)> recordVisitor) const {
         std::string raw;
         if (manifest) raw = *manifest;
         else if (!readFile(dir + "/manifest.ben", raw, kMaxManifest)) return "no manifest";
@@ -508,7 +519,10 @@ namespace p2p {
         // walk them newest-first and keep only the latest occurrence of each hash.
         // This lets us enforce the result limit without ever constructing a full map
         // of the catalog, while preserving tombstone/update semantics.
-        const bool boundedLatest = retainRecords && recordLimit > 0 && recordRank;
+        // A visitor-only scan also walks newest-first and remembers only seen hashes,
+        // so callers can inspect the effective catalog without retaining MeshRecord objects.
+        const bool visitLatest = !retainRecords && static_cast<bool>(recordVisitor);
+        const bool boundedLatest = visitLatest || (retainRecords && recordLimit > 0 && recordRank);
         auto processLine = [&](const std::string &line, const MeshFile &descriptor,
                                int64_t &count) -> std::string {
             if (line.size() > kMaxLine) return "record too long";
@@ -521,10 +535,8 @@ namespace p2p {
             if (!err.empty()) return descriptor.path + ": " + err;
             if (r.shard != descriptor.shard) return "record shard disagrees with descriptor";
             if (!removed.empty()) {
-                if (retainRecords) {
-                    if (boundedLatest) seen.insert(removed);
-                    else records.erase(removed);
-                }
+                if (boundedLatest) seen.insert(removed);
+                else if (retainRecords) records.erase(removed);
                 return "";
             }
             for (auto item : {std::make_pair("description", &r.descriptionRef),
@@ -536,6 +548,13 @@ namespace p2p {
                     ref.offset > f->second.bytes - ref.length) return "media reference outside signed pack";
             }
             r.lists.insert(out.card.pubkey);
+            if (visitLatest) {
+                // In reverse segment order, the first live row (or tombstone above)
+                // is the current state for this infohash. Do not retain the full row.
+                if (!seen.insert(r.ih).second) return "";
+                recordVisitor(r);
+                return "";
+            }
             if (!retainRecords) return "";
             if (boundedLatest) {
                 // Older copies are ignored, including an older matching record
@@ -682,26 +701,83 @@ namespace p2p {
         return true;
     }
 
+    std::vector<std::string> Mesh::tags() const {
+        std::set<std::string> unique;
+        std::vector<std::string> keys;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_cacheRecordsInMemory) {
+                for (const auto &entry : m_index)
+                    unique.insert(entry.second.tags.begin(), entry.second.tags.end());
+            } else {
+                for (const auto &entry : m_lists) keys.push_back(entry.first);
+            }
+        }
+        // In disk-backed mode, scan one signed list at a time and discard its records.
+        for (const std::string &pubkey : keys) {
+            Loaded loaded;
+            const auto collectTags = [&](const MeshRecord &record) {
+                unique.insert(record.tags.begin(), record.tags.end());
+            };
+            // Do not materialize a whole source list in RAM just to build the
+            // category/identifier suggestion set. read() walks latest records
+            // in reverse order and visits each effective infohash once.
+            if (!read(listDir(pubkey), loaded, nullptr, nullptr, true, false,
+                      {}, {}, 0, collectTags).empty()) continue;
+        }
+        return std::vector<std::string>(unique.begin(), unique.end());
+    }
+
     std::vector<MeshRecord> Mesh::search(const std::string &query, const std::string &tag, size_t limit,
                                          const std::set<std::string> &lists) const {
         if (!limit) return {};
         const std::vector<std::string> want = words(meshFold(query));
         const std::string tagFolded = meshFold(tag);
+        bool categoryTagFound = false;
+        auto matchesCategoryTag = [&](const MeshRecord &record) {
+            return !tagFolded.empty() &&
+                std::any_of(record.tags.begin(), record.tags.end(), [&](const std::string &value) {
+                    return !MeshIdentifierTag::isIdentifierTag(value) &&
+                           meshFold(value) == tagFolded;
+                });
+        };
+        // Category values have priority over bare provider IDs. A query such as
+        // "tt123" or "123" is treated as an identifier only if no ordinary
+        // category with that exact value exists in the selected catalog scope.
+        // Keep category matches above ID matches while bounded disk reads retain
+        // their best candidates; identifier-only hits are removed if a category
+        // was found anywhere in the scope.
+        const int categoryPriority = static_cast<int>(std::min<size_t>(
+            want.size() * 2 + 1,
+            static_cast<size_t>(std::numeric_limits<int>::max() / 2)));
         auto recordRank = [&](const MeshRecord &record) {
-            if (!tagFolded.empty() && std::none_of(record.tags.begin(), record.tags.end(),
-                    [&](const std::string &value) { return meshFold(value) == tagFolded; })) return -1;
-            if (want.empty()) return 0;
-            const std::string title = meshFold(record.title);
-            std::string tags;
-            if (!want.empty()) {
-                for (const std::string &value : record.tags) tags += " " + meshFold(value);
+            bool categoryMatch = false;
+            bool identifierMatch = false;
+            if (!tagFolded.empty()) {
+                for (const std::string &value : record.tags) {
+                    if (!MeshIdentifierTag::isIdentifierTag(value) &&
+                        meshFold(value) == tagFolded) {
+                        categoryMatch = true;
+                    } else if (MeshIdentifierTag::isIdentifierTag(value) &&
+                               MeshIdentifierTag::matchesTagQuery(value, tag)) {
+                        identifierMatch = true;
+                    }
+                }
+                if (categoryMatch) categoryTagFound = true;
+                if (!categoryMatch && !identifierMatch) return -1;
             }
             int score = 0;
-            for (const std::string &word : want) {
-                if (title.find(word) != std::string::npos) score += 2;
-                else if (tags.find(word) != std::string::npos) score += 1;
-                else return -1;
+            if (!want.empty()) {
+                const std::string title = meshFold(record.title);
+                std::string tags;
+                for (const std::string &value : record.tags) tags += " " + meshFold(value);
+                for (const std::string &word : want) {
+                    if (title.find(word) != std::string::npos) score += 2;
+                    else if (tags.find(word) != std::string::npos) score += 1;
+                    else return -1;
+                }
             }
+            if (categoryMatch) score += categoryPriority;
             return score;
         };
         auto recordBetter = [&](const MeshRecord &a, const MeshRecord &b) {
@@ -797,6 +873,11 @@ namespace p2p {
             for (const auto &entry : m_index) consider(entry.second);
         } else {
             for (const auto &entry : diskRecords) consider(entry.second);
+        }
+        if (categoryTagFound) {
+            hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const auto &hit) {
+                return !matchesCategoryTag(hit.second);
+            }), hits.end());
         }
         std::sort(hits.begin(), hits.end(), betterHit);
         std::vector<MeshRecord> out;
