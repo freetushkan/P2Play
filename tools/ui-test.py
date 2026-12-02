@@ -445,7 +445,7 @@ def native_library():
     uncategorized_hash = "f" * 40
     page_cards.append(make_torrs_link(
         uncategorized_hash, "Native uncategorized record"))
-    page_payload = ("\\n".join(page_cards) + "\\n").encode()
+    page_payload = ("\n".join(page_cards) + "\n").encode()
     status, page_import = api_v1(
         "POST", "/api/v1/library/import", page_payload, token=user_token,
         content_type="text/plain; charset=utf-8")
@@ -540,7 +540,7 @@ def native_library():
                   "date": 1700000000, "size": 12345}
         status, pending = api_v1(
             "POST", "/api/v1/publish/" + pubkey + "/records",
-            (json.dumps(record) + "\\n").encode(),
+            (json.dumps(record) + "\n").encode(),
             content_type="application/x-ndjson")
         check(status == 200 and pending["count"] == 1,
               "native API accepts a list record: " + name)
