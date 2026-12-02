@@ -433,6 +433,199 @@ def native_library():
     check(status == 200 and own_after["total"] == 0,
           "the second user's library is empty after their own removal")
 
+    # Exercise the native library's real server-side page contract above the 1000-row
+    # page limit, isolated to a disposable account. A single portable import keeps this
+    # deterministic and does not create active torrent sessions.
+    page_hashes = [format(0x100000 + i, "040x") for i in range(1005)]
+    page_cards = [
+        make_torrs_link(infohash, "Native page record %04d" % i,
+                        category="Bulk", size=i + 1)
+        for i, infohash in enumerate(page_hashes)
+    ]
+    uncategorized_hash = "f" * 40
+    page_cards.append(make_torrs_link(
+        uncategorized_hash, "Native uncategorized record"))
+    page_payload = ("\\n".join(page_cards) + "\\n").encode()
+    status, page_import = api_v1(
+        "POST", "/api/v1/library/import", page_payload, token=user_token,
+        content_type="text/plain; charset=utf-8")
+    check(status == 200 and page_import["added"] == 1006 and
+          page_import["rejected"] == 0 and page_import["skipped"] == 0,
+          "native library imports a 1006-row pagination fixture into an isolated user")
+
+    status, first_page = api_v1(
+        "GET", "/api/v1/library/torrents?sort=title&order=asc&offset=0&limit=1000",
+        token=user_token)
+    status2, second_page = api_v1(
+        "GET", "/api/v1/library/torrents?sort=title&order=asc&offset=1000&limit=1000",
+        token=user_token)
+    paged_items = first_page.get("items", []) + second_page.get("items", [])
+    paged_hashes = [item["hash"] for item in paged_items]
+    paged_titles = [item["title"] for item in paged_items]
+    check(status == 200 and status2 == 200 and first_page["total"] == 1006 and
+          second_page["total"] == 1006 and first_page["offset"] == 0 and
+          second_page["offset"] == 1000 and first_page["limit"] == 1000 and
+          len(first_page["items"]) == 1000 and len(second_page["items"]) == 6 and
+          len(set(paged_hashes)) == 1006 and set(paged_hashes) == set(page_hashes + [uncategorized_hash]),
+          "library pagination returns every row once across the 1000-row boundary")
+    check(paged_titles == sorted(paged_titles, key=str.casefold),
+          "title sorting is applied to the full library before page slicing")
+
+    status, filtered_tail = api_v1(
+        "GET", "/api/v1/library/torrents?category=bulk&sort=title&order=asc&offset=1000&limit=1000",
+        token=user_token)
+    check(status == 200 and filtered_tail["total"] == 1005 and
+          len(filtered_tail["items"]) == 5 and
+          all(item["category"] == "Bulk" for item in filtered_tail["items"]),
+          "category filtering runs before pagination and keeps the final partial page")
+    status, uncategorized_page = api_v1(
+        "GET", "/api/v1/library/torrents?category=none", token=user_token)
+    check(status == 200 and uncategorized_page["total"] == 1 and
+          [item["hash"] for item in uncategorized_page["items"]] == [uncategorized_hash],
+          "the uncategorized filter returns only records without a category")
+    status, page_categories = api_v1(
+        "GET", "/api/v1/library/categories", token=user_token)
+    check(status == 200 and set(page_categories["categories"]) == {"Bulk"},
+          "library categories report the user's distinct non-empty categories")
+    status, matching_page = api_v1(
+        "GET", "/api/v1/library/torrents?q=Native%20page%20record%200999",
+        token=user_token)
+    status2, empty_page = api_v1(
+        "GET", "/api/v1/library/torrents?q=no-such-native-record",
+        token=user_token)
+    check(status == 200 and matching_page["total"] == 1 and
+          matching_page["items"][0]["hash"] == page_hashes[999] and
+          status2 == 200 and empty_page["total"] == 0 and not empty_page["items"],
+          "library query filtering supports one match and an empty result")
+    status, largest = api_v1(
+        "GET", "/api/v1/library/torrents?sort=size&order=desc&limit=1",
+        token=user_token)
+    status2, smallest = api_v1(
+        "GET", "/api/v1/library/torrents?sort=size&order=asc&limit=1",
+        token=user_token)
+    check(status == 200 and largest["items"][0]["size"] == 1005 and
+          status2 == 200 and smallest["items"][0]["size"] == 0,
+          "size sorting supports both directions over the complete library")
+    date_pages = []
+    for order in ("asc", "desc"):
+        date_status, date_page = api_v1(
+            "GET", "/api/v1/library/torrents?sort=date&order=" + order + "&limit=1",
+            token=user_token)
+        date_pages.append(date_status == 200 and date_page["total"] == 1006 and
+                          len(date_page["items"]) == 1)
+    check(all(date_pages), "date sorting accepts ascending and descending order")
+    status, over_limit = api_v1(
+        "GET", "/api/v1/library/torrents?limit=1001", token=user_token)
+    status2, bad_sort = api_v1(
+        "GET", "/api/v1/library/torrents?sort=invalid", token=user_token)
+    status3, bad_order = api_v1(
+        "GET", "/api/v1/library/torrents?order=sideways", token=user_token)
+    check(status == 400 and status2 == 400 and status3 == 400,
+          "library pagination and sorting reject out-of-contract parameters")
+    status, isolated = api_v1(
+        "GET", "/api/v1/library/torrents?q=Native%20page%20record")
+    check(status == 200 and isolated["total"] == 0,
+          "large library pages remain isolated to the account that imported them")
+
+    # Native list inventory and scope APIs used by the search/manage dialogs.
+    def publish_contract_list(name, infohash, title):
+        status, created = api_v1("POST", "/api/v1/publish", {
+            "name": name, "description": "Native dialog API regression fixture"
+        })
+        pubkey = created.get("pubkey", "") if created else ""
+        check(status == 201 and len(pubkey) == 64,
+              "native API creates a publisher list: " + name)
+        record = {"ih": infohash, "title": title, "shard": "default",
+                  "date": 1700000000, "size": 12345}
+        status, pending = api_v1(
+            "POST", "/api/v1/publish/" + pubkey + "/records",
+            (json.dumps(record) + "\\n").encode(),
+            content_type="application/x-ndjson")
+        check(status == 200 and pending["count"] == 1,
+              "native API accepts a list record: " + name)
+        status, released = api_v1(
+            "POST", "/api/v1/publish/" + pubkey + "/release", {})
+        check(status == 200 and released["seq"] >= 1,
+              "native API releases a list version: " + name)
+        return pubkey
+
+    list_a = publish_contract_list(
+        "Native dialog scope A", "1" * 40, "Native dialog scope Alpha")
+    list_b = publish_contract_list(
+        "Native dialog scope B", "2" * 40, "Native dialog scope Beta")
+    scope_query = urllib.parse.urlencode({"q": "Native dialog scope"})
+    status, all_scope = api_v1("GET", "/api/v1/catalog/search?" + scope_query)
+    one_scope_query = urllib.parse.urlencode({
+        "q": "Native dialog scope", "list": list_a
+    })
+    status2, one_scope = api_v1(
+        "GET", "/api/v1/catalog/search?" + one_scope_query)
+    many_scope_query = urllib.parse.urlencode({
+        "q": "Native dialog scope", "lists": list_a + "," + list_b
+    })
+    status3, many_scope = api_v1(
+        "GET", "/api/v1/catalog/search?" + many_scope_query)
+    invalid_scope_query = urllib.parse.urlencode({
+        "q": "Native dialog scope", "lists": "not-a-public-key"
+    })
+    status4, invalid_scope = api_v1(
+        "GET", "/api/v1/catalog/search?" + invalid_scope_query)
+    check(status == 200 and len(all_scope["results"]) == 2 and
+          status2 == 200 and [x["hash"] for x in one_scope["results"]] == ["1" * 40] and
+          status3 == 200 and {x["hash"] for x in many_scope["results"]} == {"1" * 40, "2" * 40} and
+          status4 == 200 and not invalid_scope["results"],
+          "catalog search supports all, one, multiple and invalid selected-list scopes without widening")
+
+    status, list_inventory = api_v1("GET", "/api/v1/lists")
+    inventory_keys = {item.get("pubkey") for item in list_inventory.get("lists", [])}
+    status2, discovery = api_v1("GET", "/api/v1/lists/discover")
+    status3, list_status = api_v1(
+        "GET", "/api/v1/lists/" + list_a + "/status")
+    check(status == 200 and {list_a, list_b}.issubset(inventory_keys) and
+          status2 == 200 and isinstance(discovery.get("lists"), list) and
+          status3 == 200 and list_status.get("pubkey") == list_a and
+          list_status.get("seq", 0) >= 1 and "net" in list_status,
+          "native list inventory, network discovery and per-list status expose the dialog contract")
+
+    policy_path = "/api/v1/lists/" + list_a + "/policy"
+    status, policy_before = api_v1("GET", policy_path)
+    policy_update = {
+        "shards": ["*"], "record_bytes": 128 * 1024 * 1024,
+        "media_bytes": 64 * 1024 * 1024, "cache_bytes": 16 * 1024 * 1024
+    }
+    status2, policy_saved = api_v1("POST", policy_path, policy_update)
+    status3, policy_after = api_v1("GET", policy_path)
+    saved_policy = policy_after.get("policy", {})
+    check(status == 200 and isinstance(policy_before.get("policy"), dict) and
+          status2 == 200 and policy_saved.get("status") == "updated" and
+          status3 == 200 and saved_policy.get("shards") == ["*"] and
+          saved_policy.get("record_bytes") == policy_update["record_bytes"] and
+          saved_policy.get("media_bytes") == policy_update["media_bytes"] and
+          saved_policy.get("cache_bytes") == policy_update["cache_bytes"],
+          "list policy supports reading and persisting shard and byte-budget selections")
+    status, bad_shards = api_v1("POST", policy_path, {"shards": ["not a shard"]})
+    status2, bad_budget = api_v1("POST", policy_path, {"record_bytes": -1})
+    check(status == 400 and status2 == 400,
+          "list policy rejects invalid shard names and negative budgets")
+
+    status, denied_subscribe = api_v1(
+        "POST", "/api/v1/lists/" + list_a, {}, token=user_token)
+    status2, denied_unsubscribe = api_v1(
+        "DELETE", "/api/v1/lists/" + list_a, token=user_token)
+    status3, denied_policy = api_v1(
+        "POST", policy_path, policy_update, token=user_token)
+    check(status == 403 and status2 == 403 and status3 == 403,
+          "ordinary users cannot subscribe, unsubscribe or change list policy")
+    status, owner_unsubscribe = api_v1(
+        "DELETE", "/api/v1/lists/" + list_a)
+    check(status == 400 and "key would be lost" in owner_unsubscribe.get("error", ""),
+          "a publisher cannot unsubscribe its own list and lose its signing key")
+
+    status, removed_user = api_v1(
+        "DELETE", "/api/v1/users/" + str(owner_user["id"]))
+    check(status == 200 and removed_user.get("status") == "deleted",
+          "pagination fixture account is removed after its native library regression checks")
+
     torrs_hash = "c" * 40
     remote_poster = "http://127.0.0.1:9/no-poster.png"
     torrs = make_torrs_link(torrs_hash, "Torrs Card Title", remote_poster, "Films", 123456,
