@@ -84,6 +84,8 @@ jobs:
           /tmp/cover-cache-cleanup-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/torrent-tags-test.cpp -o /tmp/torrent-tags-test
           /tmp/torrent-tags-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/file-index-test.cpp -o /tmp/file-index-test
+          /tmp/file-index-test
           python3 -I tools/peer-items-test.py build/src/app/p2playd
           python3 -I tools/mediamesh-interop-test.py build/src/app/p2playd
           python3 -I tools/mesh-media-test.py build/src/app/p2playd

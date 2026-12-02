@@ -94,21 +94,10 @@ namespace p2p {
             return 400;
         }
 
-        // external host's index of a file (the torrent's order) from legacy compatibility's id, and back; -1: none
-        int torrentFileIndex(const std::vector<FileInfo> &files, int id) {
+        // Translate the private persisted playback key into the sole public/native file index.
+        int torrentFileIndex(const std::vector<FileInfo> &files, int legacyId) {
             for (const FileInfo &f : files) {
-                if (f.id == id) {
-                    return f.index >= 0 ? f.index : f.id - 1;
-                }
-            }
-            return -1;
-        }
-
-        int torrentFileId(const std::vector<FileInfo> &files, int index) {
-            for (const FileInfo &f : files) {
-                if ((f.index >= 0 ? f.index : f.id - 1) == index) {
-                    return f.id;
-                }
+                if (f.legacyId == legacyId) return f.index;
             }
             return -1;
         }
@@ -141,7 +130,8 @@ namespace p2p {
         }
         json stats = json::array();
         for (const FileInfo &f : files) {
-            stats.push_back({{"id", f.index >= 0 ? f.index : f.id - 1},
+            if (f.index < 0) continue;
+            stats.push_back({{"index", f.index},
                              {"path", f.path},
                              {"name", baseName(f.path)},
                              {"length", f.length},
@@ -159,7 +149,7 @@ namespace p2p {
             if (r.viewed) {
                 viewed.push_back(idx);
             }
-            progress.push_back({{"id", idx},
+            progress.push_back({{"index", idx},
                                 {"position", r.timecode},
                                 {"duration", r.duration},
                                 {"viewed", r.viewed},
@@ -191,14 +181,14 @@ namespace p2p {
             }
             std::string path;
             for (const FileInfo &f : rec.files) {
-                if (f.id == r.fileIndex) {
+                if (f.legacyId == r.fileIndex) {
                     path = f.path;
                 }
             }
             out.push_back({{"hash", r.hash},
                            {"title", rec.title},
                            {"poster", rec.poster},
-                           {"file_id", torrentFileIndex(rec.files, r.fileIndex)},
+                           {"file_index", torrentFileIndex(rec.files, r.fileIndex)},
                            {"file_name", baseName(path)},
                            {"position", r.timecode},
                            {"duration", r.duration},

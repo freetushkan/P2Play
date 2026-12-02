@@ -16,10 +16,10 @@
 namespace p2p {
 
     struct FileInfo {
-        int id = 0;          // legacy compatibility's: from 1, as P2Play numbers them (pad files counted)
+        int legacyId = 0;    // private persisted playback-state key; never used in API paths
         std::string path;    // inside the torrent, '/' separated, the torrent's name first
         int64_t length = 0;
-        int index = -1;      // Silo's: the file's index in the torrent
+        int index = -1;      // canonical native zero-based index in the original torrent order
     };
 
     struct TorrentRecord {

@@ -838,8 +838,7 @@ namespace p2p {
             auto fileAt = [&](int index, FileInfo &selected) {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 for (const FileInfo &file : torrent->rec.files) {
-                    const int externalIndex = file.index >= 0 ? file.index : file.id - 1;
-                    if (externalIndex == index) { selected = file; return true; }
+                    if (file.index == index) { selected = file; return true; }
                 }
                 return false;
             };
@@ -857,9 +856,25 @@ namespace p2p {
                 const std::string coverUrl = hasCover
                     ? "/api/v1/torrents/" + hash + "/files/" + std::to_string(index) + "/cover"
                     : std::string();
+                std::string torrentPoster;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    torrentPoster = torrent->rec.poster;
+                }
+                std::string torrentPosterKind;
+                const std::string userPosterPath =
+                    m_config.httpPrefix + "/api/v1/torrents/" + hash + "/poster";
+                if (torrentPoster == userPosterPath) {
+                    torrentPosterKind = "poster";
+                } else if (torrentPoster.empty()) {
+                    std::string source;
+                    if (coverInfo(hash, source)) torrentPosterKind = "cover";
+                }
                 return apiOk(res, 200, {
                     {"hash", hash}, {"file_index", index}, {"file", selected.path},
-                    {"media", media}, {"cover", hasCover}, {"cover_url", coverUrl}
+                    {"media", media}, {"cover", hasCover}, {"cover_url", coverUrl},
+                    {"can_set_poster", user.rank >= 50 && hasCover},
+                    {"torrent_poster_kind", torrentPosterKind}
                 });
             };
             auto validFolder = [](std::string value, std::string &folder) {
@@ -893,9 +908,13 @@ namespace p2p {
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     return ext == "mkv" || ext == "mp4" || ext == "m4v" || ext == "avi" || ext == "mov" || ext == "ts" || ext == "webm" || ext == "mpg" || ext == "mpeg";
                 };
-                auto selected = std::find_if(files.begin(), files.end(), [&](const FileInfo &f) { return video(f.path); });
-                if (selected == files.end()) selected = files.begin();
-                const int index = selected->index >= 0 ? selected->index : selected->id - 1;
+                auto selected = std::find_if(files.begin(), files.end(),
+                    [&](const FileInfo &f) { return f.index >= 0 && video(f.path); });
+                if (selected == files.end()) {
+                    selected = std::find_if(files.begin(), files.end(), [](const FileInfo &f) { return f.index >= 0; });
+                }
+                if (selected == files.end()) return apiError(res, 404, "torrent has no files with a native index");
+                const int index = selected->index;
                 const std::string path = m_config.httpPrefix + "/api/v1/torrents/" + hash + "/files/" + std::to_string(index) + "/stream?token=" + user.token;
                 return res.send(200, "application/json; charset=utf-8", json{{"url", path}, {"file", selected->path}}.dump(),
                                 {{"Cache-Control", "no-store"}, {"Referrer-Policy", "no-referrer"}});
@@ -935,7 +954,7 @@ namespace p2p {
                 const bool viewed = body["viewed"].get<bool>();
                 const int64_t now = static_cast<int64_t>(time(nullptr));
                 for (const FileInfo &file : files) {
-                    ViewedRecord record = m_store.viewedFile(user.id, hash, file.id);
+                    ViewedRecord record = m_store.viewedFile(user.id, hash, file.legacyId);
                     record.viewed = viewed;
                     record.updated = now;
                     m_store.setViewed(record);
@@ -968,7 +987,7 @@ namespace p2p {
                 const bool viewed = body["viewed"].get<bool>();
                 const int64_t now = static_cast<int64_t>(time(nullptr));
                 for (const FileInfo &file : matches) {
-                    ViewedRecord record = m_store.viewedFile(user.id, hash, file.id);
+                    ViewedRecord record = m_store.viewedFile(user.id, hash, file.legacyId);
                     record.viewed = viewed;
                     record.updated = now;
                     m_store.setViewed(record);
@@ -983,7 +1002,7 @@ namespace p2p {
                 { std::lock_guard<std::mutex> lock(m_mutex);
                   for (const FileInfo &file : torrent->rec.files) {
                       if (file.path.size() > folder.size() && file.path.compare(0, folder.size(), folder) == 0 &&
-                          file.path[folder.size()] == '/') matches.push_back(file.id);
+                          file.path[folder.size()] == '/') matches.push_back(file.legacyId);
                   }
                 }
                 if (matches.empty()) return apiError(res, 404, "folder contains no torrent files");
@@ -995,9 +1014,25 @@ namespace p2p {
             // (an image file inside it, or a frame of its video). Served to the same cookie/Bearer
             // session as the rest of the library: no public poster URL, no external fetch.
             if (count == 5 && at(4) == "metadata") {
-                if (method != "POST") return apiError(res, 405, "method not allowed");
-                metadataRequest(hash);
-                return apiOk(res, 202, {{"status", "updating"}, {"hash", hash}});
+                if (method == "POST") {
+                    if (!metadataRequest(hash)) {
+                        return apiError(res, 503, "the metadata refresh queue is full");
+                    }
+                    return apiOk(res, 202, {{"status", "updating"}, {"hash", hash}});
+                }
+                if (get) {
+                    bool updating = false;
+                    {
+                        std::lock_guard<std::mutex> lock(m_coverMutex);
+                        updating = m_metadataForced.count(hash) != 0 ||
+                                   m_metadataRunning.count(hash) != 0;
+                    }
+                    return apiOk(res, 200, {
+                        {"hash", hash}, {"updating", updating},
+                        {"status", updating ? "updating" : "updated"}
+                    });
+                }
+                return apiError(res, 405, "method not allowed");
             }
 
             if (count == 5 && at(4) == "cover") {
@@ -1085,27 +1120,69 @@ namespace p2p {
                 return apiOk(res, 200, {{"hash", hash}, {"peers", peers}});
             }
 
-            // POST probes exactly one file and caches streams plus attached artwork by
-            // torrent infohash and ordered file index. GET is cache-only.
+            // GET serves cached metadata and starts a server-side probe on cache miss.
+            // POST explicitly discards the old per-file cache and forces a fresh server probe.
             if (count == 7 && at(4) == "files" && at(6) == "metadata") {
                 int index = -1;
                 if (!parseFileIndex(at(5), index)) return apiError(res, 400, "file index is invalid");
-                if (!ensureMetadata(method == "POST" ? kNativeInfoTimeout.count() : 15)) return true;
+                if (!ensureMetadata(kNativeInfoTimeout.count())) return true;
                 FileInfo selected;
                 if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
                 json media;
                 bool hasCover = false;
                 if (method == "POST") {
                     fileMediaForget(hash, index);
-                    std::string probeError;
-                    if (!probeFileMedia(torrent, selected, index, media, &hasCover, probeError))
-                        return apiError(res, 503, probeError.empty() ? "file metadata could not be read" : probeError);
+                } else if (get && fileMediaRead(hash, index, media, &hasCover)) {
                     return fileMediaResponse(index, selected, media, hasCover);
+                } else if (!get) {
+                    return apiError(res, 405, "method not allowed");
                 }
-                if (get && fileMediaRead(hash, index, media, &hasCover))
-                    return fileMediaResponse(index, selected, media, hasCover);
-                if (get) return apiError(res, 404, "file metadata has not been probed yet");
-                return apiError(res, 405, "method not allowed");
+                std::string probeError;
+                if (!probeFileMedia(torrent, selected, index, media, &hasCover, probeError))
+                    return apiError(res, 503, probeError.empty() ? "file metadata could not be read" : probeError);
+                return fileMediaResponse(index, selected, media, hasCover);
+            }
+
+            if (count == 7 && at(4) == "files" && at(6) == "poster" && method == "POST") {
+                if (user.rank < 50) {
+                    return apiError(res, 403, "administrator rank is required to set a torrent poster");
+                }
+                int index = -1;
+                if (!parseFileIndex(at(5), index)) return apiError(res, 400, "file index is invalid");
+                if (!ensureMetadata(15)) return true;
+                FileInfo selected;
+                if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
+                json media;
+                bool hasCover = false;
+                if (!fileMediaRead(hash, index, media, &hasCover) || !hasCover) {
+                    return apiError(res, 404, "probe this file and find an embedded cover first");
+                }
+                const std::string cacheKey = hash + "-f" + std::to_string(index);
+                std::string bytes, type, source;
+                if (!coverRead(cacheKey, bytes, type, source) || bytes.empty()) {
+                    return apiError(res, 404, "the file's embedded cover is not cached");
+                }
+                const std::string posterPath =
+                    m_config.httpPrefix + "/api/v1/torrents/" + hash + "/poster";
+                std::string previousPoster;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    previousPoster = torrent->rec.poster;
+                    torrent->rec.poster = posterPath;
+                }
+                save(torrent);
+                std::string error;
+                if (!coverStore(hash, bytes, "client", error)) {
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        torrent->rec.poster = previousPoster;
+                    }
+                    save(torrent);
+                    return apiError(res, 500, error.empty() ? "could not save the selected file poster" : error);
+                }
+                log("[Cover:%s] selected file poster promoted from index %d (%s)",
+                    hash.c_str(), index, selected.path.c_str());
+                return apiOk(res, 200, {{"status", "updated"}, {"hash", hash}, {"file_index", index}});
             }
 
             if (count == 7 && at(4) == "files" && at(6) == "cover" && get) {
@@ -1145,7 +1222,7 @@ namespace p2p {
                 if (!ensureMetadata(kNativeInfoTimeout.count())) return true;
                 FileInfo selected;
                 if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
-                stream(torrent, selected.id, req, res);
+                stream(torrent, selected.legacyId, req, res);
                 return true;
             }
 
@@ -1160,7 +1237,7 @@ namespace p2p {
                         return apiError(res, 400, "viewed must be a boolean");
                     }
                     const bool viewed = body["viewed"].get<bool>();
-                    ViewedRecord record = m_store.viewedFile(user.id, hash, selected.id);
+                    ViewedRecord record = m_store.viewedFile(user.id, hash, selected.legacyId);
                     record.viewed = viewed;
                     record.updated = static_cast<int64_t>(time(nullptr));
                     m_store.setViewed(record);
@@ -1177,13 +1254,13 @@ namespace p2p {
                     if (!std::isfinite(position) || !std::isfinite(duration) || position < 0 || duration < 0) {
                         return apiError(res, 400, "position and duration must be finite non-negative numbers");
                     }
-                    setPosition(user.id, hash, selected.id, position, duration, true);
-                    const ViewedRecord record = m_store.viewedFile(user.id, hash, selected.id);
-                    return apiOk(res, 200, {{"id", index}, {"position", record.timecode},
+                    setPosition(user.id, hash, selected.legacyId, position, duration, true);
+                    const ViewedRecord record = m_store.viewedFile(user.id, hash, selected.legacyId);
+                    return apiOk(res, 200, {{"index", index}, {"position", record.timecode},
                                             {"duration", record.duration}, {"viewed", record.viewed}});
                 }
                 if (at(6) == "progress" && method == "DELETE") {
-                    m_store.removeViewed(user.id, hash, selected.id);
+                    m_store.removeViewed(user.id, hash, selected.legacyId);
                     return apiOk(res, 200, {{"status", "reset"}});
                 }
             }

@@ -23,6 +23,15 @@ add_library(p2play_core STATIC
 )
 target_include_directories(p2play_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(p2play_core PUBLIC torrent-rasterbar)
+
+# Embedded pPlay already links FFmpeg for its player and TorrServer MediaProbe.
+# Reuse those libraries so P2Play reads attached-picture buffers directly through
+# libavformat instead of running ffprobe and reopening the file with ffmpeg.
+if (P2P_EMBEDDED_ONLY AND DEFINED PPLAY_LDFLAGS)
+    target_compile_definitions(p2play_core PRIVATE P2P_USE_LIBAV=1)
+    target_include_directories(p2play_core PRIVATE ${FFMPEG_INCLUDE_DIRS} ${ANDROID_AV_INCLUDE_DIRS})
+    target_link_libraries(p2play_core PUBLIC ${PPLAY_LDFLAGS} ${FFMPEG_LIBRARIES})
+endif ()
 target_compile_definitions(p2play_core PRIVATE ${P2P_PLATFORM_DEFINES}
         "P2P_NATIVE_VERSION=\"${VERSION_MAJOR}.${VERSION_MINOR}\""
 )
