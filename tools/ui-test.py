@@ -451,7 +451,8 @@ def native_library():
         content_type="text/plain; charset=utf-8")
     check(status == 200 and page_import["added"] == 1006 and
           page_import["rejected"] == 0 and page_import["skipped"] == 0,
-          "native library imports a 1006-row pagination fixture into an isolated user")
+          "native library imports a 1006-row pagination fixture into an isolated user "
+          "(HTTP %s, response %s)" % (status, json.dumps(page_import, ensure_ascii=False)))
 
     status, first_page = api_v1(
         "GET", "/api/v1/library/torrents?sort=title&order=asc&offset=0&limit=1000",
