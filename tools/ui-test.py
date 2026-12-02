@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = "http://127.0.0.1:8191"
@@ -187,6 +188,19 @@ def native_library():
           and isinstance(active_items[0].get("state"), int)
           and 1 <= active_items[0]["state"] <= 3,
           "the library card exposes an active torrent state for the Web-UI marker")
+    status, provider_edit = api_v1("PUT", "/api/v1/torrents/" + magnet_hash, {
+        "original_title": "Original title",
+        "tags": ["Animation", "id:imdb:tt12", "id:kinopoisk:301"]
+    })
+    edited_torrent = provider_edit.get("torrent", {})
+    check(status == 200 and edited_torrent.get("original_title") == "Original title" and
+          set(edited_torrent.get("tags", [])) ==
+          {"Animation", "id:imdb:tt12", "id:kinopoisk:301"},
+          "library users can update original title and IMDb/Kinopoisk IDs on existing torrents")
+    status, invalid_provider_ids = api_v1("PUT", "/api/v1/torrents/" + magnet_hash, {
+        "tags": ["id:imdb:tt", "id:kinopoisk:30x1"]
+    })
+    check(status == 400, "existing-torrent provider ID edits reject malformed IMDb and Kinopoisk values")
 
     for scheme in ("http", "https"):
         status, rejected = api_v1("POST", "/api/v1/torrents", {
@@ -197,14 +211,33 @@ def native_library():
 
     second_hash = "b" * 40
     preview_hash = "d" * 40
+    preview_tags = ["Series", "id:tmdb:movie-42"]
     status, preview = api_v1("POST", "/api/v1/torrents/preview", {
-        "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only"
+        "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only", "tags": preview_tags
     })
-    check(status == 200 and preview["preview"] and preview["torrent"]["hash"] == preview_hash,
-          "native preview route returns an ephemeral torrent")
+    check(status == 200 and preview["preview"] and preview["torrent"]["hash"] == preview_hash and
+          preview["torrent"].get("tags") == preview_tags,
+          "native preview route returns a transient torrent and keeps typed IDs in memory")
     status, preview_library = api_v1("GET", "/api/v1/library/torrents?q=Preview%20only")
     check(status == 200 and all(item["hash"] != preview_hash for item in preview_library["items"]),
-          "preview torrents do not enter the persistent library")
+          "preview torrents and their typed IDs do not enter the persistent library")
+
+    status, before_shared_preview = api_v1("GET", "/api/v1/torrents/" + magnet_hash)
+    transient = {
+        "link": make_torrs_link(magnet_hash, "Preview torrs title",
+                                "https://example.invalid/preview.png", "Preview category", 987654,
+                                ["udp://127.0.0.1:1234/announce"]),
+        "title": "Preview must not overwrite this", "category": "Preview",
+        "poster": "https://example.invalid/preview.jpg", "tags": ["Preview", "id:tmdb:movie-99"]
+    }
+    preview_status, _ = api_v1("POST", "/api/v1/torrents/preview", transient)
+    status, after_shared_preview = api_v1("GET", "/api/v1/torrents/" + magnet_hash)
+    before_torrent = before_shared_preview.get("torrent", {})
+    after_torrent = after_shared_preview.get("torrent", {})
+    check(status == 200 and preview_status == 200 and
+          all(after_torrent.get(key) == before_torrent.get(key)
+              for key in ("title", "category", "poster", "tags")),
+          "a transient preview of an existing infohash cannot mutate its saved library metadata")
 
     status, added_second = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + second_hash,
@@ -332,6 +365,18 @@ def native_library():
     status, native_users = api_v1("GET", "/api/v1/users")
     check(status == 200 and any(x["id"] == native_user["id"] for x in native_users["users"]),
           "native user-management route lists accounts for an administrator")
+    status, denied_settings = api_v1("GET", "/api/v1/settings", token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot read owner-only engine settings")
+    status, denied_cover_mode = api_v1("PUT", "/api/v1/settings",
+                                       {"settings": {"CoverMode": "all"}},
+                                       token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot change the cover extraction policy")
+    status, denied_settings = api_v1("GET", "/api/v1/settings", token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot read owner-only engine settings")
+    status, denied_cover_mode = api_v1("PUT", "/api/v1/settings",
+                                       {"settings": {"CoverMode": "all"}},
+                                       token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot change the cover extraction policy")
 
     status, prefs = api_v1("GET", "/api/v1/preferences")
     check(status == 200 and prefs["preferences"] == {"language": "en", "theme": "light"},
@@ -368,6 +413,12 @@ def native_library():
     }, token=user_token)
     check(status == 201 and shared["torrent"]["hash"] == magnet_hash,
           "the same infohash can be saved by a second user")
+    status, same_hash_preview = api_v1("POST", "/api/v1/torrents/preview", {
+        "link": magnet, "title": "Transient copy of an existing library torrent"
+    })
+    check(status == 200 and same_hash_preview.get("preview") and
+          same_hash_preview["torrent"]["hash"] == magnet_hash,
+          "the same user may hold an expiring preview grant for an existing library hash")
     status, _ = api_v1("DELETE", "/api/v1/torrents/" + magnet_hash)
     check(status == 200, "owner removes a torrent from only their library")
     status, owner_after = api_v1("GET", "/api/v1/library/torrents")
@@ -583,9 +634,11 @@ def covers(workdir):
     """A cover for a torrent added without a poster: file image, embedded artwork, optional frame."""
     status, settings = api_v1("GET", "/api/v1/settings")
     cover_settings = settings["settings"]
+    original_cover_mode = cover_settings.get("CoverMode", "library")
     check(status == 200 and cover_settings.get("CoverFiles") is True and
-          cover_settings.get("CoverEmbedded") is True and cover_settings.get("CoverProbe") is False,
-          "image-file and embedded-art sources default on, regular video-frame extraction defaults off")
+          cover_settings.get("CoverEmbedded") is True and cover_settings.get("CoverProbe") is True and
+          original_cover_mode == "library",
+          "image files, embedded artwork and a final frame fallback default on; automatic content extraction remains library-only")
     try:
         import libtorrent  # noqa: F401
     except ImportError:
@@ -655,10 +708,88 @@ def covers(workdir):
         check(body == picture, "the cover is extracted again after a refresh")
         status, refused = api_v1("POST", "/api/v1/torrents/" + explicit + "/cover", {})
         check(status == 409, "a torrent with a poster of its own is not given a server cover")
+
+        # A preview is volatile. The content policy changes live, but only "all"
+        # may inspect its files. Provider-ID lookup itself is independent of the mode.
+        preview_root = os.path.join(workdir, "preview-policy")
+        os.makedirs(os.path.join(preview_root, "PreviewPolicy"))
+        with open(os.path.join(preview_root, "PreviewPolicy", "poster.png"), "wb") as f:
+            f.write(picture)
+        preview_session, preview_policy_hash = seed(preview_root, 7814)
+        preview_link = ("magnet:?xt=urn:btih:" + preview_policy_hash +
+                        "&dn=PreviewPolicy&x.pe=127.0.0.1:7814")
+        preview_tag = "id:tmdb:movie-42"
+        preview_cache = os.path.join(workdir, "covers", preview_policy_hash + ".img")
+        preview_metadata = os.path.join(workdir, "covers", preview_policy_hash + ".json")
+        try:
+            status, mode_off = api_v1("PUT", "/api/v1/settings", {"settings": {"CoverMode": "off"}})
+            check(status == 200 and mode_off["settings"]["CoverMode"] == "off" and
+                  not mode_off["restart_required"],
+                  "CoverMode=off applies immediately without restart")
+            status, preview_only = api_v1("POST", "/api/v1/torrents/preview", {
+                "link": preview_link, "title": "Preview policy", "tags": ["Preview", preview_tag]
+            })
+            check(status == 200 and preview_only.get("preview") and
+                  preview_only["torrent"].get("tags") == ["Preview", preview_tag],
+                  "preview accepts provider IDs without creating a library entry")
+            status, queued = api_v1("POST", "/api/v1/torrents/" + preview_policy_hash + "/metadata", {})
+            check(status == 202, "known-ID metadata refresh can be requested for a transient preview")
+            time.sleep(2)
+            check(not os.path.exists(preview_cache) and
+                  cover_response("/api/v1/torrents/" + preview_policy_hash + "/cover")[0] == 404,
+                  "CoverMode=off blocks torrent-content extraction for a preview")
+
+            status, mode_library = api_v1("PUT", "/api/v1/settings", {"settings": {"CoverMode": "library"}})
+            check(status == 200 and mode_library["settings"]["CoverMode"] == "library" and
+                  not mode_library["restart_required"],
+                  "CoverMode=library applies immediately without restart")
+            status, queued = api_v1("POST", "/api/v1/torrents/" + preview_policy_hash + "/metadata", {})
+            check(status == 202, "preview metadata can be refreshed again after a live mode change")
+            time.sleep(2)
+            check(not os.path.exists(preview_cache) and
+                  cover_response("/api/v1/torrents/" + preview_policy_hash + "/cover")[0] == 404,
+                  "CoverMode=library does not extract content from a non-library preview")
+
+            status, mode_all = api_v1("PUT", "/api/v1/settings", {"settings": {"CoverMode": "all"}})
+            check(status == 200 and mode_all["settings"]["CoverMode"] == "all" and
+                  not mode_all["restart_required"],
+                  "CoverMode=all applies immediately without restart")
+            status, queued = api_v1("POST", "/api/v1/torrents/" + preview_policy_hash + "/metadata", {})
+            check(status == 202, "the transient preview can be re-queued under the permissive mode")
+            preview_headers, preview_image = wait_cover(preview_policy_hash)
+            check(preview_image == picture and preview_headers.get("X-P2Play-Cover", "").endswith("poster.png"),
+                  "CoverMode=all extracts and caches an image from a transient preview")
+            preview_resume = os.path.join(workdir, "torrents", preview_policy_hash + ".resume")
+            check(not os.path.exists(preview_resume),
+                  "transient cover extraction does not write persistent torrent resume data")
+            status, preview_library = api_v1("GET", "/api/v1/library/torrents?q=Preview%20policy")
+            check(status == 200 and all(x["hash"] != preview_policy_hash for x in preview_library["items"]),
+                  "even a preview whose cover was extracted never enters the persistent library")
+            with open(preview_metadata, encoding="utf-8") as f:
+                saved_cover_metadata = json.load(f)
+            check(isinstance(saved_cover_metadata.get("last_use"), int) and saved_cover_metadata["last_use"] > 0,
+                  "cover cache records the last access timestamp")
+            old_access = int(time.time()) - 3 * 24 * 60 * 60
+            saved_cover_metadata["last_use"] = old_access
+            with open(preview_metadata, "w", encoding="utf-8") as f:
+                json.dump(saved_cover_metadata, f)
+            status, _, _ = cover_response("/api/v1/torrents/" + preview_policy_hash + "/cover")
+            with open(preview_metadata, encoding="utf-8") as f:
+                touched_cover_metadata = json.load(f)
+            check(status == 200 and touched_cover_metadata.get("last_use", 0) > old_access,
+                  "reading a cached cover refreshes last_use on disk")
+            status, removed_preview = api_v1("DELETE", "/api/v1/torrents/" + preview_policy_hash)
+            check(status == 200, "a transient preview can be removed explicitly")
+            status, missing_preview = api_v1("GET", "/api/v1/torrents/" + preview_policy_hash)
+            check(status == 404 and os.path.exists(preview_cache),
+                  "removing the transient torrent keeps its shared infohash cover cache")
+        finally:
+            api_v1("PUT", "/api/v1/settings", {"settings": {"CoverMode": original_cover_mode}})
+            preview_session.pause() if hasattr(preview_session, "pause") else None
     finally:
         session.pause() if hasattr(session, "pause") else None
 
-    # Embedded attached_pic takes priority over an ordinary video frame. CoverProbe is still off here.
+    # Embedded attached_pic takes priority over the frame fallback, which is enabled by default.
     import shutil
     if has_ffmpeg and shutil.which("ffprobe"):
         embedded_dir = os.path.join(workdir, "embedded")
@@ -677,19 +808,53 @@ def covers(workdir):
                 check(headers.get("Content-Type") == "image/jpeg" and
                       headers.get("X-P2Play-Cover", "").startswith("embedded:"),
                       "the server extracts attached_pic artwork before any frame fallback")
+                status, file_listing = api_v1("GET", "/api/v1/torrents/" + embedded_hash + "/files?wait=15")
+                movie_file = next((x for x in file_listing.get("files", [])
+                                   if x.get("path", "").endswith("movie.mp4")), None)
+                check(status == 200 and movie_file is not None,
+                      "the embedded-art torrent exposes the video file index")
+                if movie_file is not None:
+                    file_index = movie_file["id"]
+                    status, file_media = api_v1("POST", "/api/v1/torrents/" + embedded_hash +
+                                                "/files/" + str(file_index) + "/metadata", {})
+                    media = file_media.get("media", {})
+                    check(status == 200 and media.get("known") is True and media.get("duration", 0) > 0 and
+                          any(track.get("width", 0) > 0 and track.get("height", 0) > 0
+                              for track in media.get("videos", [])),
+                          "server media probe returns duration, video codec and resolution for one file")
+                    check(file_media.get("cover") is True and file_media.get("cover_url", "").endswith(
+                          "/files/" + str(file_index) + "/cover") and
+                          "token=" not in file_media.get("cover_url", ""),
+                          "file metadata returns an authenticated same-origin cover URL without exposing the bearer token")
+                    status, file_cover_headers, file_cover = poster_bytes(
+                        "/api/v1/torrents/" + embedded_hash + "/files/" + str(file_index) + "/cover")
+                    check(status == 200 and file_cover_headers.get("X-P2Play-Cover", "").startswith("embedded:") and
+                          file_cover_headers.get("Content-Type") == "image/jpeg" and len(file_cover) > 1000,
+                          "the per-file cover endpoint returns the embedded picture")
+                    file_cover_cache = os.path.join(workdir, "covers", embedded_hash + "-f" +
+                                                     str(file_index) + ".img")
+                    check(os.path.exists(file_cover_cache),
+                          "file-specific cover is cached by infohash and ordered file index")
+                    status, file_media_again = api_v1("GET", "/api/v1/torrents/" + embedded_hash +
+                                                      "/files/" + str(file_index) + "/metadata")
+                    check(status == 200 and file_media_again.get("cover") is True,
+                          "a repeated file metadata GET reads the server cache without re-probing")
             finally:
                 embedded_session.pause() if hasattr(embedded_session, "pause") else None
                 api_v1("DELETE", "/api/v1/torrents/" + embedded_hash)
+            if movie_file is not None:
+                check(os.path.exists(file_cover_cache),
+                      "removing the library torrent preserves its per-file cover cache")
     else:
         print("SKIP the embedded-attached-picture test: ffmpeg or ffprobe is not here")
 
-    # A regular frame is a separate, explicit fallback; it must not be enabled by default.
+    # Confirm that the owner can explicitly retain or re-enable the default frame fallback.
     if not has_ffmpeg:
         print("SKIP the ffmpeg cover test: no ffmpeg")
         return
     status, frame_enabled = api_v1("PUT", "/api/v1/settings", {"settings": {"CoverProbe": True}})
     check(status == 200 and frame_enabled["settings"]["CoverProbe"] is True,
-          "the owner can explicitly enable frame extraction")
+          "the owner can explicitly enable frame extraction after a setting change")
     bare = os.path.join(workdir, "bare")
     os.makedirs(os.path.join(bare, "OnlyVideo"))
     check(make_video(os.path.join(bare, "OnlyVideo", "feature.mp4")), "a video for the probe")
@@ -702,6 +867,12 @@ def covers(workdir):
     check(headers.get("Content-Type") == "image/jpeg" and headers.get("X-P2Play-Cover") == "probe",
           "with no image inside, a frame of the video is the cover (ffmpeg probe)")
     check(len(body) > 1000, "the probed frame is a JPEG of the video")
+
+    # A library removal no longer destroys the shared infohash cover cache.
+    cached_before_remove = os.path.join(workdir, "covers", seeded + ".img")
+    status, removed_library = api_v1("DELETE", "/api/v1/torrents/" + seeded)
+    check(status == 200 and os.path.exists(cached_before_remove),
+          "removing the last library entry retains the shared cover until TTL cleanup")
 
 
 def wait_idle(page, seconds=30):
@@ -729,12 +900,37 @@ def ui_assets():
         page = source.read()
     with open(os.path.join(PLUGIN, "app.js"), encoding="utf-8") as source:
         app = source.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core", "api_p2play.cpp"), encoding="utf-8") as source:
+        core_api = source.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core", "api_catalog.cpp"), encoding="utf-8") as source:
+        catalog_api = source.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core", "provider_metadata.hpp"), encoding="utf-8") as source:
+        provider_metadata = source.read()
     with open(os.path.join(PLUGIN, "style.css"), encoding="utf-8") as source:
         css = source.read()
     with open(os.path.join(PLUGIN, "lang", "en.json"), encoding="utf-8") as source:
         en = json.load(source)
     with open(os.path.join(PLUGIN, "lang", "ru.json"), encoding="utf-8") as source:
         ru = json.load(source)
+    with open(os.path.join(PLUGIN, "info.yaml"), encoding="utf-8") as source:
+        manifest = source.read()
+    metadata_start = catalog_api.find(
+        'if (get && n == 4 && at(3) == "metadata" && (get || m == "POST"))')
+    metadata_end = catalog_api.find('if (get && n == 4 && (at(3) == "description"', metadata_start)
+    metadata_route = catalog_api[metadata_start:metadata_end] if metadata_start >= 0 and metadata_end > metadata_start else ""
+    check('m_mesh.record(at(2), record)' in metadata_route and
+          'ProviderMetadata::lookup(' in metadata_route and 'record.tags' in metadata_route and
+          'fetchUrl(url, maxBytes, bytes, type, failure)' in metadata_route and
+          'addTemporary' not in metadata_route and 'coverRequest' not in metadata_route and
+          'fileBytes' not in metadata_route and
+          '"poster_url"' in metadata_route and '"imdb_rating"' in metadata_route,
+          "catalog provider metadata is a read-only lookup over published tags with no torrent activation or file reads")
+    check('inline bool lookup(const std::vector<std::string> &tags' in provider_metadata and
+          'MeshIdentifierTag::parseIdentifierTagOrLegacy(tag, &identifier)' in provider_metadata and
+          'safePosterUrl(suggestion.posterUrl)' in provider_metadata and
+          'safePosterUrl(meta.posterUrl)' in provider_metadata and
+          'url.rfind("https://", 0) != 0' in provider_metadata,
+          "provider lookup accepts typed/legacy IDs and only exposes safe HTTPS poster origins")
     check("function isActiveTorrent(item)" in app and "state>=1&&state<=3" in app and
           "torrent-active-dot" in app and ".torrent-active-dot" in css and
           en.get("Active torrent") == "Active torrent" and ru.get("Active torrent") == "Активный торрент",
@@ -777,6 +973,135 @@ if (cases.some(([item, expected]) => isActiveTorrent(item) !== expected)) proces
             check(False, "Node.js is available to run the Web-UI state regression")
     check('data-settings-view="preferences" class="active">General</button>' in page,
           "settings starts at the General section")
+    check('id="setting-cover-mode"' in page and
+          'CoverMode:"setting-cover-mode"' in app and
+          'value="all"' in page and 'value="library"' in page and 'value="off"' in page and
+          en.get("Temporary torrent activation") == "Temporary torrent activation" and
+          ru.get("Temporary torrent activation") == "Временная активация торрентов" and
+          "Provider metadata lookups by known IDs remain enabled." in en.get(
+              "Controls temporary torrent activation and content reads for automatic cover extraction. Provider metadata lookups by known IDs remain enabled.", "") and
+          "Поиск рейтингов и постеров по известным ID продолжает работать при любом режиме." in ru.get(
+              "Controls temporary torrent activation and content reads for automatic cover extraction. Provider metadata lookups by known IDs remain enabled.", ""),
+          "owner Server settings exposes the three live cover-extraction modes with localized guidance")
+    check("file-summary-toggle" in app and "file-extra-grid" in app and
+          'img.loading="lazy"' in app and
+          '"/files/"+file.id+"/metadata"' in app and
+          ".file-row-compact" in css and ".file-extra-actions" in css and
+          en.get("Get data") == "Get data" and ru.get("Get data") == "Получить данные" and
+          en.get("No embedded cover found.") == "No embedded cover found." and
+          ru.get("No embedded cover found.") == "Встроенная обложка не найдена.",
+          "torrent file rows are compact expandable spoilers with one-click metadata probing and lazy embedded covers")
+    check("file-viewed" in app and 'isViewed?"eye-off":"eye"' in app and
+          'isViewed?"Mark unviewed":"Mark watched"' in app and ".file-row.file-viewed" in css,
+          "viewed file rows are shaded and watch-state controls use eye / eye-off icons")
+    check('data-view="continue"' in page and '<circle cx="12" cy="12" r="9"></circle>' in page and
+          "Playback history" in page and "/index.html" in manifest,
+          "playback history navigation has an icon and the plugin manifest allows the canonical index route")
+    check("function catalogCategoryLabel" in app and
+          "categories.map(catalogCategoryLabel)" in app and
+          ru.get("Movies") == "Фильмы" and ru.get("Cartoons") == "Мультфильмы" and
+          ru.get("Documentaries") == "Документальные фильмы" and
+          ru.get("Music") == "Музыка" and ru.get("Other") == "Прочее",
+          "grabber category names are localized in search results, category filters and library cards")
+    check("populateProviderEditor" in app and "detail-provider-save" in page and
+          "detail-imdb-suggestions" in page and "providerIdsChanged" in core_api and
+          "metadataRequest(hash)" in core_api,
+          "existing library torrents expose editable provider IDs and queue rating/poster refresh when IDs change")
+    check('placeholder.value=""' in app and 'tt[0-9]+' in app and
+          "automatic-cover-note" in page and "admin-poster" in page and
+          '$("automatic-cover-note").hidden=!!session.can_admin' in app,
+          "IMDb suggestion placeholder cannot overwrite the ID and ordinary users see automatic cover lookup instead of poster upload")
+    check("catalog-summary-toggle" in app and "catalog-details" in app and
+          'names.get(key)||key.slice(0,12)' in app and "catalog-size" in css and
+          'id="tag-suggestions"' in page and 'id="add-tag-suggestions"' in page and
+          "loadTagSuggestions" in app and "knownTagValues" in app and 'host.tags()' in app and "/api/tags" in app,
+          "search results disclose list provenance and metadata, show a prominent right-side size, and offer free-text tag suggestions")
+    check("function compareTorrentFilesByIndex(a,b){" in app and
+          ".slice().sort(compareTorrentFilesByIndex)" in app and
+          "function catalogDisplayTitle(title){" in app and
+          'add-modal-title").textContent=displayTitle||tr("Add a torrent")' in app and
+          ".folder-row{min-height:46px;padding:10px 12px}" in css and
+          ".file-summary-toggle{display:flex;align-items:center" in css and
+          ".file-chevron{display:inline-flex;align-items:center;justify-content:center;align-self:center" in css and
+          ".catalog-chevron{display:inline-flex;align-items:center;justify-content:center;align-self:center" in css and
+          ".file-extra-actions button{display:flex;align-items:center;justify-content:center;text-align:center" in css and
+          en.get("No media data loaded yet.") == "No media data loaded yet." and
+          ru.get("No media data loaded yet.") == "Медиаданные ещё не загружены.",
+          "file ordering, add-dialog title cleanup, disclosure alignment, folder padding, localization and centered actions are covered")
+    media_i18n_keys = [
+        "Format", "Duration", "Video", "Audio", "Subtitles", "Embedded cover",
+        "No media data yet. Choose Get data to scan this file.",
+        "No embedded cover found.", "No media data loaded yet.", "Files: ",
+        "Folder · ", "Get data", "Play", "Copy stream link", "Mark watched",
+        "Mark unviewed", "Reset progress", "Watched", "Not watched",
+    ]
+    check(all(en.get(key) == key and isinstance(ru.get(key), str) and ru.get(key)
+              for key in media_i18n_keys) and
+          all(token in app for token in [
+              'tr("Format")', 'tr("Duration")', 'tr("Embedded cover")',
+              'tr(pair[1])', 'tr("Files: ")', 'tr("Folder · ")',
+              'function el(tag,value,cls){var n=document.createElement(tag);if(value!==undefined){n.textContent=tr(value)',
+          ]),
+          "expanded torrent file metadata, actions, durations and folder labels are localized in English and Russian")
+    title_start = app.find("function catalogDisplayTitle(title){")
+    sort_start = app.find("function compareTorrentFilesByIndex(a,b){")
+    title_end = app.find("\n}", title_start)
+    sort_end = app.find("\n}", sort_start)
+    if min(title_start, sort_start, title_end, sort_end) < 0:
+        check(False, "file ordering and catalog title helpers are present for behavior regression")
+    else:
+        behavior_test = app[title_start:title_end + 2] + "\n" + app[sort_start:sort_end + 2] + """
+const hash = "0123456789abcdef0123456789abcdef01234567";
+if (catalogDisplayTitle("Example title [" + hash + "]") !== "Example title") process.exit(1);
+if (catalogDisplayTitle("Example title (" + hash + ")") !== "Example title") process.exit(1);
+if (catalogDisplayTitle(hash) !== "") process.exit(1);
+const sorted = [{id: 10}, {id: 2}, {id: 1}].sort(compareTorrentFilesByIndex);
+if (sorted.map(x => x.id).join(",") !== "1,2,10") process.exit(1);
+"""
+        try:
+            result = subprocess.run(["node", "-e", behavior_test], capture_output=True,
+                                    text=True, timeout=10, check=False)
+            check(result.returncode == 0,
+                  "catalog titles strip appended infohashes and torrent files use numeric index order")
+        except (OSError, subprocess.TimeoutExpired):
+            check(False, "Node.js is available to run file ordering and add-title behavior regression")
+
+    check('$("detail-heading").textContent=displayTitle||tr("Torrent details")' in app and
+          'tr("Infohash")+": "+hash' in app and
+          '["download_speed","Download speed","rate"]' in app and
+          '["upload_speed","Upload speed","rate"]' in app and
+          'value=formatRate(value)' in app and
+          en.get("Infohash") == "Infohash" and ru.get("Infohash") == "Infohash" and
+          ru.get("Download speed") == "Скорость загрузки" and
+          ru.get("Upload speed") == "Скорость отдачи",
+          "torrent details show the display title, keep infohash as metadata and localize human-readable transfer rates")
+    rate_start = app.find("function bytes(n){")
+    rate_end = app.find("\n", app.find("function formatRate(value){", rate_start))
+    if rate_start < 0 or rate_end < 0:
+        check(False, "byte-rate formatter helpers are present for behavior regression")
+    else:
+        rate_test = "function tr(value){return value;}\n" + app[rate_start:rate_end] + """
+if (formatRate(0) !== "0 B/s") process.exit(1);
+if (formatRate(1024) !== "1.0 KiB/s") process.exit(1);
+if (formatRate(1048576) !== "1.0 MiB/s") process.exit(1);
+"""
+        try:
+            result = subprocess.run(["node", "-e", rate_test], capture_output=True,
+                                    text=True, timeout=10, check=False)
+            check(result.returncode == 0,
+                  "torrent download and upload rates use B/s, KiB/s and MiB/s")
+        except (OSError, subprocess.TimeoutExpired):
+            check(False, "Node.js is available to run transfer-rate formatting regression")
+    check('"detail-cover-refresh"' in page and
+          'await native("/torrents/"+encodeURIComponent(currentHash)+"/metadata",{},"POST")' in app and
+          "waitForProviderMetadata(currentHash,before,beforeRatings)" in app and
+          "renderRatingMetadata(t)" in app and
+          'img.src=coverUrl(hash)' in app,
+          "Update metadata refreshes provider ratings and poster through the library metadata endpoint")
+    check('.file-summary-actions button.icon-only{min-width:28px;min-height:28px;width:28px;height:28px' in css and
+          '.file-extra{padding:7px 8px 10px 38px}' in css and
+          '.file-extra-actions button{display:flex;align-items:center;justify-content:center;text-align:center' in css,
+          "file actions stay compact in summary rows and receive centered expanded controls with bottom spacing")
     check('id="theme-select"' not in page and 'id="language-select-settings"' not in page and
           "theme-select" not in app and "language-select-settings" not in app,
           "theme and language controls are not duplicated in Settings")
@@ -801,15 +1126,86 @@ if (cases.some(([item, expected]) => isActiveTorrent(item) !== expected)) proces
           "user and search actions have vector icons")
 
 
-def browser():
-    from playwright.sync_api import sync_playwright
-    pk = call("/api/v1/publish", {"name": "UI list", "description": "for the page"})["pubkey"]
-    ih = "d" * 40
-    req = urllib.request.Request(request_url(f"/api/v1/publish/{pk}/records"), method="POST",
-                                 data=json.dumps({"ih": ih, "title": "Мультфильм Ёжик (1975)", "tags": ["cartoon"]}, ensure_ascii=False).encode())
+def catalog_tag_search():
+    """Exercise provider-ID filtering and category-first fallback through the HTTP API."""
+    pubkey = call("/api/v1/publish", {"name": "Typed ID search regression", "description": "API test"})["pubkey"]
+    rows = [
+        {
+            "ih": "d" * 40,
+            "title": "Мультфильм Ёжик (1975)",
+            "tags": ["cartoon", "id:imdb:tt0099558", "id:imdb:tt12",
+                     "id:kinopoisk:7129031", "id:kinopoisk:7129032"],
+        },
+        {
+            "ih": "f" * 40,
+            "title": "Literal IMDb-looking category",
+            "tags": ["tt0099558"],
+        },
+        {
+            "ih": "a" * 40,
+            "title": "Literal numeric category",
+            "tags": ["7129031"],
+        },
+    ]
+    for row in rows:
+        req = urllib.request.Request(
+            request_url(f"/api/v1/publish/{pubkey}/records"),
+            method="POST",
+            data=json.dumps(row, ensure_ascii=False).encode(),
+        )
+        req.add_header("Authorization", "Bearer " + OWNER_TOKEN)
+        urllib.request.urlopen(req, timeout=30).read()
+    call(f"/api/v1/publish/{pubkey}/release", {})
+
+    # Typed and legacy spellings address their provider directly. Bare tt... and
+    # numeric values are ID fallbacks, including the deliberately short IMDb ID.
+    for tag in ("tt12", "id:imdb:tt0099558", "imdb:tt0099558"):
+        status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
+        check(status == 200 and any(row.get("hash", row.get("ih")) == "d" * 40
+                                    for row in found.get("results", [])),
+              "catalog tag search finds the IMDb release by " + tag)
+    for tag in ("7129032", "id:kinopoisk:7129031", "kp:7129031"):
+        status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
+        check(status == 200 and any(row.get("hash", row.get("ih")) == "d" * 40
+                                    for row in found.get("results", [])),
+              "catalog tag search finds the Kinopoisk release by " + tag)
+
+    # If an ordinary category with the same spelling exists, it wins over a
+    # bare ID interpretation: the result set must not mix categories and IDs.
+    for tag, category_hash in (("tt0099558", "f" * 40), ("7129031", "a" * 40)):
+        status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
+        hashes = {row.get("hash", row.get("ih")) for row in found.get("results", [])}
+        check(status == 200 and hashes == {category_hash},
+              "catalog category search takes priority over an IMDb/Kinopoisk-looking value " + tag)
+
+    # A catalog record without provider identifiers must be a cheap read-only
+    # metadata miss: no remote provider lookup, torrent activation or library write.
+    plain_hash = "e" * 40
+    req = urllib.request.Request(
+        request_url(f"/api/v1/publish/{pubkey}/records"),
+        method="POST",
+        data=json.dumps({
+            "ih": plain_hash,
+            "title": "Metadata-free catalog regression",
+            "tags": ["cartoon"],
+        }).encode(),
+    )
     req.add_header("Authorization", "Bearer " + OWNER_TOKEN)
     urllib.request.urlopen(req, timeout=30).read()
-    call(f"/api/v1/publish/{pk}/release", {})
+    call(f"/api/v1/publish/{pubkey}/release", {})
+    before = call("/api/v1/library/torrents").get("torrents", [])
+    status, metadata = api_v1("GET", f"/api/v1/catalog/{plain_hash}/metadata")
+    after = call("/api/v1/library/torrents").get("torrents", [])
+    check(status == 200 and metadata.get("available") is False and
+          metadata.get("imdb_rating") == 0 and metadata.get("kinopoisk_rating") == 0,
+          "catalog metadata endpoint returns an empty result without provider IDs")
+    check({row.get("hash") for row in before} == {row.get("hash") for row in after} and
+          not any(row.get("hash") == plain_hash for row in after),
+          "read-only catalog metadata lookup does not add a torrent to the owner library")
+
+
+def browser():
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
@@ -1020,6 +1416,7 @@ def main():
         check(get("/echo")[0] == 404, "MatriX discovery route is removed")
         check(get("/api/v1/auth/me")[0] == 401, "the API behind the page asks a login")
         native_library()
+        catalog_tag_search()
         posters()
         covers(root)
         if "--browser" in sys.argv:

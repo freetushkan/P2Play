@@ -677,6 +677,12 @@ namespace p2p {
                 if (!n.accepted && failure.empty() && now - n.transferStarted > std::chrono::minutes(2)) failure = "manifest timeout";
             }
             if (!failure.empty()) {
+                if (failure == "metadata timeout") {
+                    const auto status = h.status();
+                    log("[Mesh] list %s: metadata timeout (peers=%d seeds=%d received=%lld bytes, peer_hints=%zu)",
+                        pk.substr(0, 16).c_str(), status.num_peers, status.num_seeds,
+                        static_cast<long long>(status.total_download), n.peers.size());
+                }
                 log("[Mesh] %s: %s", pk.substr(0,16).c_str(), failure.c_str());
                 meshDetach(pk);
                 std::lock_guard<std::mutex> lock(m_meshMutex);
@@ -802,10 +808,34 @@ namespace p2p {
     // no record/media payload can start before the worker authenticates the manifest.
     void Core::meshFetch(const std::string &pk, const lt::sha256_hash &ih, int64_t seq, const std::string &pointer) {
         std::lock_guard<std::recursive_mutex> lifecycle(m_meshLifecycle);
+        lt::torrent_handle existing;
+        std::vector<std::string> existingPeers;
         {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             const auto &n = m_meshNet[pk];
-            if (n.fetchSeq > seq || (n.fetchSeq == seq && (n.fetching.is_valid() || n.seeding.is_valid()))) return;
+            if (n.fetchSeq > seq) return;
+            if (n.fetchSeq == seq) {
+                existing = n.fetching.is_valid() ? n.fetching : n.seeding;
+                if (existing.is_valid()) existingPeers = n.peers;
+            }
+        }
+        // The DHT pointer may arrive before the BEP 10 directory item. In that case
+        // the fetch already exists when we learn the publisher's direct endpoint.
+        // Do not discard those late hints just because this sequence is in flight.
+        if (existing.is_valid()) {
+            size_t connected = 0;
+            for (const auto &peer : existingPeers) {
+                lt::tcp::endpoint endpoint;
+                if (peerEndpoint(peer, endpoint)) {
+                    existing.connect_peer(endpoint);
+                    ++connected;
+                }
+            }
+            if (connected) {
+                log("[Mesh] list %s: added %zu peer hints to version %lld already in flight",
+                    pk.substr(0, 16).c_str(), connected, static_cast<long long>(seq));
+            }
+            return;
         }
         meshDetach(pk);
         {

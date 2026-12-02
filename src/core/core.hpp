@@ -29,6 +29,7 @@
 
 #include "../../third_party/nlohmann/json.hpp"
 #include "auth.hpp"
+#include "cover_policy.hpp"
 #include "http.hpp"
 #include "mesh_incoming_queue.hpp"
 #include "mesh.hpp"
@@ -79,7 +80,8 @@ namespace p2p {
         // ffmpeg when that binary is present. Off: only posters given by the client.
         bool coverFiles = true;
         bool coverEmbedded = true;
-        bool coverProbe = false;
+        bool coverProbe = true;
+        CoverPolicy::Mode coverMode = CoverPolicy::Mode::Library;
     };
 
     class Core {
@@ -122,6 +124,25 @@ namespace p2p {
     private:
         struct Torrent;
         using TorrentPtr = std::shared_ptr<Torrent>;
+
+        // Scoped, server-owned reference to a non-library torrent activation.
+        // Destroying the lease releases it; callers never issue a DELETE request.
+        class TemporaryLease {
+        public:
+            TemporaryLease() = default;
+            TemporaryLease(Core *core, TorrentPtr torrent);
+            TemporaryLease(const TemporaryLease &) = delete;
+            TemporaryLease &operator=(const TemporaryLease &) = delete;
+            TemporaryLease(TemporaryLease &&other) noexcept;
+            TemporaryLease &operator=(TemporaryLease &&other) noexcept;
+            ~TemporaryLease();
+            TorrentPtr get() const { return m_torrent; }
+            explicit operator bool() const { return static_cast<bool>(m_torrent); }
+        private:
+            void reset();
+            Core *m_core = nullptr;
+            TorrentPtr m_torrent;
+        };
 
         // api_auth.cpp: every request, who sends it
         void handle(const HttpRequest &req, HttpResponse &res);
@@ -214,10 +235,13 @@ namespace p2p {
         // once closed unless a library holds it)
         TorrentPtr add(const std::string &link, const std::string &title, const std::string &poster,
                        const std::string &category, const std::string &data, const std::string &saveFor,
-                       std::string &error);
+                       std::string &error, bool acquireTemporaryRef = false);
+        TemporaryLease addTemporary(const std::string &link, std::string &error);
+        void releaseTemporary(const TorrentPtr &torrent);
+        void expirePreviewLeases();
         TorrentPtr addMetadata(const std::string &torrentFile, const std::string &title, const std::string &poster,
                                const std::string &category, const std::string &data, const std::string &saveFor,
-                               std::string &error);
+                               std::string &error, bool acquireTemporaryRef = false);
         // a torrs:// card into a user's library, not opened (external host's import); false: a bad link
         bool addCard(const std::string &link, const std::string &user);
         // the torrs:// link of a torrent (its card, size and trackers)
@@ -244,13 +268,24 @@ namespace p2p {
         // covers.cpp: a poster for the torrents added without one, cached on disk by infohash
         // (<data>/covers/<infohash>.img and .json). Never runs on an HTTP or libtorrent thread.
         void coverLoop();
+        void coverCleanup();
         void coverInit();
         void coverRequest(const std::string &hash);
+        void metadataRequest(const std::string &hash);
+        bool refreshProviderMetadata(const TorrentPtr &torrent, bool force, std::string *error = nullptr);
         // the picture of a torrent: an image file inside it, or a frame of its video
         bool coverExtract(const TorrentPtr &t, std::string &bytes, std::string &type,
                           std::string &source, std::string &error);
         // the cached cover of a torrent: its bytes, image type and where it came from
         bool coverRead(const std::string &hash, std::string &bytes, std::string &type, std::string &source);
+        bool providerMetadataRead(const std::string &hash, nlohmann::json &metadata);
+        bool providerMetadataStore(const std::string &hash, const nlohmann::json &metadata, std::string &error);
+        void providerMetadataForget(const std::string &hash);
+        bool fileMediaRead(const std::string &hash, int fileIndex, nlohmann::json &media,
+                           bool *hasCover, std::string *source = nullptr);
+        void fileMediaForget(const std::string &hash, int fileIndex);
+        bool probeFileMedia(const TorrentPtr &torrent, const FileInfo &file, int fileIndex,
+                            nlohmann::json &media, bool *hasCover, std::string &error);
         // validate and persist a user-selected image in the same infohash-owned cover store
 #ifdef P2P_FETCH_TEST
         friend bool p2playFetchTest(Core &, const std::string &, size_t, std::string &, std::string &, std::string &);
@@ -338,6 +373,7 @@ namespace p2p {
         std::condition_variable m_coverChanged;
         std::deque<std::string> m_coverQueue;
         std::set<std::string> m_coverQueued;
+        std::set<std::string> m_metadataForced;
         std::string m_internalToken;
         std::mutex m_logMutex;
     };

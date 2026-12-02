@@ -1,5 +1,8 @@
 // P2Play's native, versioned library API.
 #include "core_torrent.hpp"
+#include "torrent_tags.hpp"
+#include "mesh_identifier_tag.hpp"
+#include "provider_metadata.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -112,10 +115,17 @@ namespace p2p {
             return json{
                 {"hash", record.hash},
                 {"title", record.title},
+                {"original_title", record.originalTitle},
                 {"poster", record.poster},
+                {"imdb_rating", record.imdbRating},
+                {"imdb_votes", record.imdbVotes},
+                {"kinopoisk_rating", record.kinopoiskRating},
+                {"kinopoisk_votes", record.kinopoiskVotes},
+                {"metadata_updated", record.metadataUpdated},
                 {"cover", hasCover},
                 {"cover_source", hasCover ? coverSource : std::string()},
                 {"category", record.category},
+                {"tags", record.tags},
                 {"size", record.size},
                 {"timestamp", record.timestamp},
                 {"added_at", addedAt},
@@ -126,6 +136,23 @@ namespace p2p {
                 {"upload_speed", state.value("upload_speed", 0.0)}
             };
         };
+
+        // Resolve title-only IMDb suggestions for manual add. The caller chooses a
+        // candidate; we never silently attach the first fuzzy title match.
+        if (count == 4 && at(2) == "metadata" && at(3) == "suggest" && method == "POST") {
+            const json body = apiBody(req);
+            const std::string title = apiTrim(apiString(body, "title"));
+            if (!apiSafeText(title, 160) || title.size() < 2)
+                return apiError(res, 400, "an original title of 2 to 160 characters is required");
+            std::string bytes, type, fetchError;
+            const std::string url = ProviderMetadata::Endpoints::kImdbSuggestionBase + HttpServer::urlEncode(title) + ".json";
+            if (!fetchUrl(url, 1024u * 1024u, bytes, type, fetchError))
+                return apiError(res, 502, fetchError.empty() ? "IMDb suggestion lookup failed" : fetchError);
+            json results;
+            if (!ProviderMetadata::parseSuggestionCandidates(bytes, results))
+                return apiError(res, 502, "IMDb suggestion service returned an invalid response");
+            return apiOk(res, 200, {{"results", results}});
+        }
 
         // GET /api/v1/library/categories
         if (get && count == 4 && at(2) == "library" && at(3) == "categories") {
@@ -253,20 +280,57 @@ namespace p2p {
             if (!body.is_object()) return apiError(res, 400, "JSON object required");
             const std::string link = body.value("link", std::string());
             if (link.empty()) return apiError(res, 400, "link is required");
+            std::vector<std::string> previewTags;
+            if (body.contains("tags") && !TorrentTags::fromJson(body["tags"], previewTags, nullptr))
+                return apiError(res, 400, "tags must be a valid array of category/provider tags");
+
+            // A preview gets a scoped server reference while the request is in flight.
+            // A short per-user grant lets the player open the selected result afterwards;
+            // it expires server-side and never becomes a database owner.
             std::string error;
-            TorrentPtr torrent = add(link, body.value("title", std::string()), body.value("poster", std::string()),
-                                     body.value("category", std::string()), body.value("data", std::string()), "", error);
+            TemporaryLease previewLease = addTemporary(link, error);
+            TorrentPtr torrent = previewLease.get();
             if (!torrent) return apiError(res, 400, error);
+            bool tagsMerged = true;
+            bool queueCover = false;
+            const bool hasSupportedProviderId = std::any_of(previewTags.begin(), previewTags.end(),
+                [](const std::string &tag) {
+                    MeshIdentifierTag::Identifier identifier;
+                    return MeshIdentifierTag::parseIdentifierTag(tag, &identifier) &&
+                           (identifier.provider == "imdb" || identifier.provider == "kinopoisk");
+                });
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
-                torrent->previewUsers.insert(user.id);
-                torrent->lastUse = std::chrono::steady_clock::now();
+                const bool persistentRecord = !torrent->rec.users.empty();
+                if (!persistentRecord) {
+                    const std::string title = body.value("title", std::string());
+                    const std::string poster = body.value("poster", std::string());
+                    const std::string category = body.value("category", std::string());
+                    const std::string data = body.value("data", std::string());
+                    if (torrent->rec.title.empty() && !title.empty()) torrent->rec.title = title;
+                    if (torrent->rec.poster.empty() && !poster.empty()) torrent->rec.poster = poster;
+                    if (torrent->rec.category.empty() && !category.empty()) torrent->rec.category = category;
+                    if (torrent->rec.data.empty() && !data.empty()) torrent->rec.data = data;
+                    if (!previewTags.empty()) tagsMerged = TorrentTags::merge(torrent->rec.tags, previewTags, &error);
+                }
+                if (tagsMerged) {
+                    torrent->previewUsers[user.id] = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+                    torrent->lastUse = std::chrono::steady_clock::now();
+                    // Provider lookups are useful in every mode when a supported ID is
+                    // present. Content extraction for a preview still requires "all".
+                    queueCover = !torrent->rec.users.empty() || hasSupportedProviderId ||
+                                 m_settings.coverMode == CoverPolicy::Mode::All;
+                }
             }
+            if (!tagsMerged) return apiError(res, 400, error);
+            if (queueCover) coverRequest(torrent->rec.hash);
             return apiOk(res, 200, {{"torrent", item(torrent)}, {"preview", true}});
         }
         if (count == 3 && at(2) == "torrents" && method == "POST") {
-            std::string link, title, category, poster, posterUrl, torrentFile, posterBytes, posterType, error;
-            bool hasFile = false, hasPosterFile = false;
+            std::string link, title, originalTitle, category, poster, posterUrl, torrentFile, posterBytes, posterType, error;
+            bool hasFile = false, hasPosterFile = false, hasTags = false;
+            json tagValue;
+            std::vector<std::string> requestedTags;
             const std::string contentType = req.header("content-type");
             if (contentType.rfind("multipart/form-data", 0) == 0) {
                 const auto fields = parseMultipart(req);
@@ -276,9 +340,16 @@ namespace p2p {
                 };
                 link = apiTrim(field("link"));
                 title = apiTrim(field("title"));
+                originalTitle = apiTrim(field("original_title"));
                 category = apiTrim(field("category"));
                 poster = apiTrim(field("poster"));
                 posterUrl = apiTrim(field("poster_url"));
+                const auto rawTags = fields.find("tags");
+                if (rawTags != fields.end()) {
+                    tagValue = json::parse(rawTags->second.second, nullptr, false);
+                    if (tagValue.is_discarded()) return apiError(res, 400, "tags must be a JSON array");
+                    hasTags = true;
+                }
                 auto file = fields.find("file");
                 if (file != fields.end()) {
                     if (file->second.first.empty()) return apiError(res, 400, "file part must include a filename");
@@ -296,10 +367,20 @@ namespace p2p {
                 if (body.is_null()) return apiError(res, 400, "a JSON object is expected");
                 link = apiTrim(apiString(body, "link"));
                 title = apiTrim(apiString(body, "title"));
+                originalTitle = apiTrim(apiString(body, "original_title"));
                 category = apiTrim(apiString(body, "category"));
                 poster = apiTrim(apiString(body, "poster"));
                 posterUrl = apiTrim(apiString(body, "poster_url"));
+                if (body.contains("tags")) {
+                    tagValue = body["tags"];
+                    hasTags = true;
+                }
             }
+
+            if (hasTags && !TorrentTags::fromJson(tagValue, requestedTags, &error)) {
+                return apiError(res, 400, error);
+            }
+            if (category.empty() && hasTags) category = TorrentTags::firstCategory(requestedTags);
 
             if (hasFile && !link.empty()) return apiError(res, 400, "provide either a torrent file or a link, not both");
             if (hasFile && torrentFile.empty()) return apiError(res, 400, "torrent file is empty");
@@ -313,7 +394,7 @@ namespace p2p {
             if (!hasFile && (!apiSafeText(link, 16384) || link.find_first_of("\r\n") != std::string::npos)) {
                 return apiError(res, 400, "link is invalid or too long");
             }
-            if (!apiSafeText(title, 512) || !apiSafeText(category, 128) ||
+            if (!apiSafeText(title, 512) || !apiSafeText(originalTitle, 256) || !apiSafeText(category, 128) ||
                 !apiSafeText(poster, 2048) || !apiSafeText(posterUrl, 2048)) {
                 return apiError(res, 400, "title, category or poster is too long or contains control characters");
             }
@@ -328,6 +409,8 @@ namespace p2p {
             }
 
             const bool hasCustomPoster = hasPosterFile || !posterUrl.empty();
+            if (hasCustomPoster && user.rank < 50)
+                return apiError(res, 403, "administrator rank is required to set a shared poster");
             const std::string posterSeed = hasCustomPoster ? "p2play-poster-pending" : poster;
             // The non-empty seed prevents the cover worker from inspecting the torrent while
             // this request stores the user's image.
@@ -335,6 +418,18 @@ namespace p2p {
                 ? addMetadata(torrentFile, title, posterSeed, category, "", user.id, error)
                 : add(link, title, posterSeed, category, "", user.id, error);
             if (!torrent) return apiError(res, 400, error.empty() ? "torrent could not be added" : error);
+
+            if (hasTags || !originalTitle.empty()) {
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (hasTags && !TorrentTags::merge(torrent->rec.tags, requestedTags, &error)) {
+                        return apiError(res, 400, error);
+                    }
+                    if (!originalTitle.empty()) torrent->rec.originalTitle = originalTitle;
+                }
+                save(torrent);
+            }
+            if (hasTags || !originalTitle.empty()) metadataRequest(torrent->rec.hash);
 
             // A torrs:// card may carry a poster URL. Cache it on this node so the web UI
             // can render it under the same-origin CSP; a failed/unsafe poster fetch never
@@ -469,7 +564,7 @@ namespace p2p {
                 "CacheSize", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
                 "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit", "PeersListenPort"
             };
-            static const std::set<std::string> stringKeys = {"TorrentsSavePath", "P2PDhtBootstrap"};
+            static const std::set<std::string> stringKeys = {"TorrentsSavePath", "P2PDhtBootstrap", "CoverMode"};
             for (auto it = values.begin(); it != values.end(); ++it) {
                 const std::string &key = it.key();
                 // a value the caller repeats is not a change: the client may send the whole form
@@ -494,8 +589,13 @@ namespace p2p {
                 } else if (stringKeys.count(key)) {
                     if (!it.value().is_string()) return apiError(res, 400, key + " must be a string");
                     const std::string value = it.value().get<std::string>();
-                    const size_t maximum = key == "TorrentsSavePath" ? 1024 : 4096;
+                    const size_t maximum = key == "TorrentsSavePath" ? 1024 : key == "CoverMode" ? 16 : 4096;
                     if (!apiSafeText(value, maximum)) return apiError(res, 400, key + " is too long or contains control characters");
+                    if (key == "CoverMode") {
+                        CoverPolicy::Mode mode;
+                        if (!CoverPolicy::parse(value, &mode))
+                            return apiError(res, 400, "CoverMode must be all, library or off");
+                    }
                     next[key] = value;
                     if (changed && (key == "TorrentsSavePath" || key == "P2PDhtBootstrap")) restartRequired = true;
                 } else {
@@ -545,7 +645,7 @@ namespace p2p {
                 return apiError(res, 404, "torrent not found in your library");
             }
             // The saved user poster is served by P2Play itself, using the same session.
-            // Its file lives in the infohash cover store and is removed with the last library entry.
+            // Its file lives in the infohash cover store and outlives individual library entries until cache expiry.
             if (count == 5 && at(4) == "poster") {
                 const std::string posterPath = m_config.httpPrefix + "/api/v1/torrents/" + hash + "/poster";
                 if (get) {
@@ -579,6 +679,7 @@ namespace p2p {
                         if (!body.is_object()) return apiError(res, 400, "a JSON object is expected");
                         url = apiTrim(apiString(body, "url"));
                     }
+                    if (user.rank < 50) return apiError(res, 403, "administrator rank is required to set a shared poster");
                     if (hasImage && !url.empty()) return apiError(res, 400, "choose either a poster URL or an uploaded image");
                     if (hasImage && bytes.size() > (2u * 1024u * 1024u)) return apiError(res, 413, "poster image exceeds the 2 MiB upload limit");
                     if (hasImage && !coverValidate(bytes, type)) return apiError(res, 400, "poster must be a JPEG, PNG, WebP or GIF image");
@@ -615,29 +716,75 @@ namespace p2p {
                 const bool hasTitle = body.contains("title");
                 const bool hasCategory = body.contains("category");
                 const bool hasPoster = body.contains("poster");
-                if (!hasTitle && !hasCategory && !hasPoster) {
-                    return apiError(res, 400, "title, category or poster is required");
+                const bool hasOriginalTitle = body.contains("original_title");
+                const bool hasTags = body.contains("tags");
+                if (!hasTitle && !hasCategory && !hasPoster && !hasOriginalTitle && !hasTags) {
+                    return apiError(res, 400, "title, category, poster, original_title or tags is required");
                 }
                 if ((hasTitle && !body["title"].is_string()) || (hasCategory && !body["category"].is_string()) ||
-                    (hasPoster && !body["poster"].is_string())) {
-                    return apiError(res, 400, "title, category and poster must be strings");
+                    (hasPoster && !body["poster"].is_string()) ||
+                    (hasOriginalTitle && !body["original_title"].is_string())) {
+                    return apiError(res, 400, "title, category, poster and original_title must be strings");
                 }
                 const std::string title = hasTitle ? apiTrim(body["title"].get<std::string>()) : "";
                 const std::string category = hasCategory ? apiTrim(body["category"].get<std::string>()) : "";
                 const std::string poster = hasPoster ? apiTrim(body["poster"].get<std::string>()) : "";
+                const std::string originalTitle = hasOriginalTitle ? apiTrim(body["original_title"].get<std::string>()) : "";
                 if ((hasTitle && !apiSafeText(title, 512)) || (hasCategory && !apiSafeText(category, 128)) ||
-                    (hasPoster && !apiSafeText(poster, 2048))) {
-                    return apiError(res, 400, "title, category or poster is too long or contains control characters");
+                    (hasPoster && !apiSafeText(poster, 2048)) ||
+                    (hasOriginalTitle && !apiSafeText(originalTitle, 256))) {
+                    return apiError(res, 400, "torrent metadata is too long or contains control characters");
                 }
+                std::vector<std::string> requestedTags;
+                std::string tagError;
+                if (hasTags && !TorrentTags::fromJson(body["tags"], requestedTags, &tagError)) {
+                    return apiError(res, 400, tagError);
+                }
+                auto providerIds = [](const std::vector<std::string> &tags) {
+                    std::vector<std::string> identifiers;
+                    for (const std::string &tag : tags) {
+                        MeshIdentifierTag::Identifier identifier;
+                        if (MeshIdentifierTag::parseIdentifierTagOrLegacy(tag, &identifier) &&
+                            (identifier.provider == "imdb" || identifier.provider == "kinopoisk")) {
+                            identifiers.push_back(identifier.provider + ":" + identifier.value);
+                        }
+                    }
+                    std::sort(identifiers.begin(), identifiers.end());
+                    identifiers.erase(std::unique(identifiers.begin(), identifiers.end()), identifiers.end());
+                    return identifiers;
+                };
+                bool providerIdsChanged = false;
+                bool refreshAutomaticCover = false;
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
+                    if (hasTags) {
+                        providerIdsChanged = providerIds(torrent->rec.tags) != providerIds(requestedTags);
+                        torrent->rec.tags = requestedTags;
+                    }
                     if (hasTitle) torrent->rec.title = title;
                     if (hasCategory) torrent->rec.category = category;
                     if (hasPoster) torrent->rec.poster = poster;
+                    if (hasOriginalTitle) torrent->rec.originalTitle = originalTitle;
+                    if (providerIdsChanged) {
+                        torrent->rec.imdbRating = 0.0;
+                        torrent->rec.imdbVotes = 0;
+                        torrent->rec.kinopoiskRating = 0.0;
+                        torrent->rec.kinopoiskVotes = 0;
+                        torrent->rec.metadataUpdated = 0;
+                        // Never clear or replace a user-selected poster when IDs change.
+                        refreshAutomaticCover = torrent->rec.poster.empty();
+                    }
                 }
                 save(torrent);
-                // an emptied poster frees the torrent for the server's own cover
-                if (hasPoster && poster.empty()) coverRequest(hash);
+                // Re-resolve ratings and any provider poster after an IMDb/Kinopoisk ID
+                // change. The server worker persists ratings only for library-owned torrents.
+                if (providerIdsChanged) {
+                    if (refreshAutomaticCover) coverForget(hash);
+                    metadataRequest(hash);
+                } else if (hasPoster && poster.empty()) {
+                    // An emptied user poster frees the torrent for automatic cover lookup.
+                    coverRequest(hash);
+                }
                 return apiOk(res, 200, {{"torrent", item(torrent)}});
             }
 
@@ -663,10 +810,20 @@ namespace p2p {
             if (hasWait && (!apiUnsigned(req.param("wait"), waitSeconds) || waitSeconds > 120)) {
                 return apiError(res, 400, "wait must be between 0 and 120 seconds");
             }
+            TemporaryLease operationLease;
             auto ensureMetadata = [&](size_t defaultSeconds) {
-                std::string addError;
-                if (!add(hash, "", "", "", "", "", addError)) {
-                    apiError(res, 503, addError.empty() ? "torrent could not be activated" : addError);
+                if (!operationLease) {
+                    std::string addError;
+                    operationLease = addTemporary(hash, addError);
+                    if (!operationLease) {
+                        apiError(res, 503, addError.empty() ? "torrent could not be activated" : addError);
+                        return false;
+                    }
+                }
+                // A volatile preview grant may expire while this HTTP request is being
+                // dispatched. Revalidate it after acquiring the scoped server reference.
+                if (!owns(torrent, user.id)) {
+                    apiError(res, 404, "torrent preview has expired");
                     return false;
                 }
                 const size_t seconds = hasWait ? waitSeconds : defaultSeconds;
@@ -691,6 +848,19 @@ namespace p2p {
                 if (!apiUnsigned(text, value) || value > 1000000) return false;
                 index = static_cast<int>(value);
                 return true;
+            };
+
+            auto fileMediaResponse = [&](int index, const FileInfo &selected,
+                                         const json &media, bool hasCover) {
+                // Web-UI fetches this same-origin URL with its authenticated cookie.
+                // Native pPlay builds a tokenized URL from its own cached session.
+                const std::string coverUrl = hasCover
+                    ? "/api/v1/torrents/" + hash + "/files/" + std::to_string(index) + "/cover"
+                    : std::string();
+                return apiOk(res, 200, {
+                    {"hash", hash}, {"file_index", index}, {"file", selected.path},
+                    {"media", media}, {"cover", hasCover}, {"cover_url", coverUrl}
+                });
             };
             auto validFolder = [](std::string value, std::string &folder) {
                 value = apiTrim(value);
@@ -732,11 +902,20 @@ namespace p2p {
             }
             if (count == 5 && at(4) == "files" && get) {
                 // a file listing answers quickly by default; a player that wants the metadata
-                // waits with ?wait=
+                // waits with ?wait=. A preview consumer can use this single response.
                 if (!ensureMetadata(15)) return true; // ensureMetadata wrote the error response
-                return apiOk(res, 200, {{"hash", hash}, {"files", torrentStatus(torrent, user.id).value("file_stats", json::array())},
-                                        {"file_progress", torrentStatus(torrent, user.id).value("file_progress", json::array())},
-                                        {"viewed_files", torrentStatus(torrent, user.id).value("viewed_files", json::array())}});
+                const json details = torrentStatus(torrent, user.id);
+                std::string title;
+                int64_t size = 0;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    title = torrent->rec.title;
+                    size = torrent->rec.size;
+                }
+                return apiOk(res, 200, {{"hash", hash}, {"title", title}, {"size", size},
+                                        {"files", details.value("file_stats", json::array())},
+                                        {"file_progress", details.value("file_progress", json::array())},
+                                        {"viewed_files", details.value("viewed_files", json::array())}});
             }
 
             if (count == 5 && at(4) == "wake" && method == "POST") {
@@ -815,6 +994,12 @@ namespace p2p {
             // GET/DELETE /api/v1/torrents/{hash}/cover — the server's own picture of the torrent
             // (an image file inside it, or a frame of its video). Served to the same cookie/Bearer
             // session as the rest of the library: no public poster URL, no external fetch.
+            if (count == 5 && at(4) == "metadata") {
+                if (method != "POST") return apiError(res, 405, "method not allowed");
+                metadataRequest(hash);
+                return apiOk(res, 202, {{"status", "updating"}, {"hash", hash}});
+            }
+
             if (count == 5 && at(4) == "cover") {
                 // DELETE drops the cached picture (the next cover is extracted again on request);
                 // POST extracts it now, a form of refresh for the web interface
@@ -898,6 +1083,49 @@ namespace p2p {
                     }
                 }
                 return apiOk(res, 200, {{"hash", hash}, {"peers", peers}});
+            }
+
+            // POST probes exactly one file and caches streams plus attached artwork by
+            // torrent infohash and ordered file index. GET is cache-only.
+            if (count == 7 && at(4) == "files" && at(6) == "metadata") {
+                int index = -1;
+                if (!parseFileIndex(at(5), index)) return apiError(res, 400, "file index is invalid");
+                if (!ensureMetadata(method == "POST" ? kNativeInfoTimeout.count() : 15)) return true;
+                FileInfo selected;
+                if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
+                json media;
+                bool hasCover = false;
+                if (method == "POST") {
+                    fileMediaForget(hash, index);
+                    std::string probeError;
+                    if (!probeFileMedia(torrent, selected, index, media, &hasCover, probeError))
+                        return apiError(res, 503, probeError.empty() ? "file metadata could not be read" : probeError);
+                    return fileMediaResponse(index, selected, media, hasCover);
+                }
+                if (get && fileMediaRead(hash, index, media, &hasCover))
+                    return fileMediaResponse(index, selected, media, hasCover);
+                if (get) return apiError(res, 404, "file metadata has not been probed yet");
+                return apiError(res, 405, "method not allowed");
+            }
+
+            if (count == 7 && at(4) == "files" && at(6) == "cover" && get) {
+                int index = -1;
+                if (!parseFileIndex(at(5), index)) return apiError(res, 400, "file index is invalid");
+                if (!ensureMetadata(15)) return true;
+                FileInfo selected;
+                if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
+                std::string bytes, type, source;
+                const std::string cacheKey = hash + "-f" + std::to_string(index);
+                if (!coverRead(cacheKey, bytes, type, source))
+                    return res.send(404, "application/json; charset=utf-8",
+                                    json{{"error", "no embedded cover for this file"}}.dump(),
+                                    {{"X-P2Play-Cover", "none"}, {"Cache-Control", "no-store"}});
+                const std::string etag = "\"" + cacheKey + "-" + std::to_string(bytes.size()) + "\"";
+                if (req.header("if-none-match") == etag)
+                    return res.send(304, type, "", {{"ETag", etag}, {"Cache-Control", "private, max-age=86400"}});
+                return res.send(200, type, bytes,
+                                {{"ETag", etag}, {"Cache-Control", "private, max-age=86400"},
+                                 {"X-P2Play-Cover", source}});
             }
 
             if (count == 7 && at(4) == "files" && at(6) == "share" && method == "POST") {

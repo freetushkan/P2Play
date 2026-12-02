@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import grabber_lib as g
 import grabber_progress as gp
 from grabber_templates import TemplateError, parse_template
+from identifier_tags import normalize_tags, identifier_tags_from_text
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -338,9 +339,20 @@ def _rutracker_topic(element: ET.Element, state, run_id: str, source_id: str, so
         provenance.pop("old", None)
     if not extras.get("duplicate_hints", True):
         provenance.pop("dup_hints", None)
-    content = _direct_text(element, "content") if extras.get("description", True) else ""
-    if content:
+    description_patterns = source.get("description_identifier_regexes", {})
+    description_groups = source.get("description_identifier_groups", [
+        "Movie", "MovieUHD", "Series", "CartoonMovie", "CartoonSeries",
+        "DocMovie", "DocSeries", "TVShow",
+    ])
+    if not isinstance(description_groups, list) or not all(isinstance(value, str) for value in description_groups):
+        raise ValueError("description_identifier_groups must be an array of category names")
+    should_extract_ids = bool(description_patterns) and group in description_groups
+    content = _direct_text(element, "content") if (extras.get("description", True) or should_extract_ids) else ""
+    if content and extras.get("description", True):
         provenance["content_text"] = _plain_text(content)
+    description_ids = identifier_tags_from_text(html.unescape(content), description_patterns) if should_extract_ids else []
+    if description_ids:
+        record["tags"] = normalize_tags(record.get("tags", []) + description_ids)
     return ih, record, categories, provenance
 
 
@@ -586,13 +598,21 @@ def _rss_items(data: bytes, categories: Optional[Dict[str, str]] = None) -> List
             size = int(size_text) if size_text.isdigit() else None
             files_text = attr("files")
             files = int(files_text) if files_text.isdigit() else None
+            identifiers = {}
+            for provider, attribute in (("imdb", "imdbid"), ("kinopoisk", "kpid"),
+                                        ("tmdb", "tmdbid"), ("tvdb", "tvdbid"),
+                                        ("tvmaze", "tvmazeid")):
+                value = attr(attribute)
+                if value:
+                    identifiers[provider] = value
             result.append({
                 "ih": ih, "title": title, "date": timestamp, "size": size, "files": files,
                 "categories": raw_categories, "category_ids": category_ids, "trackers": trackers,
+                "identifiers": identifiers,
                 "source_id": guid or ih,
                 "provenance": {"guid": guid, "pubDate": published,
                                "seeders": attr("seeders"), "peers": attr("peers"),
-                               "indexer": attr("indexer")},
+                               "indexer": attr("indexer"), "identifiers": identifiers},
             })
         except (ValueError, TypeError, OverflowError) as exc:
             result.append({"_error": str(exc), "_source_id": guid or "invalid-item",
@@ -706,7 +726,8 @@ def torznab_source(source: Dict[str, Any], templates, state, run_id: str,
                 record = g._canonical_source_record({
                     "ih": item["ih"], "title": item["title"], "date": item["date"],
                     "size": item["size"], "files": item["files"],
-                    "tags": g._tags_for(categories, publisher), "trackers": item["trackers"],
+                    "tags": g._tags_for(categories, publisher), "identifiers": item.get("identifiers"),
+                    "trackers": item["trackers"],
                 }, publisher)
                 outcome = state.add_observation(
                     run_id, source_id, record["ih"], int(source.get("priority", 40)),
@@ -820,9 +841,9 @@ def template_source(source: Dict[str, Any], templates, state, run_id: str,
                 size = g._parse_size(size, str(source.get("size_unit", "binary")))
             raw = {"ih": ih, "title": title, "date": g._parse_date(item.get("date")),
                    "size": size, "files": int(item["files"]) if item.get("files") not in (None, "") else None,
-                   "tags": tags, "trackers": trackers}
+                   "tags": tags, "identifiers": item.get("identifiers"), "trackers": trackers}
             record = g._canonical_source_record(raw, publisher)
-            provenance = {key: item[key] for key in ("source_id", "description", "poster")
+            provenance = {key: item[key] for key in ("source_id", "description", "poster", "identifiers")
                           if item.get(key) not in (None, "")}
             outcome = state.add_observation(run_id, source_id, record["ih"],
                                             int(source.get("priority", 50)), record,

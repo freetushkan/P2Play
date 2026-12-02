@@ -26,6 +26,7 @@ import uuid
 import zlib
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import grabber_progress as gp
+from identifier_tags import normalize_tags, parse_identifier_tag, identifier_tags_from_fields
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_LOCAL_CSV_BYTES = 16 * 1024 * 1024 * 1024
@@ -270,9 +271,9 @@ def _canonical_source_record(raw: Dict[str, Any], publisher: Dict[str, Any]) -> 
     tags = raw.get("tags") or []
     if not isinstance(tags, list):
         raise ValueError("tags must be an array")
-    normalized_tags = sorted({_clean_text(tag, "tag", 128) for tag in tags if _clean_text(tag, "tag", 128)}, key=str.casefold)
-    if len(normalized_tags) > 256:
-        raise ValueError("a record may contain at most 256 tags")
+    cleaned_tags = [_clean_text(tag, "tag", 128) for tag in tags if _clean_text(tag, "tag", 128)]
+    # IDs and categories share the wire-level tags field but have distinct semantics.
+    normalized_tags = normalize_tags(cleaned_tags, identifiers=raw.get("identifiers"), raw_fields=raw)
     if normalized_tags:
         record["tags"] = normalized_tags
     trackers = raw.get("trackers") or []
@@ -874,13 +875,18 @@ def _scan_csv(source, state, run_id, publisher, quarantine_dir, path, checkpoint
                     raw = {"ih": normalize_hash(row.get("infohash")), "title": title,
                            "size": int(row["size_bytes"]) if str(row.get("size_bytes", "")).strip() else None,
                            "files": int(row["files"]) if str(row.get("files", "")).strip() else None,
-                           "date": int(row[date_field]) if str(row.get(date_field, "")).strip() else None}
+                           "date": int(row[date_field]) if str(row.get(date_field, "")).strip() else None,
+                           "tags": identifier_tags_from_fields(row)}
                     record = _canonical_source_record(raw, publisher)
                     provenance = {}
                     for metric in ("published", "scraped_date", "seeders", "leechers", "completed"):
                         value = str(row.get(metric, "")).strip()
                         if value and re.fullmatch(r"[0-9]{1,20}", value):
                             provenance[metric] = int(value)
+                    for key in ("IMDBID", "KPID", "TMDBID", "TVDBID", "TVMazeID", "MALID", "AniListID"):
+                        value = str(row.get(key, "")).strip()
+                        if value:
+                            provenance[key] = value
                     inventory_categories = []
                     for category_name, patterns in inventory_groups.items():
                         if any(pattern.search(title) for pattern in patterns):
@@ -999,10 +1005,12 @@ def _rutor_source(source: Dict[str, Any], state: State, run_id: str, publisher: 
             raw = {"ih": ih, "title": title,
                    "date": _parse_date(item.get("CreateDate"), require_timezone=True),
                    "size": _parse_size(item.get("Size"), size_mode),
-                   "tags": _tags_for(categories, publisher), "trackers": trackers}
+                   "tags": _tags_for(categories, publisher) + identifier_tags_from_fields(item),
+                   "trackers": trackers}
             record = _canonical_source_record(raw, publisher)
             provenance = {}
-            for key in ("Name", "Names", "Year", "Link", "IMDBID", "KPID", "VideoQuality", "AudioQuality", "Seed", "Peer"):
+            for key in ("Name", "Names", "Year", "Link", "IMDBID", "KPID", "TMDBID", "TVDBID",
+                        "TVMazeID", "MALID", "AniListID", "VideoQuality", "AudioQuality", "Seed", "Peer"):
                 value = item.get(key)
                 if value not in (None, "", [], {}):
                     provenance[key] = value
@@ -1050,8 +1058,11 @@ def _merge_observations(rows: Sequence[sqlite3.Row], publisher: Dict[str, Any]) 
             categories = json.loads(row["categories_json"])
             if categories:
                 mapped_tags = _tags_for(categories, publisher)
-                if mapped_tags:
-                    record["tags"] = mapped_tags
+                identifiers = [tag for tag in record.get("tags", [])
+                               if isinstance(tag, str) and parse_identifier_tag(tag)]
+                combined = normalize_tags(mapped_tags + identifiers)
+                if combined:
+                    record["tags"] = combined
                 else:
                     record.pop("tags", None)
         decoded.append((int(row["priority"]), record))
@@ -1077,11 +1088,39 @@ def _merge_observations(rows: Sequence[sqlite3.Row], publisher: Dict[str, Any]) 
         if merged is None or "del" in merged:
             merged = {"ih": ih}
         for field in fields:
-            values = {_json(record[field]): record[field] for record in live if _nonempty(record.get(field))}
+            if field == "tags":
+                # Ordinary category tags keep the existing source-priority policy.
+                # Typed identifiers are merged separately below, by this infohash.
+                values = {}
+                for record in live:
+                    ordinary = [tag for tag in record.get("tags", [])
+                                if not parse_identifier_tag(tag)]
+                    if ordinary:
+                        values[_json(ordinary)] = ordinary
+            else:
+                values = {_json(record[field]): record[field]
+                          for record in live if _nonempty(record.get(field))}
             if len(values) > 1:
                 return None, f"same-priority source conflict at priority {priority}: {field}"
             if values:
                 merged[field] = next(iter(values.values()))
+
+    # Rutor is the most reliable source of provider IDs. Since all observations
+    # here belong to the same infohash, union their typed IDs independently of
+    # ordinary category priority (CSV/RuTracker may describe the same release).
+    # This is deliberately limited to live records; a tombstone must not carry IDs.
+    if merged is not None and "del" not in merged:
+        provider_ids = {
+            tag
+            for _, record in decoded if "del" not in record
+            for tag in record.get("tags", [])
+            if parse_identifier_tag(tag)
+        }
+        if provider_ids:
+            try:
+                merged["tags"] = normalize_tags((merged.get("tags") or []) + sorted(provider_ids))
+            except ValueError as exc:
+                return None, f"provider identifier merge failed: {exc}"
     return merged, None
 
 
@@ -1419,9 +1458,10 @@ def _validate_export_record(raw: Dict[str, Any], allow_delete: bool = True) -> D
     if "tags" in raw:
         if not isinstance(raw["tags"], list):
             raise GrabberError("tags must be an array")
-        tags = sorted({_clean_text(x, "tag", 128) for x in raw["tags"] if _clean_text(x, "tag", 128)}, key=str.casefold)
-        if len(tags) > 256:
-            raise GrabberError("a record may contain at most 256 tags")
+        try:
+            tags = normalize_tags([_clean_text(x, "tag", 128) for x in raw["tags"]], maximum=64)
+        except ValueError as exc:
+            raise GrabberError(str(exc)) from exc
         if tags:
             record["tags"] = tags
     if "trackers" in raw:
@@ -1665,6 +1705,10 @@ def build_parser():
                            help="per-source category reports (default: categories next to report)")
     inventory.add_argument("--source", action="append", dest="sources",
                            help="process one enabled source ID; repeat to select several")
+    inventory.add_argument("--no-tags", action="store_true", help="exclude the tags field from the resulting-list tag summary")
+    inventory.add_argument("--no-movie-ids", action="store_true", help="exclude typed provider identifier tags from the summary")
+    inventory.add_argument("--skip-zero-seeds", action="store_true", help="exclude explicit zero-seed rows from the resulting-list tag summary")
+    inventory.add_argument("--fields", help="comma-separated publication field whitelist for size estimates")
     ack = sub.add_parser("ack", help="acknowledge successful publisher staging")
     ack.add_argument("--state", required=True, type=Path)
     ack.add_argument("--run-id", required=True)
@@ -1696,7 +1740,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 from grabber_inventory import run_inventory
                 state_path = args.state or (args.report.parent / "inventory.sqlite3")
                 result = run_inventory(
-                    args.profile, args.report, state_path, args.categories_dir, args.sources
+                    args.profile, args.report, state_path, args.categories_dir, args.sources,
+                    {"include_tags": not args.no_tags, "include_unique_ids": not args.no_movie_ids,
+                     "skip_zero_seeds": args.skip_zero_seeds,
+                     "export_fields": set(args.fields.split(",")) if args.fields else None},
                 )
             elif args.command == "ack":
                 result = ack_run(args.state, args.run_id, args.file, args.accepted_count, args.mode)

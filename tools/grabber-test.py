@@ -2,6 +2,7 @@
 """Small, deterministic tests for the review-first catalog grabber."""
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import lzma
@@ -21,6 +22,10 @@ import grabber_lib as g
 import grabber_inventory as gi
 import grabber_templates as gt
 import grabber_adapters as ga
+import p2play_publisher as pp
+import publish_lists as publish_wrapper
+import rutracker_description_samples as rutracker_samples
+from identifier_tags import parse_identifier_tag
 
 
 class GrabberTests(unittest.TestCase):
@@ -159,7 +164,8 @@ class GrabberTests(unittest.TestCase):
                 state.db.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,?,?)",
                                  ("rutracker", digit * 40, 30, g._json(record),
                                   '["Misleading shared label"]', "test", "test", g._json(provenance)))
-            summary = gi._rutracker_group_summary(state, source)
+            gi._prepare_rutor_identifier_index(state, include_ids=True)
+            summary = gi._rutracker_group_summary(state, source, {})
             groups = {r["name"]: r for r in summary["groups"]}
             self.assertEqual(groups["Movie"]["forum_count"], 2)
             self.assertGreater(groups["Movie"]["catalog_ndjson_bytes"], 0)
@@ -184,12 +190,12 @@ class GrabberTests(unittest.TestCase):
             self.assertIn("&lt;script&gt;unsafe&lt;/script&gt;", html)
             self.assertNotIn("<script>unsafe</script>", html)
             self.assertIn("Other", html)
-            no_rules = gi._rutracker_group_summary(state, {"id": "rutracker"})
+            no_rules = gi._rutracker_group_summary(state, {"id": "rutracker"}, {})
             self.assertEqual(no_rules["groups"], [])
             self.assertEqual(no_rules["ungrouped"]["records"], 6)
             self.assertEqual(no_rules["ungrouped"]["deleted_topics"], 2)
             anime = gi._rutracker_group_summary(state, {"id": "rutracker",
-                "category_groups": {"Anime": ["100", "101"]}})
+                "category_groups": {"Anime": ["100", "101"]}}, {})
             self.assertEqual(anime["groups"][0]["name"], "Anime")
             self.assertEqual(anime["groups"][0]["records"], 2)
         finally:
@@ -363,6 +369,66 @@ class GrabberTests(unittest.TestCase):
             self.assertEqual(ga._rutracker_topic(topic, state, "test", "rutracker", source)[2], ["Movies"])
         finally:
             state.close()
+
+    def test_rutracker_description_ids_follow_profile_regex_and_group_policy(self):
+        import xml.etree.ElementTree as ET
+        topic = ET.fromstring(self.rutracker_xml).findall("torrent")[1]
+        topic.find("content").text = (
+            '<p>IMDb <a href="https://www.imdb.com/title/tt0133093/">tt0133093</a></p>'
+            '<p>Кинопоиск: https://www.kinopoisk.ru/film/301/</p>'
+            '<p>Another entry tt7654321</p>'
+        )
+        default_profile = json.loads(
+            (Path(__file__).resolve().parent / "grabber-profile.example.json").read_text(encoding="utf-8")
+        )
+        default_rutracker = next(item for item in default_profile["sources"] if item.get("id") == "rutracker")
+        source = {
+            "category_groups": {"Movie": ["100"], "Music": ["200"]},
+            "description_identifier_groups": ["Movie"],
+            "description_identifier_regexes": default_rutracker["description_identifier_regexes"],
+            "extra_fields": {"description": False},
+        }
+        state = g.State(self.root / "description-tags.sqlite3")
+        try:
+            _, movie_record, _, movie_provenance = ga._rutracker_topic(topic, state, "test", "rutracker", source)
+            self.assertIn("id:imdb:tt0133093", movie_record["tags"])
+            self.assertIn("id:imdb:tt7654321", movie_record["tags"])
+            self.assertIn("id:kinopoisk:301", movie_record["tags"])
+            self.assertNotIn("content_text", movie_provenance)
+            source["description_identifier_groups"] = ["Music"]
+            _, music_record, _, _ = ga._rutracker_topic(topic, state, "test", "rutracker", source)
+            self.assertNotIn("id:imdb:tt0133093", music_record["tags"])
+        finally:
+            state.close()
+
+    def test_rutracker_description_sample_scanner_preserves_markup_and_filters_forums(self):
+        output = self.root / "work" / "rutracker-samples.jsonl"
+        count = rutracker_samples.scan(self.rutracker_path, output, {"100"})
+        self.assertEqual(count, 1)
+        rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        sample = rows[0]
+        self.assertEqual(sample["topic_id"], "new-topic")
+        self.assertEqual(sample["forum_id"], "100")
+        self.assertEqual(sample["infohash"], "d" * 40)
+        # Keep the original escaped markup/script tag visible for regex analysis.
+        self.assertIn("&lt;p&gt;Sanitized", sample["description"])
+        self.assertIn("&lt;b&gt;description&lt;/b&gt;", sample["description"])
+        self.assertIn("&lt;script&gt;bad()&lt;/script&gt;", sample["description"])
+
+        excluded = self.root / "work" / "rutracker-excluded.jsonl"
+        self.assertEqual(rutracker_samples.scan(self.rutracker_path, excluded, {"200"}), 0)
+        self.assertTrue(excluded.exists())
+        self.assertEqual(excluded.read_text(encoding="utf-8"), "")
+
+        profile = json.loads(
+            (Path(__file__).resolve().parent / "grabber-profile.example.json").read_text(encoding="utf-8")
+        )
+        rutracker = next(item for item in profile["sources"] if item.get("id") == "rutracker")
+        forums = rutracker_samples.movie_forum_ids(rutracker)
+        self.assertIn("100", forums)
+        self.assertIn("9", forums)
+        self.assertNotIn("466", forums)  # MusicLossless is deliberately excluded.
 
     def test_inventory_deleted_sidecar_and_policy_refresh(self):
         source = {"id": "rutracker", "type": "rutracker", "enabled": True,
@@ -1247,16 +1313,381 @@ class GrabberTests(unittest.TestCase):
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")
         self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["Music"]}])
-        subprocess.run(command + ["rutor", "--drop", "trackers", "--movie-ids"],
+        subprocess.run(command + ["rutor", "--drop", "trackers"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "rutor" / "catalog.ndjson")
         enriched = next(row for row in rows if row["ih"] == "c" * 40)
         self.assertNotIn("trackers", enriched)
-        self.assertTrue({"imdb:tt0133093", "kp:301"}.issubset(enriched["tags"]))
+        self.assertTrue({"id:imdb:tt0133093", "id:kinopoisk:301"}.issubset(enriched["tags"]))
+        subprocess.run(command + ["rutor", "--drop", "trackers", "--no-movie-ids"],
+                       check=True, capture_output=True, text=True)
+        without_ids = next(row for row in self.read_rows(work / "rutor" / "catalog.ndjson")
+                           if row["ih"] == "c" * 40)
+        self.assertFalse(any(parse_identifier_tag(tag) for tag in without_ids.get("tags", [])))
         failed = subprocess.run(command + ["rutracker"], capture_output=True, text=True)
         self.assertEqual(failed.returncode, 1)
         self.assertIn("rutracker*.xml", failed.stderr)
         self.assertFalse((work / "rutracker-video" / "ready.json").exists())
+
+    def test_prepare_rutor_ids_from_filtered_records_enrich_other_lists(self):
+        self.rutor_json[0].update(IMDBID="tt0133093", KPID=301, Seed=0)
+        self.rutor_json[1].update(IMDBID="tt0339535", KPID=302, Seed=7)
+        self.write_rutor()
+        self.write_profile()
+
+        data = self.root / "prepare-cross-id-inputs"
+        data.mkdir()
+        (data / "rutor.ls").write_bytes(self.rutor_path.read_bytes())
+        (data / "torrents.csv").write_text(
+            "infohash,name,size_bytes,created_unix,seeders,leechers,completed,scraped_date,published\n"
+            + "a" * 40 + ",CSV overlap.mkv,1000,1700000100,1,0,0,1700000100,1700000100\n"
+            + "c" * 40 + ",Zero-seed Rutor overlap.mkv,1000,1700000200,1,0,0,1700000200,1700000200\n",
+            encoding="utf-8",
+        )
+        work = self.root / "prepare-cross-id"
+        command = [
+            str(Path(__file__).resolve().parent / "publish-lists.sh"),
+            "prepare", "--profile", str(self.profile),
+            "--work-dir", str(work), "--local-dir", str(data),
+        ]
+
+        subprocess.run(
+            command + ["rutor", "--skip-zero-seeds"],
+            check=True, capture_output=True, text=True,
+        )
+        index = json.loads((work / "rutor-identifiers.json").read_text(encoding="utf-8"))
+        # The zero-seed Rutor row is omitted from its own published list, but
+        # its identifiers still enrich matching infohashes in the other lists.
+        self.assertIn("c" * 40, index["infohashes"])
+        self.assertIn("a" * 40, index["infohashes"])
+
+        subprocess.run(
+            command + ["torrents-csv-data", "--skip-zero-seeds"],
+            check=True, capture_output=True, text=True,
+        )
+        rows = {row["ih"]: row for row in self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")}
+        zero_seed_match = set(rows["c" * 40].get("tags", []))
+        published_match = set(rows["a" * 40].get("tags", []))
+        self.assertTrue({"id:imdb:tt0133093", "id:kinopoisk:301"}.issubset(zero_seed_match))
+        self.assertTrue({"id:imdb:tt0339535", "id:kinopoisk:302"}.issubset(published_match))
+
+    def test_inventory_source_selection_matches_prepare_partitions(self):
+        import publish_lists as wrapper
+
+        self.assertEqual(wrapper.inventory_targets(None), list(wrapper.NAMES))
+        self.assertEqual(wrapper.inventory_targets("rutor"), ["rutor"])
+        self.assertEqual(wrapper.inventory_targets("rutracker"), list(wrapper.RUTRACKER_GROUPS))
+        self.assertEqual(
+            [wrapper.NAMES[item] for item in wrapper.inventory_targets("rutracker")],
+            ["RuTracker — Video", "RuTracker — Lossless and other music", "RuTracker — Lossy music"],
+        )
+
+    def test_inventory_lists_typed_tags_and_honors_export_filters(self):
+        self.rutor_json[0].update(IMDBID="tt0133093", KPID=301, Seed=0)
+        self.write_rutor()
+        config = {
+            "version": 1,
+            "publisher": {"category_map": {}},
+            "sources": [{
+                "id": "rutor", "type": "rutor", "enabled": True, "priority": 20,
+                "path": str(self.rutor_path), "size_unit": "binary",
+            }],
+        }
+        self.profile.write_text(json.dumps(config), encoding="utf-8")
+        state = self.root / "inventory-tags.sqlite3"
+
+        report = gi.run_inventory(self.profile, self.report, state)
+        source = report["sources"]["rutor"]
+        tags = {item["tag"] for item in source["tags"]}
+        self.assertFalse(any(parse_identifier_tag(tag) for tag in tags))
+        self.assertEqual(source["tag_count"], len(source["tags"]))
+        ids = source["identifier_counts"]
+        self.assertEqual(ids["records"], 1)
+        self.assertEqual(ids["distinct"], 2)
+        self.assertEqual(ids["by_provider"], {
+            "imdb": {"distinct": 1, "records": 1},
+            "kinopoisk": {"distinct": 1, "records": 1},
+        })
+        html = self.report.with_suffix(".html").read_text(encoding="utf-8")
+        serialized = json.dumps(report, ensure_ascii=False)
+        self.assertIn("Tags in the resulting list", html)
+        self.assertIn("Provider IDs", html)
+        for private_id in ("id:imdb:tt0133093", "id:kinopoisk:301"):
+            self.assertNotIn(private_id, html)
+            self.assertNotIn(private_id, serialized)
+
+        zero_seed_filtered = gi.run_inventory(
+            self.profile, self.report, state,
+            tag_options={"skip_zero_seeds": True},
+        )["sources"]["rutor"]
+        self.assertEqual(zero_seed_filtered["identifier_counts"]["distinct"], 0)
+        self.assertEqual(zero_seed_filtered["identifier_counts"]["records"], 0)
+
+        without_ids = gi.run_inventory(
+            self.profile, self.report, state,
+            tag_options={"include_unique_ids": False},
+        )["sources"]["rutor"]
+        self.assertEqual(without_ids["identifier_counts"]["distinct"], 0)
+        self.assertEqual(without_ids["identifier_counts"]["records"], 0)
+        self.assertEqual(without_ids["tags_csv"], "Movies")
+
+        without_tags = gi.run_inventory(
+            self.profile, self.report, state,
+            tag_options={"include_tags": False},
+        )["sources"]["rutor"]
+        self.assertEqual(without_tags["tags"], [])
+        self.assertEqual(without_tags["tag_count"], 0)
+        self.assertEqual(without_tags["identifier_counts"]["distinct"], 0)
+
+    def test_inventory_projects_rutor_ids_to_other_sources_by_infohash(self):
+        state = g.State(self.root / "inventory-rutor-cross.sqlite3")
+        ih = "c" * 40
+        try:
+            rutor_record = {"ih": ih, "title": "Rutor source", "tags": ["Movie"]}
+            other_record = {"ih": ih, "title": "Other source", "tags": ["Series"]}
+            state.db.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,?,?)",
+                ("rutor", ih, 20, g._json(rutor_record), "[]", "rutor", "rutor",
+                 g._json({"IMDBID": "tt12", "KPID": 77})))
+            state.db.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,?,?)",
+                ("torrents-csv-data", ih, 10, g._json(other_record), '["Series"]',
+                 "csv", "csv", "{}"))
+            gi._prepare_rutor_identifier_index(state, True)
+            result = gi._source_tag_summary(
+                state, {"id": "torrents-csv-data", "type": "csv"},
+                {"category_map": {"Series": "series"}},
+            )
+            self.assertEqual([item["tag"] for item in result["tags"]], ["series"])
+            self.assertEqual(result["identifier_counts"], {
+                "records": 1, "distinct": 2,
+                "by_provider": {
+                    "imdb": {"distinct": 1, "records": 1},
+                    "kinopoisk": {"distinct": 1, "records": 1},
+                },
+            })
+            self.assertNotIn("id:imdb:tt12", json.dumps(result))
+            self.assertNotIn("id:kinopoisk:77", json.dumps(result))
+        finally:
+            state.close()
+
+    def test_inventory_wrapper_runs_all_sources_in_one_shared_pass(self):
+        self.rutor_json[1].update(IMDBID="tt0339535", KPID=302)
+        self.write_rutor()
+        self.write_profile(csv_enabled=True, rutor_enabled=True)
+        work = self.root / "inventory-wrapper-all"
+        args = argparse.Namespace(
+            keep=None, drop=None, include_unique_ids=True,
+            include_rutracker_description_ids=True, local_dir=None,
+            skip_zero_seeds=False,
+        )
+        publish_wrapper.inventory(None, work, self.profile, args)
+        report = json.loads((work / "inventory-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["sources_selected"], ["rutor", "torrents-csv-data"])
+        self.assertEqual(set(report["source_coverage_matrix"]["sources"]),
+                         {"rutor", "torrents-csv-data"})
+        self.assertEqual(set(report["sources"]), {"rutor", "torrents-csv-data"})
+        csv_ids = report["sources"]["torrents-csv-data"]["identifier_counts"]
+        self.assertEqual(csv_ids["by_provider"], {
+            "imdb": {"distinct": 1, "records": 1},
+            "kinopoisk": {"distinct": 1, "records": 1},
+        })
+        self.assertTrue((work / "inventory.sqlite3").is_file())
+        self.assertFalse((work / "rutor" / "inventory.sqlite3").exists())
+        self.assertFalse((work / "torrents-csv-data" / "inventory.sqlite3").exists())
+
+        full_bytes = report["sources"]["rutor"]["metrics"]["catalog_ndjson_bytes"]
+        args.drop = "size,files"
+        publish_wrapper.inventory(None, work, self.profile, args)
+        filtered = json.loads((work / "inventory-report.json").read_text(encoding="utf-8"))
+        self.assertLess(filtered["sources"]["rutor"]["metrics"]["catalog_ndjson_bytes"], full_bytes)
+        self.assertTrue((work / "inventory.sqlite3").is_file())
+
+    def test_inventory_wrapper_forwards_progress_to_stderr(self):
+        work = self.root / "inventory-progress"
+        command = [
+            str(Path(__file__).resolve().parent / "publish-lists.sh"),
+            "inventory", "--profile", str(self.profile), "--work-dir", str(work),
+        ]
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        self.assertIn("[inventory 100%] finished", result.stderr)
+        self.assertTrue((work / "inventory-report.json").is_file())
+
+    def test_inventory_wrapper_materializes_template_and_enumerates_ids(self):
+        template_data = {"entries": [{
+            "hash": "7" * 40, "name": "Template release", "size": 1234,
+            "identifiers": {"imdb": "tt7654321", "kinopoisk": "77"},
+        }]}
+        source_path = self.root / "template-source.json"
+        source_path.write_text(json.dumps(template_data), encoding="utf-8")
+        config = {
+            "version": 1,
+            "publisher": {},
+            "templates": {
+                "generic-json": {
+                    "format": "json", "record_path": "$.entries[*]",
+                    "fields": {"ih": "$.hash", "title": "$.name"},
+                }
+            },
+            "sources": [{
+                "id": "custom-template", "type": "template", "template": "generic-json",
+                "enabled": True, "priority": 50, "path": str(source_path),
+                "template_overrides": {"fields": {"size": "$.size"}},
+                "identifiers_path": "$.identifiers",
+            }],
+        }
+        self.profile.write_text(json.dumps(config), encoding="utf-8")
+        work = self.root / "inventory-wrapper"
+        args = argparse.Namespace(
+            keep=None, drop=None, include_unique_ids=True,
+            local_dir=None, skip_zero_seeds=False,
+        )
+
+        publish_wrapper.inventory("custom-template", work, self.profile, args)
+        report = json.loads((work / "inventory-report.json").read_text(encoding="utf-8"))
+        source = report["sources"]["custom-template"]
+        self.assertEqual(source["tags_csv"], "")
+        self.assertEqual(source["tag_count"], 0)
+        self.assertEqual(source["identifier_counts"], {
+            "records": 1, "distinct": 2,
+            "by_provider": {
+                "imdb": {"distinct": 1, "records": 1},
+                "kinopoisk": {"distinct": 1, "records": 1},
+            },
+        })
+        serialized = json.dumps(report, ensure_ascii=False)
+        self.assertNotIn("id:imdb:tt7654321", serialized)
+        self.assertNotIn("id:kinopoisk:77", serialized)
+
+        manifest = json.loads((work / "templates" / "manifest.json").read_text(encoding="utf-8"))
+        effective = json.loads((work / "effective-profile.json").read_text(encoding="utf-8"))
+        work_template_name = effective["sources"][0]["template"]
+        copied_template = effective["templates"][work_template_name]
+        self.assertEqual(copied_template["fields"]["identifiers"]["path"], "$.identifiers")
+        self.assertIn("size", copied_template["fields"])
+        self.assertIn(work_template_name, manifest)
+        self.assertTrue((work / manifest[work_template_name]).is_file())
+
+        original = json.loads(self.profile.read_text(encoding="utf-8"))
+        self.assertNotIn("identifiers", original["templates"]["generic-json"]["fields"])
+        self.assertNotIn("size", original["templates"]["generic-json"]["fields"])
+
+        args.include_unique_ids = False
+        publish_wrapper.inventory("custom-template", work, self.profile, args)
+        no_ids = json.loads((work / "inventory-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(no_ids["sources"]["custom-template"]["tags_csv"], "")
+        self.assertEqual(no_ids["sources"]["custom-template"]["identifier_counts"]["distinct"], 0)
+
+        args.keep = "ih,title"
+        publish_wrapper.inventory("custom-template", work, self.profile, args)
+        no_tags = json.loads((work / "inventory-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(no_tags["sources"]["custom-template"]["tags"], [])
+
+    def test_unique_identifiers_survive_category_mapping_and_merge(self):
+        ih = "a" * 40
+        record = g._canonical_source_record({
+            "ih": ih, "title": "Typed identifiers", "tags": ["Movie", "imdb:tt0133093"],
+            "identifiers": {"kinopoisk": "301", "tmdb": "42"},
+        }, {})
+        self.assertEqual(record["tags"], [
+            "Movie", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
+        ])
+
+        def row(priority, value):
+            return {"priority": priority, "record_json": json.dumps(value),
+                    "categories_json": json.dumps(["Movie"])}
+        merged, conflict = g._merge_observations([row(10, record)], {"category_map": {"Movie": "movies"}})
+        self.assertIsNone(conflict)
+        self.assertEqual(merged["tags"], [
+            "movies", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
+        ])
+
+    def test_rutor_identifiers_enrich_matching_hash_across_sources(self):
+        ih = "a" * 40
+        # The Rutor source exposes identifiers as dedicated columns. A higher
+        # priority source for the same hash has only a category and must not erase them.
+        rutor = g._canonical_source_record({
+            "ih": ih, "title": "Rutor title", "tags": ["Movie"],
+            "IMDBID": "tt0099558", "KPID": "7129031",
+        }, {})
+        preferred = g._canonical_source_record({
+            "ih": ih, "title": "Preferred title", "tags": ["Series"],
+        }, {})
+
+        def observation(priority, record, categories):
+            return {
+                "priority": priority,
+                "record_json": json.dumps(record),
+                "categories_json": json.dumps(categories),
+            }
+
+        merged, conflict = g._merge_observations([
+            observation(10, rutor, ["Movie"]),
+            observation(20, preferred, ["Series"]),
+        ], {"category_map": {"Movie": "movies", "Series": "series"}})
+        self.assertIsNone(conflict)
+        self.assertEqual(merged["title"], "Preferred title")
+        self.assertEqual(merged["tags"], [
+            "series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
+        ])
+
+        # Duplicate IDs stay unique even when more than one source reports them.
+        duplicate = g._canonical_source_record({
+            "ih": ih, "title": "Another source", "tags": ["Series"],
+            "identifiers": {"imdb": "tt0099558"},
+        }, {})
+        merged, conflict = g._merge_observations([
+            observation(10, rutor, ["Movie"]),
+            observation(20, preferred, ["Series"]),
+            observation(30, duplicate, ["Series"]),
+        ], {"category_map": {"Movie": "movies", "Series": "series"}})
+        self.assertIsNone(conflict)
+        self.assertEqual(merged["tags"].count("id:imdb:tt0099558"), 1)
+        self.assertIn("id:kinopoisk:7129031", merged["tags"])
+        self.assertEqual([tag for tag in merged["tags"] if not tag.startswith("id:")], ["series"])
+
+    def test_rutor_identifier_index_enriches_independent_source_lists(self):
+        rutor = {
+            "ih": "a" * 40,
+            "tags": ["Movie", "id:imdb:tt0099558", "id:kinopoisk:7129031"],
+        }
+        other = {"ih": "a" * 40, "tags": ["series"]}
+        index = {rutor["ih"]: publish_wrapper._record_identifier_tags(rutor)}
+        enriched = publish_wrapper._enrich_with_rutor_ids(dict(other), index)
+        self.assertEqual(enriched["tags"], [
+            "series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
+        ])
+        self.assertEqual(other["tags"], ["series"])  # helper returns a copied row
+        # No cross-hash bleed and duplicate IDs remain unique.
+        untouched = publish_wrapper._enrich_with_rutor_ids(
+            {"ih": "b" * 40, "tags": ["anime"]}, index)
+        self.assertEqual(untouched["tags"], ["anime"])
+        duplicate = publish_wrapper._enrich_with_rutor_ids(
+            {"ih": "a" * 40, "tags": ["series", "id:imdb:tt0099558"]}, index)
+        self.assertEqual(duplicate["tags"].count("id:imdb:tt0099558"), 1)
+
+    def test_template_identifiers_are_first_class_tags(self):
+        payload = {"entries": [{"hash": "3" * 40, "name": "ID-tagged release",
+                                "identifiers": {"imdb": "tt7654321", "kinopoisk": 77}}]}
+        parsed = gt.parse_template(
+            json.dumps(payload).encode(),
+            {"format": "json", "record_path": "$.entries[*]", "fields": {
+                "ih": "$.hash", "title": "$.name", "identifiers": "$.identifiers",
+            }},
+        )
+        self.assertEqual(parsed[0]["identifiers"], {"imdb": "tt7654321", "kinopoisk": 77})
+        normalized = g._canonical_source_record({
+            "ih": parsed[0]["ih"], "title": parsed[0]["title"],
+            "identifiers": parsed[0]["identifiers"],
+        }, {})
+        self.assertEqual(normalized["tags"], ["id:imdb:tt7654321", "id:kinopoisk:77"])
+
+    def test_publisher_normalizes_structured_identifier_field(self):
+        row, uploads, dropped = pp.normalize_row(
+            {"ih": "b" * 40, "title": "Typed publisher input",
+             "identifiers": {"imdb": "tt0133093", "kinopoisk": "301"}},
+            1, self.root, set(pp.DEFAULT_WHITELIST), {}, "default", {},
+        )
+        self.assertEqual(uploads, [])
+        self.assertEqual(row["tags"], ["id:imdb:tt0133093", "id:kinopoisk:301"])
 
     def test_checked_in_example_profile_validates(self):
         profile_path = Path(__file__).resolve().parent / "grabber-profile.example.json"

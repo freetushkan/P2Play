@@ -91,6 +91,7 @@ namespace p2p {
         void setRecordCache(bool enabled);
         std::vector<MeshList> lists() const;
         bool list(const std::string &pubkey, MeshList &out) const;
+        std::vector<std::string> tags() const;
         std::vector<MeshRecord> search(const std::string &query, const std::string &tag, size_t limit,
                                         const std::set<std::string> &lists = {}) const;
         bool record(const std::string &ih, MeshRecord &out) const;
@@ -133,7 +134,8 @@ namespace p2p {
                          const MeshPolicy *policyOverride = nullptr, bool loadRecords = true, bool retainRecords = true,
                          std::function<bool(const MeshRecord &)> recordFilter = {},
                          std::function<int(const MeshRecord &)> recordRank = {},
-                         size_t recordLimit = 0) const;
+                         size_t recordLimit = 0,
+                         std::function<void(const MeshRecord &)> recordVisitor = {}) const;
         std::string publish(const std::string &pubkey, bool snapshot, int64_t &seq,
                             const std::string *replacement = nullptr, int *inputRecords = nullptr);
         void rebuild();

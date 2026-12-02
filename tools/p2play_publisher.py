@@ -17,6 +17,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from identifier_tags import normalize_tags
+
 MAX_IMPORT_BYTES = 256 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
 MAX_RECORDS = 1_000_000
@@ -29,7 +31,7 @@ DEFAULT_WHITELIST = {
 }
 INPUT_FIELDS = DEFAULT_WHITELIST | {
     "name", "category", "description", "desc", "description_file", "poster_file",
-    "ih2", "site", "src", "file_list", "source_id",
+    "ih2", "site", "src", "file_list", "source_id", "identifiers",
 }
 DROPPED_SOURCE_FIELDS = {"ih2", "site", "src", "file_list", "source_id"}
 HASH_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
@@ -469,7 +471,10 @@ def normalize_row(raw: Any, line: int, base_dir: Path, whitelist: set,
             row["files"] = _uint(raw["files"], "files", line, (1 << 31) - 1)
         tags = _strings(raw.get("tags", []), "tags", line)
         tags.extend(_categories(raw.get("category"), category_map, line))
-        row["tags"] = _strings(tags, "tags", line) if tags else []
+        try:
+            row["tags"] = normalize_tags(tags, identifiers=raw.get("identifiers"))
+        except ValueError as exc:
+            raise PublisherError(f"line {line}: {exc}") from exc
         if "trackers" in raw:
             row["trackers"] = _strings(raw["trackers"], "trackers", line)
         if "poster" in raw:

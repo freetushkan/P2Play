@@ -70,18 +70,29 @@ jobs:
           python3 -I tools/mesh-meta-test.py build/src/app/p2playd
           python3 -I tools/meshnet-test.py build/src/app/p2playd
           python3 -I tools/grabber-test.py
+          python3 -I tools/identifier-tags-test.py
       - name: MediaMesh stage 3 integration
         run: |
           exec > >(tee -a job.log) 2>&1
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/mesh-queue-test.cpp -o /tmp/mesh-queue-test
           /tmp/mesh-queue-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/mesh-identifier-tag-test.cpp -o /tmp/mesh-identifier-tag-test
+          /tmp/mesh-identifier-tag-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/provider-metadata-test.cpp -o /tmp/provider-metadata-test
+          /tmp/provider-metadata-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/cover-cache-cleanup-test.cpp -o /tmp/cover-cache-cleanup-test
+          /tmp/cover-cache-cleanup-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/torrent-tags-test.cpp -o /tmp/torrent-tags-test
+          /tmp/torrent-tags-test
           python3 -I tools/peer-items-test.py build/src/app/p2playd
           python3 -I tools/mediamesh-interop-test.py build/src/app/p2playd
           python3 -I tools/mesh-media-test.py build/src/app/p2playd
           python3 -I tools/mesh-selective-test.py build/src/app/p2playd
           python3 -I tools/mesh-scale-test.py build/src/app/p2playd
           node --check plugins/mediamesh/service.js
+          node --check plugins/mediamesh/identifier-tags.js
           node --check plugins/mediamesh/app.js
+          node tools/mediamesh-identifier-tags-test.js
 
       # This builds the pinned Silo host and runs the real plugin + torrent engine
       # against a local P2Play catalog, tracker and seeder.

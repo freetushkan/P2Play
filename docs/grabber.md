@@ -1025,3 +1025,32 @@ and its include expressions from `tools/grabber-profile.example.json`, place it
 first, retain `inventory_category_mode: "first"`. Policy fingerprint changes
 trigger a CSV rescan. This change is for inventory classification only, not a
 new publishing classifier. Compression remains an estimate, not final client DB.
+
+## Typed provider identifiers
+
+Source adapters and JSON templates may provide a generic `identifiers` object, for example:
+
+```json
+{"identifiers":{"imdb":"tt0133093","kinopoisk":"301","tmdb":"movie-42"}}
+```
+
+The grabber emits canonical tag strings `id:<provider>:<value>`. It also recognizes known source columns such as `IMDBID`, `KPID`, `TMDBID`, `TVDBID`, `TVMazeID`, `MALID` and `AniListID`. Provider names are normalized independently of values; values are opaque, so non-numeric provider IDs are supported. Legacy `imdb:` and `kp:` tags are migrated on new exports. Category mapping and the simplified publication wrapper preserve typed identifiers. IDs are included by default; `publish-lists.sh prepare ... --no-movie-ids` explicitly removes them.
+
+The simplified `tools/publish-lists.sh inventory` wrapper uses the same source selection,
+local snapshot directory, field whitelist/blacklist and typed-ID switches as `prepare`.
+With no source argument it expands the same targets as `prepare` (including the three
+RuTracker partitions), writing a separate report under each target's work directory.
+Passing `rutracker` expands to those same three partitions; passing another source scopes
+to that source. Each source report lists the effective outgoing tags
+as a comma-separated `tags_csv`, plus `tag_count` and per-tag record counts. Its tag
+projection mirrors `--no-movie-ids`, `--keep/--drop tags` and the zero-seed filter;
+zero-seed exclusion only changes the projected outgoing tag summary, never the stored
+inventory observations. The wrapper materializes parser templates under the ignored
+`work/<mode>/<source>/templates/` directory, writes an effective profile and manifest,
+and applies optional source-level `template_overrides` / `identifiers_path` only to those
+copies. JSON template copies can read `$.identifiers` by default; original profile and
+template definitions remain unchanged.
+
+## RuTracker description identifier samples
+
+The default RuTracker profile stores raw IMDb/Kinopoisk regexes in `description_identifier_regexes` and applies them only to the configured film/series forum groups. Enable/disable extraction through `publish-lists.sh prepare rutracker-video --rutracker-description-ids` or `--no-rutracker-description-ids`. To inspect source descriptions before tuning patterns, run `python3 tools/rutracker_description_samples.py --input /path/to/rutracker.xml.xz`; it appends full markup to ignored `work/rutracker-description-samples/descriptions.jsonl`, has no scan/time limit, and stops on Ctrl+C.

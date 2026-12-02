@@ -96,7 +96,9 @@ def main():
         procs.append(start(daemon, root, "c"))
         pk = call("a", "/api/v1/publish", {"name": "Net list"})[1]["pubkey"]
         call("a", f"/api/v1/publish/{pk}/records",
-             raw=json.dumps({"ih": "d" * 40, "title": "Network Movie 2026", "tags": ["movie"]}).encode())
+             raw=json.dumps({"ih": "d" * 40, "title": "Network Movie 2026",
+                             "tags": ["movie", "id:imdb:tt12", "id:kinopoisk:77",
+                                      "id:newservice:path/segment"]}).encode())
         status, out = call("a", f"/api/v1/publish/{pk}/release", {})
         check(status == 200 and out["net"]["seeding"] and len(out["net"].get("version_ih", "")) == 64,
               "A: version 1 seeded as a v2 torrent")
@@ -104,12 +106,44 @@ def main():
 
         status, _ = call("b", f"/api/v1/lists/{pk}", {})
         check(status == 202, "B: subscribing by the key")
+        # Wait until B has fetched the DHT pointer and started the version-torrent
+        # metadata request, then supply A's direct endpoint. This exercises the race
+        # where directory peer hints arrive after a DHT-first fetch is already running.
+        fetching = wait("B starts metadata fetch", lambda: (
+            (state := call("b", f"/api/v1/lists/{pk}/status")[1]).get("net", {}).get("fetching")
+        ))
+        check(bool(fetching), "B: DHT pointer starts metadata fetch")
+        hint = f"{local_ip()}:{NODES['a'][1]}"
+        status, _ = call("b", f"/api/v1/lists/{pk}", {"peers": [hint]})
+        check(status == 202, "B: late publisher peer hint accepted")
         got = wait("B takes version 1", lambda: [l for l in call("b", "/api/v1/lists")[1]["lists"] if l["seq"] == 1 and l["net"].get("records_ready")])
         if not got:
             print(open(os.path.join(root, "b", "p2play.log")).read()[-3000:])
         check(bool(got) and not got[0]["own"], "B: version 1 from the DHT pointer and A's seed")
+        subscriber_log = open(os.path.join(root, "b", "p2play.log")).read()
+        check("added 1 peer hints to version 1 already in flight" in subscriber_log,
+              "B: late peer hint is connected to the active metadata fetch")
         res = call("b", "/api/v1/catalog/search?q=network")[1]["results"]
         check([r["hash"] for r in res] == ["d" * 40], "B: the list searched")
+        imdb = call("b", "/api/v1/catalog/search?tag=tt12")[1]["results"]
+        kinopoisk = call("b", "/api/v1/catalog/search?tag=77")[1]["results"]
+        check([r["hash"] for r in imdb] == ["d" * 40],
+              "B: transferred short IMDb ID remains searchable as a typed tag")
+        check([r["hash"] for r in kinopoisk] == ["d" * 40],
+              "B: transferred numeric Kinopoisk ID remains searchable")
+        canonical_imdb = call("b", "/api/v1/catalog/search?tag=id:imdb:tt12")[1]["results"]
+        canonical_kp = call("b", "/api/v1/catalog/search?tag=id:kinopoisk:77")[1]["results"]
+        check([r["hash"] for r in canonical_imdb] == ["d" * 40],
+              "B: explicit typed IMDb query works after peer transfer")
+        check([r["hash"] for r in canonical_kp] == ["d" * 40],
+              "B: explicit typed Kinopoisk query works after peer transfer")
+        current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
+        check({"movie", "id:imdb:tt12", "id:kinopoisk:77",
+               "id:newservice:path/segment"}.issubset(current_tags),
+              "B: tag enumeration sees opaque typed tags without altering them")
+        details = call("b", "/api/v1/catalog/" + "d" * 40)[1]
+        check("id:newservice:path/segment" in details.get("tags", []),
+              "B: future provider tags with unknown value syntax survive peer transfer unchanged")
         check(wait("B seeds", lambda: call("b", "/api/v1/lists")[1]["lists"][0]["net"]["seeding"], 20), "B: seeding it")
         b_records_dir = os.path.join(root, "b", "lists", pk, "records")
         old_segments = [name for name in os.listdir(b_records_dir) if name.endswith(".z")]
@@ -117,7 +151,7 @@ def main():
 
         update_batch = "\n".join((
             json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
-            json.dumps({"ih": "e" * 40, "title": "Second Film"}),
+            json.dumps({"ih": "e" * 40, "title": "Second Film", "tags": ["tt12"]}),
         )) + "\n"
         call("a", f"/api/v1/publish/{pk}/records", raw=update_batch.encode())
         check(call("a", f"/api/v1/publish/{pk}/release", {})[1]["seq"] == 2, "A: version 2")
@@ -130,6 +164,17 @@ def main():
               "B: later segment fully replaces the prior record with the same infohash")
         check(call("b", "/api/v1/catalog/search?q=network")[1]["results"] == [],
               "B: fields omitted from a replacement are not implicitly retained")
+        bare_after_category = call("b", "/api/v1/catalog/search?tag=tt12")[1]["results"]
+        explicit_after_category = call("b", "/api/v1/catalog/search?tag=id:imdb:tt12")[1]["results"]
+        check([r["hash"] for r in bare_after_category] == ["e" * 40],
+              "B: ordinary category tt12 takes priority over an IMDb ID in the same scope")
+        check(explicit_after_category == [],
+              "B: explicit IMDb ID query does not match the record after its ID was removed")
+        current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
+        check("tt12" in current_tags and "id:imdb:tt12" not in current_tags
+              and "id:kinopoisk:77" not in current_tags
+              and "id:newservice:path/segment" not in current_tags,
+              "B: tag enumeration reflects latest records without stale tags")
         with open(os.path.join(root, "b", "p2play.log"), encoding="utf-8") as log_file:
             b_log = log_file.read()
         check("preloaded_cached_record_segments=1" in b_log,

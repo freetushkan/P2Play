@@ -19,9 +19,11 @@
 //   GET/POST /api/lists/:pubkey/files           signed fetch plan / verified local install
 
 #include <cctype>
+#include <ctime>
 #include <set>
 #include <sstream>
 
+#include "provider_metadata.hpp"
 #include "core_torrent.hpp"
 
 namespace p2p {
@@ -62,6 +64,146 @@ namespace p2p {
         if (!get) lifecycle.lock();
 
         if (at(1) == "catalog") {
+            if (get && n == 4 && at(3) == "metadata" && (get || m == "POST")) {
+                if (get && n == 4 && at(3) == "metadata") {
+                MeshRecord record;
+                if (!m_mesh.record(at(2), record)) {
+                    error(res, 404, "not in the catalog");
+                    return;
+                }
+                json metadata;
+                bool available = providerMetadataRead(at(2), metadata);
+                bool metadataNeedsStore = false;
+                std::string fetchError;
+                const int64_t now = static_cast<int64_t>(std::time(nullptr));
+                if (!available) {
+                    ProviderMetadata::LookupResult lookup;
+                    available = ProviderMetadata::lookup(
+                        record.tags,
+                        [this](const std::string &url, size_t maxBytes, std::string &bytes,
+                               std::string &type, std::string &failure) {
+                            return fetchUrl(url, maxBytes, bytes, type, failure);
+                        },
+                        lookup, &fetchError);
+                    metadataNeedsStore = available;
+                    const int64_t updated = available ? now : 0;
+                    metadata = {
+                        {"available", available},
+                        {"imdb_rating", lookup.imdbRating},
+                        {"imdb_votes", lookup.imdbVotes},
+                        {"kinopoisk_rating", lookup.kinopoiskRating},
+                        {"kinopoisk_votes", lookup.kinopoiskVotes},
+                        {"original_title", lookup.originalTitle},
+                        // Keep the source URL private to the server-side sidecar.
+                        {"poster_url", lookup.posterUrl},
+                        {"poster_fetch_attempted_at", int64_t(0)},
+                        {"poster_fetched_at", int64_t(0)},
+                        {"metadata_updated", updated}
+                    };
+                }
+
+                if (available) {
+                    const std::string posterUrl = metadata.value("poster_url", std::string());
+                    if (ProviderMetadata::safePosterUrl(posterUrl)) {
+                        std::string existingBytes, existingType, existingSource;
+                        const bool existingCover = coverRead(at(2), existingBytes, existingType, existingSource);
+                        // Provider metadata may accompany a user/torrent image. Never replace
+                        // those; the automatically extracted probe frame is a replaceable fallback.
+                        const bool replaceableCover = !existingCover ||
+                            existingSource == "provider" || existingSource == "probe";
+                        const int64_t lastAttempt = metadata.value("poster_fetch_attempted_at", int64_t(0));
+                        const bool retryDue = lastAttempt <= 0 || now < lastAttempt ||
+                                              now - lastAttempt >= 3600;
+                        if (replaceableCover && retryDue) {
+                            metadata["poster_fetch_attempted_at"] = now;
+                            metadataNeedsStore = true;
+                            std::string posterBytes, posterType, posterError;
+                            if (coverFetchUrl(posterUrl, posterBytes, posterType, posterError)) {
+                                std::string storeError;
+                                if (coverStore(at(2), posterBytes, "provider", storeError)) {
+                                    metadata["poster_fetched_at"] = now;
+                                } else if (fetchError.empty()) {
+                                    fetchError = storeError;
+                                }
+                            } else if (fetchError.empty()) {
+                                fetchError = posterError;
+                            }
+                        }
+                    } else if (metadata.value("poster_url", std::string()).empty()) {
+                        // A provider can legitimately supply ratings without artwork.
+                    }
+                }
+
+                // Ratings and titles are useful independently of artwork. Persist a
+                // successful provider lookup even when a custom poster is protected,
+                // or when the provider has no safe poster URL. Only a fresh lookup or
+                // a due poster retry causes a disk write.
+                if (available && metadataNeedsStore) {
+                    std::string storeError;
+                    if (!providerMetadataStore(at(2), metadata, storeError) && fetchError.empty())
+                        fetchError = storeError;
+                }
+
+                std::string posterBytes, posterType, posterSource;
+                const bool hasPoster = coverRead(at(2), posterBytes, posterType, posterSource);
+                json response = {
+                    {"available", available},
+                    {"imdb_rating", metadata.value("imdb_rating", 0.0)},
+                    {"imdb_votes", metadata.value("imdb_votes", int64_t(0))},
+                    {"kinopoisk_rating", metadata.value("kinopoisk_rating", 0.0)},
+                    {"kinopoisk_votes", metadata.value("kinopoisk_votes", int64_t(0))},
+                    {"metadata_updated", metadata.value("metadata_updated", int64_t(0))}
+                };
+                const int64_t version = metadata.value("poster_fetched_at",
+                    metadata.value("metadata_updated", int64_t(0)));
+                if (!metadata.value("original_title", std::string()).empty())
+                    response["original_title"] = metadata["original_title"];
+                if (hasPoster) {
+                    response["poster_path"] = "/api/v1/catalog/" + at(2) +
+                                              "/metadata/poster";
+                    response["poster_version"] = std::to_string(version) + "-" +
+                                                 std::to_string(posterBytes.size());
+                }
+                if (!fetchError.empty())
+                    response["error"] = "Provider metadata or poster is temporarily unavailable";
+                res.send(200, "application/json; charset=utf-8", response.dump(),
+                         {{"Cache-Control", "private, max-age=0"}, {"Vary", "Authorization, Cookie"}});
+                return;
+                }
+            }
+            if (m == "POST" && n == 4 && at(3) == "metadata") {
+                MeshRecord record;
+                if (!m_mesh.record(at(2), record)) {
+                    error(res, 404, "not in the catalog");
+                    return;
+                }
+                providerMetadataForget(at(2));
+                res.send(202, "application/json; charset=utf-8",
+                         json{{"status", "refreshing"}, {"hash", at(2)}}.dump(),
+                         {{"Cache-Control", "no-store"}});
+                return;
+            }
+            if (get && n == 5 && at(3) == "metadata" && at(4) == "poster") {
+                MeshRecord record;
+                if (!m_mesh.record(at(2), record)) {
+                    error(res, 404, "not in the catalog");
+                    return;
+                }
+                std::string bytes, type, source;
+                if (!coverRead(at(2), bytes, type, source)) {
+                    error(res, 404, "provider poster is not cached");
+                    return;
+                }
+                const std::string etag = "\"" + at(2) + "-" + std::to_string(bytes.size()) + "\"";
+                const std::map<std::string, std::string> headers = {
+                    {"ETag", etag}, {"Cache-Control", "private, max-age=86400"},
+                    {"X-Content-Type-Options", "nosniff"}, {"X-P2Play-Cover", source},
+                    {"Vary", "Authorization, Cookie"}
+                };
+                if (req.header("if-none-match") == etag) res.send(304, type, "", headers);
+                else res.send(200, type, bytes, headers);
+                return;
+            }
             if (get && n == 4 && (at(3) == "description" || at(3) == "poster")) {
                 MeshRecord record;
                 if (!m_mesh.record(at(2), record)) { error(res, 404, "not in the catalog"); return; }
@@ -87,7 +229,9 @@ namespace p2p {
                 else res.send(200, type, bytes, headers);
                 return;
             }
-            if (get && n == 3 && at(2) == "search") {
+            if (get && n == 3 && at(2) == "tags") {
+                res.json(200, json{{"tags", m_mesh.tags()}}.dump());
+            } else if (get && n == 3 && at(2) == "search") {
                 int limit = std::atoi(req.param("limit").c_str());
                 limit = limit <= 0 ? 50 : std::min(limit, 500);
 

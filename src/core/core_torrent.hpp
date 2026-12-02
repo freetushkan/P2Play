@@ -8,7 +8,9 @@ namespace p2p {
 
     struct Core::Torrent {
         TorrentRecord rec;
-        std::set<std::string> previewUsers; // transient, non-persistent access for pPlay preview streams
+        // Server-owned, expiring preview grants. Clients never have to DELETE these.
+        std::map<std::string, std::chrono::steady_clock::time_point> previewUsers;
+        int temporaryRefs = 0;          // scoped server operations (metadata/cover/media probe)
         bool saved = false;               // in the library (torrents.json)
 
         bool active = false;              // in the session
