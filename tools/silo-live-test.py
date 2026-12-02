@@ -563,7 +563,10 @@ def main():
             return details if response_status == 200 and details.get("file_stats") else None
 
         p2play_details = wait_for("P2Play native torrent metadata", p2play_metadata, 60)
-        p2play_file = p2play_details["file_stats"][0]["id"]
+        check("id" not in p2play_details["file_stats"][0] and
+              isinstance(p2play_details["file_stats"][0].get("index"), int),
+              "P2Play exposes only the native torrent file index")
+        p2play_file = p2play_details["file_stats"][0]["index"]
         p2play_stream_started = time.monotonic()
         status, p2play_streamed, p2play_headers = http_request(
             subscriber.base,

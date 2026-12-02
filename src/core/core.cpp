@@ -1101,7 +1101,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         std::vector<FileInfo> files = orderedTorrentFiles(*ti, size, index);
         bool same = files.size() == r.files.size();
         for (size_t i = 0; same && i < files.size(); i++) {
-            same = files[i].id == r.files[i].id && files[i].path == r.files[i].path && files[i].index == r.files[i].index;
+            same = files[i].legacyId == r.files[i].legacyId && files[i].path == r.files[i].path && files[i].index == r.files[i].index;
         }
         if (same) {
             return;
@@ -1109,8 +1109,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
         std::map<int, int> moved;
         for (const FileInfo &old : r.files) {
             for (const FileInfo &f : files) {
-                if (f.path == old.path && f.id != old.id) {
-                    moved[old.id] = f.id;
+                if (f.path == old.path && f.legacyId != old.legacyId) {
+                    moved[old.legacyId] = f.legacyId;
                 }
             }
         }
@@ -1411,7 +1411,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
     json Core::filesData(const TorrentPtr &t) {
         json files = json::array();
         for (const FileInfo &f : t->rec.files) {
-            files.push_back({{"id", f.id}, {"path", f.path}, {"length", f.length}});
+            if (f.index < 0) continue;
+            files.push_back({{"index", f.index}, {"path", f.path}, {"length", f.length}});
         }
         return files;
     }

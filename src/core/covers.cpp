@@ -1,8 +1,7 @@
 // Covers: a torrent added without a poster (a magnet, a .torrent file, a torrs:// card without
-// one) gets the picture found inside it, as P2Play does. First the image files of the
-// torrent itself (poster.*, cover.*, folder.* first, then other images), then embedded
-// attached_pic artwork, then — when CoverProbe is on — a representative video frame, read
-// through the core's own stream route over loopback.
+// one) gets the picture found inside it. Try every image file by name priority, then embedded
+// artwork in the largest video and largest audio files, then — when CoverProbe is on — the
+// main video's real video stream as the final fallback, via loopback.
 //
 // The result is a disk cache by infohash, <data>/covers/<infohash>.img with <infohash>.json
 // ({"source","type","bytes","at","last_use"}); a miss is remembered in <data>/covers/<infohash>.none so a
@@ -34,6 +33,16 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 
+#if defined(P2P_USE_LIBAV)
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/error.h>
+#include <libavutil/version.h>
+}
+#endif
+
 #include "core_torrent.hpp"
 #include "mesh_identifier_tag.hpp"
 #include "provider_metadata.hpp"
@@ -45,6 +54,8 @@ namespace p2p {
     using Clock = std::chrono::steady_clock;
     constexpr int64_t kCoverCacheTtl = 30ll * 24 * 60 * 60;
     constexpr int64_t kCoverAccessWriteInterval = 24ll * 60 * 60;
+    constexpr int kFileMediaProbeCacheVersion = 3;
+    constexpr int kCoverExtractionVersion = 2;
     std::mutex g_coverCacheMutex;
     std::mutex g_fileProbeMutex; // serialize heavyweight file probes and torrent cover ffmpeg work
 
@@ -81,6 +92,198 @@ namespace p2p {
             return "";
         }
 
+#if defined(P2P_USE_LIBAV)
+        struct LibavDeadline { Clock::time_point until; };
+
+        int libavInterrupted(void *opaque) {
+            const auto *deadline = static_cast<const LibavDeadline *>(opaque);
+            return deadline == nullptr || Clock::now() >= deadline->until ? 1 : 0;
+        }
+
+        std::string libavError(int code) {
+            char message[AV_ERROR_MAX_STRING_SIZE] = {};
+            av_strerror(code, message, sizeof(message));
+            return message;
+        }
+
+        std::string libavTag(AVDictionary *metadata, const char *key) {
+            AVDictionaryEntry *entry = av_dict_get(metadata, key, nullptr, 0);
+            return entry != nullptr ? entry->value : "";
+        }
+
+        // Match pPlay MediaProbe: open the same HTTP stream with libavformat, read
+        // stream metadata, and keep the original attached-picture/attachment bytes.
+        // attached_pic is already present in AVStream::attached_pic; Matroska artwork
+        // is stored in AVCodecParameters::extradata.
+        bool probeMediaWithLibav(const std::string &url, const std::string &headers,
+                                 json &media, std::string &coverBytes,
+                                 std::string &coverType, std::string &error) {
+            AVFormatContext *context = avformat_alloc_context();
+            if (context == nullptr) {
+                error = "libavformat could not allocate a media context";
+                return false;
+            }
+            LibavDeadline deadline{Clock::now() + std::chrono::seconds(30)};
+            context->interrupt_callback.callback = libavInterrupted;
+            context->interrupt_callback.opaque = &deadline;
+
+            AVDictionary *options = nullptr;
+            av_dict_set(&options, "headers", headers.c_str(), 0);
+            av_dict_set(&options, "rw_timeout", "30000000", 0);
+            av_dict_set(&options, "probesize", "2000000", 0);
+            av_dict_set(&options, "analyzeduration", "1000000", 0);
+            int result = avformat_open_input(&context, url.c_str(), nullptr, &options);
+            av_dict_free(&options);
+            if (result < 0 || context == nullptr) {
+                error = "libavformat could not open this torrent file: " + libavError(result);
+                if (context != nullptr) avformat_close_input(&context);
+                return false;
+            }
+
+            std::vector<AVDictionary *> streamOptions(context->nb_streams, nullptr);
+            for (AVDictionary *&option : streamOptions) av_dict_set(&option, "threads", "1", 0);
+            result = avformat_find_stream_info(
+                context, streamOptions.empty() ? nullptr : streamOptions.data());
+            for (AVDictionary *&option : streamOptions) av_dict_free(&option);
+            if (result < 0) {
+                error = "libavformat could not read media streams: " + libavError(result);
+                avformat_close_input(&context);
+                return false;
+            }
+
+            media = json::object();
+            media["known"] = true;
+            std::string formatName = context->iformat != nullptr ? context->iformat->name : "";
+            const size_t comma = formatName.find(',');
+            if (comma != std::string::npos) formatName.resize(comma);
+            media["format"] = formatName == "matroska" ? "mkv" :
+                              formatName == "mov" ? "mp4" : formatName;
+            media["duration"] = context->duration > 0
+                ? static_cast<int64_t>(context->duration / AV_TIME_BASE) : 0;
+
+            for (const char *name : {"title", "artist", "album", "date", "genre"}) {
+                std::string value = libavTag(context->metadata, name);
+                if (value.empty() && std::string(name) == "date")
+                    value = libavTag(context->metadata, "year");
+                for (unsigned int i = 0; value.empty() && i < context->nb_streams; ++i) {
+                    AVStream *stream = context->streams[i];
+                    if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+                        value = libavTag(stream->metadata, name);
+                        if (value.empty() && std::string(name) == "date")
+                            value = libavTag(stream->metadata, "year");
+                    }
+                }
+                media[name] = value;
+            }
+
+            media["videos"] = json::array();
+            media["audios"] = json::array();
+            media["subtitles"] = json::array();
+            int videoId = 0, audioId = 0, subtitleId = 0;
+
+            // Same selection as pPlay Cover::save(): attached_pic first, preferring
+            // a filename containing "cover"; an image/* Matroska attachment is used
+            // only when there is no attached picture.
+            const uint8_t *pictureData = nullptr;
+            int pictureSize = 0;
+            bool namedCover = false;
+
+            for (unsigned int i = 0; i < context->nb_streams; ++i) {
+                AVStream *stream = context->streams[i];
+                AVCodecParameters *parameters = stream->codecpar;
+                const std::string title = libavTag(stream->metadata, "title");
+                const std::string language = libavTag(stream->metadata, "language");
+                const std::string mime = lower(libavTag(stream->metadata, "mimetype"));
+                const bool attachedPicture =
+                    (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
+                const bool imageAttachment =
+                    parameters->codec_type == AVMEDIA_TYPE_ATTACHMENT &&
+                    mime.rfind("image/", 0) == 0;
+
+                if (attachedPicture && stream->attached_pic.size > 0 &&
+                    stream->attached_pic.data != nullptr) {
+                    AVDictionaryEntry *filename =
+                        av_dict_get(stream->metadata, "filename", nullptr, 0);
+                    const bool coverName =
+                        filename != nullptr && std::strstr(filename->value, "cover") != nullptr;
+                    if (pictureData == nullptr || (coverName && !namedCover)) {
+                        pictureData = stream->attached_pic.data;
+                        pictureSize = stream->attached_pic.size;
+                        namedCover = coverName;
+                    }
+                } else if (parameters->codec_type == AVMEDIA_TYPE_ATTACHMENT &&
+                           parameters->extradata_size > 0 &&
+                           parameters->extradata != nullptr && pictureData == nullptr &&
+                           mime.rfind("image/", 0) == 0) {
+                    pictureData = parameters->extradata;
+                    pictureSize = parameters->extradata_size;
+                }
+
+                const int codecType = parameters->codec_type;
+                const bool isVideo = codecType == AVMEDIA_TYPE_VIDEO || imageAttachment;
+                const bool isAudio = codecType == AVMEDIA_TYPE_AUDIO;
+                const bool isSubtitle = codecType == AVMEDIA_TYPE_SUBTITLE;
+                if (!isVideo && !isAudio && !isSubtitle) continue;
+
+                const char *codecName = avcodec_get_name(parameters->codec_id);
+                int64_t bitRate = parameters->bit_rate;
+                if (bitRate <= 0) {
+                    AVDictionaryEntry *bps =
+                        av_dict_get(stream->metadata, "BPS", nullptr, AV_DICT_IGNORE_SUFFIX);
+                    if (bps != nullptr) bitRate = std::atoll(bps->value);
+                }
+                AVRational rate = stream->avg_frame_rate.num > 0
+                    ? stream->avg_frame_rate : stream->r_frame_rate;
+                const double fps = rate.num > 0 && rate.den > 0 &&
+                    !(attachedPicture || imageAttachment) ? av_q2d(rate) : 0.0;
+
+                int channels = 0;
+                char layout[64] = {};
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
+                channels = parameters->ch_layout.nb_channels;
+                av_channel_layout_describe(&parameters->ch_layout, layout, sizeof(layout));
+#else
+                channels = parameters->channels;
+                av_get_channel_layout_string(layout, sizeof(layout),
+                                             parameters->channels, parameters->channel_layout);
+#endif
+                const std::string trackType = isVideo ? "video" : isAudio ? "audio" : "subtitle";
+                const int trackId = isVideo ? ++videoId : isAudio ? ++audioId : ++subtitleId;
+                json track = {
+                    {"type", trackType}, {"id", trackId},
+                    {"codec", codecName != nullptr ? codecName : ""},
+                    {"title", title}, {"language", language}, {"bit_rate", bitRate},
+                    {"default", (stream->disposition & AV_DISPOSITION_DEFAULT) != 0},
+                    {"forced", (stream->disposition & AV_DISPOSITION_FORCED) != 0},
+                    {"width", parameters->width}, {"height", parameters->height}, {"fps", fps},
+                    {"channels", channels}, {"sample_rate", parameters->sample_rate},
+                    {"layout", layout}, {"albumart", attachedPicture || imageAttachment}
+                };
+                if (isVideo) media["videos"].push_back(std::move(track));
+                else if (isAudio) media["audios"].push_back(std::move(track));
+                else media["subtitles"].push_back(std::move(track));
+            }
+
+            if (videoId + audioId + subtitleId == 0) {
+                error = "no playable media streams were found";
+                avformat_close_input(&context);
+                return false;
+            }
+
+            coverBytes.clear();
+            coverType.clear();
+            if (pictureData != nullptr && pictureSize > 0 &&
+                static_cast<size_t>(pictureSize) <= kMaxCoverBytes) {
+                coverBytes.assign(reinterpret_cast<const char *>(pictureData),
+                                  static_cast<size_t>(pictureSize));
+                coverType = imageType(coverBytes);
+                if (coverType.empty()) coverBytes.clear();
+            }
+            avformat_close_input(&context);
+            return true;
+        }
+#endif
+
         // how much a file name looks like the poster of the release; 0: not a candidate
         int coverNameScore(const std::string &path) {
             const std::string name = lower(baseName(path));
@@ -104,8 +307,22 @@ namespace p2p {
             const size_t dot = name.rfind('.');
             const std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
             return ext == "mkv" || ext == "mp4" || ext == "m4v" || ext == "avi" || ext == "ts" ||
-                   ext == "m2ts" || ext == "mov" || ext == "wmv" || ext == "mpg" || ext == "mpeg" ||
-                   ext == "webm" || ext == "flv" || ext == "ogv";
+                   ext == "mts" || ext == "m2ts" || ext == "mov" || ext == "wmv" || ext == "mpg" ||
+                   ext == "mpeg" || ext == "webm" || ext == "flv" || ext == "ogv" || ext == "3gp" ||
+                   ext == "mxf" || ext == "mjpeg" || ext == "y4m";
+        }
+
+        bool isAudioName(const std::string &path) {
+            const std::string name = lower(baseName(path));
+            const size_t dot = name.rfind('.');
+            const std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
+            return ext == "mp3" || ext == "mp2" || ext == "mpa" || ext == "aac" || ext == "adts" ||
+                   ext == "m4a" || ext == "m4b" || ext == "m4p" || ext == "flac" || ext == "ogg" ||
+                   ext == "oga" || ext == "opus" || ext == "wav" || ext == "wave" || ext == "wma" ||
+                   ext == "ape" || ext == "mpc" || ext == "tak" || ext == "tta" || ext == "wv" ||
+                   ext == "alac" || ext == "amr" || ext == "ac3" || ext == "eac3" || ext == "dts" ||
+                   ext == "aif" || ext == "aiff" || ext == "caf" || ext == "au" || ext == "ra" ||
+                   ext == "rm" || ext == "spx" || ext == "mka";
         }
 
         std::string coverPath(const std::string &dataDir, const std::string &hash) {
@@ -138,6 +355,16 @@ namespace p2p {
             ss << in.rdbuf();
             out = ss.str();
             return true;
+        }
+
+        bool currentNegativeCoverCache(const std::string &path) {
+            std::string text;
+            if (!readWhole(path, text)) return false;
+            const json cached = json::parse(text, nullptr, false);
+            if (!cached.is_object()) return false;
+            const auto version = cached.find("extractor_version");
+            return version != cached.end() && version->is_number_integer() &&
+                   version->get<int>() == kCoverExtractionVersion;
         }
 
         bool writeWhole(const std::string &path, const std::string &data) {
@@ -254,6 +481,7 @@ namespace p2p {
             waitpid(pid, &status, 0);
             return false;
         }
+#if !defined(P2P_USE_LIBAV)
         // ffprobe writes a small JSON stream inventory to a private temporary file.
         bool runFfprobe(const std::vector<std::string> &args, const std::string &outputPath, int timeoutSeconds) {
             std::vector<char *> argv;
@@ -288,10 +516,70 @@ namespace p2p {
             waitpid(pid, &status, 0);
             return false;
         }
+#endif
 #else
         // no external binaries in the console packages this core is built into
         bool runFfmpeg(const std::vector<std::string> &, int) { return false; }
+#if !defined(P2P_USE_LIBAV)
         bool runFfprobe(const std::vector<std::string> &, const std::string &, int) { return false; }
+#endif
+#endif
+
+#if !defined(P2P_USE_LIBAV)
+    // Matroska image attachments are codec extradata, not video packets. ffmpeg's
+    // -dump_attachment is the supported way to read them; attached_pic video streams
+    // continue through the ordinary mapped-stream extraction path.
+    bool extractAttachmentImage(const std::string &url, const std::string &headers, int attachmentOrdinal,
+                                const std::string &attachmentPath, const std::string &scaledPath,
+                                std::string &bytes, std::string &type) {
+        if (attachmentOrdinal < 0) return false;
+        std::remove(attachmentPath.c_str());
+        std::remove(scaledPath.c_str());
+        const std::vector<std::string> dump = {
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+            "-dump_attachment:t:" + std::to_string(attachmentOrdinal), attachmentPath,
+            "-headers", headers, "-i", url, "-f", "null", "-"
+        };
+        if (!runFfmpeg(dump, kFfmpegTimeout)) {
+            std::remove(attachmentPath.c_str());
+            return false;
+        }
+        struct stat attachmentStat{};
+        if (stat(attachmentPath.c_str(), &attachmentStat) != 0 ||
+            attachmentStat.st_size <= 0 || attachmentStat.st_size > kMaxCoverSourceBytes) {
+            std::remove(attachmentPath.c_str());
+            return false;
+        }
+        std::string image;
+        if (!readWhole(attachmentPath, image)) {
+            std::remove(attachmentPath.c_str());
+            return false;
+        }
+        std::string kind = imageType(image);
+        if (kind.empty()) {
+            std::remove(attachmentPath.c_str());
+            return false;
+        }
+        if (image.size() > kMaxCoverBytes) {
+            const std::vector<std::string> convert = {
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", attachmentPath,
+                "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2", scaledPath
+            };
+            image.clear();
+            if (!runFfmpeg(convert, kFfmpegTimeout) || !readWhole(scaledPath, image)) {
+                std::remove(attachmentPath.c_str());
+                std::remove(scaledPath.c_str());
+                return false;
+            }
+            kind = imageType(image);
+        }
+        std::remove(attachmentPath.c_str());
+        std::remove(scaledPath.c_str());
+        if (kind.empty() || image.empty() || image.size() > kMaxCoverBytes) return false;
+        bytes = std::move(image);
+        type = std::move(kind);
+        return true;
+    }
 #endif
     }
 
@@ -313,18 +601,25 @@ namespace p2p {
     }
 
 
-    void Core::metadataRequest(const std::string &hashIn) {
+    bool Core::metadataRequest(const std::string &hashIn) {
         const std::string hash = lower(hashIn);
-        if (hash.empty()) return;
+        if (hash.empty()) return false;
         {
             std::lock_guard<std::mutex> lock(m_coverMutex);
+            // Do not queue duplicate forced work while this infohash is already being
+            // processed. A queued ordinary cover request can be upgraded in place.
+            if (m_metadataRunning.count(hash) != 0) return true;
+            if (m_coverQueued.count(hash) == 0 && m_coverQueue.size() >= kCoverQueueLimit) {
+                return false;
+            }
             m_metadataForced.insert(hash);
-            if (m_coverQueued.count(hash) == 0 && m_coverQueue.size() < kCoverQueueLimit) {
+            if (m_coverQueued.count(hash) == 0) {
                 m_coverQueued.insert(hash);
                 m_coverQueue.push_back(hash);
             }
         }
         m_coverChanged.notify_all();
+        return true;
     }
 
     bool Core::refreshProviderMetadata(const TorrentPtr &torrent, bool force, std::string *errorOut) {
@@ -511,15 +806,17 @@ namespace p2p {
         }
     }
 
+    // Keep the lock order shared with coverCleanup(): probe slot, then cache.
     void Core::fileMediaForget(const std::string &hash, int fileIndex) {
         if (fileIndex < 0) return;
         const std::string key = lower(hash) + "-f" + std::to_string(fileIndex);
         std::lock_guard<std::mutex> probeLock(g_fileProbeMutex);
         std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
         const std::string base = coverPath(m_store.dir(), key);
-        for (const char *suffix : {".img", ".json", ".none", ".img.tmp", ".json.tmp",
-                                   ".none.tmp", ".probe.jpg", ".probe.json",
-                                   ".probe.jpg.tmp", ".probe.json.tmp"}) {
+        for (const char *suffix : {
+                 ".img", ".json", ".none", ".img.tmp", ".json.tmp", ".none.tmp",
+                 ".probe.jpg", ".probe.json", ".probe.jpg.attachment",
+                 ".probe.jpg.tmp", ".probe.json.tmp", ".probe.jpg.attachment.tmp"}) {
             std::remove((base + suffix).c_str());
         }
     }
@@ -535,6 +832,15 @@ namespace p2p {
         if (!readWhole(base + ".json", text)) return false;
         const json metadata = json::parse(text, nullptr, false);
         if (!metadata.is_object() || !metadata.contains("media") || !metadata["media"].is_object()) return false;
+        const auto version = metadata.find("probe_version");
+        if (version == metadata.end() || !version->is_number_integer() ||
+            version->get<int>() != kFileMediaProbeCacheVersion) {
+            // A previous probe may have cached "no artwork" under the narrower search
+            // rules. Discard both the positive and negative result and probe this file again.
+            std::remove((base + ".img").c_str());
+            std::remove((base + ".json").c_str());
+            return false;
+        }
         media = metadata["media"];
         if (hasCover) *hasCover = fileExists(base + ".img");
         if (source) *source = metadata.value("source", std::string());
@@ -567,20 +873,30 @@ namespace p2p {
             error = "media probing needs the HTTP server";
             return false;
         }
+#if !defined(P2P_USE_LIBAV)
         if (!onPath("ffprobe")) {
             error = "ffprobe is not on PATH";
             return false;
         }
+#endif
 
         const std::string hash = lower(torrent->rec.hash);
         const std::string key = hash + "-f" + std::to_string(fileIndex);
         const std::string base = coverPath(m_store.dir(), key);
         makeDirs(base.substr(0, base.rfind('/')));
+#if !defined(P2P_USE_LIBAV)
         const std::string probeOut = base + ".probe.json";
         const std::string coverOut = base + ".probe.jpg";
+#endif
         const std::string url = "http://127.0.0.1:" + std::to_string(m_http.port()) + m_config.httpPrefix +
                                 "/api/v1/torrents/" + hash + "/files/" + std::to_string(fileIndex) + "/stream";
         const std::string headers = "X-P2Play-Internal: " + m_internalToken + "\r\n";
+        std::string coverBytes, coverType, source;
+#if defined(P2P_USE_LIBAV)
+        if (!probeMediaWithLibav(url, headers, media, coverBytes, coverType, error)) return false;
+        if (!coverBytes.empty() && !coverType.empty())
+            source = "embedded:" + baseName(file.path);
+#else
         const std::vector<std::string> args = {
             "ffprobe", "-v", "error", "-show_format", "-show_streams",
             "-show_entries",
@@ -671,8 +987,14 @@ namespace p2p {
         media["audios"] = json::array();
         media["subtitles"] = json::array();
         int videoId = 0, audioId = 0, subtitleId = 0;
-        int coverStream = -1;
-        bool namedCover = false;
+        struct EmbeddedCandidate {
+            int streamIndex = -1;
+            int attachmentOrdinal = -1;
+            bool attachment = false;
+            int priority = 0;
+        };
+        std::vector<EmbeddedCandidate> embeddedCandidates;
+        int attachmentOrdinal = 0;
         const json streams = raw.value("streams", json::array());
         if (!streams.is_array()) {
             error = "ffprobe returned no stream list";
@@ -681,17 +1003,31 @@ namespace p2p {
         for (const auto &stream : streams) {
             if (!stream.is_object()) continue;
             const std::string type = stream.value("codec_type", std::string());
+            const int thisAttachmentOrdinal = type == "attachment" ? attachmentOrdinal++ : -1;
             const json disposition = stream.value("disposition", json::object());
             const json tags = stream.value("tags", json::object());
             const bool attached = enabled(disposition.value("attached_pic", json(false)));
-            const std::string mime = tagValue(tags, "mimetype");
+            const std::string mime = lower(tagValue(tags, "mimetype"));
             const bool imageAttachment = type == "attachment" && mime.rfind("image/", 0) == 0;
-            if (attached || imageAttachment) {
+            if ((attached && type == "video") || imageAttachment) {
                 const int streamIndex = static_cast<int>(integer(stream.value("index", json()), -1));
-                const bool named = lower(tagValue(tags, "filename")).find("cover") != std::string::npos;
-                if (streamIndex >= 0 && (coverStream < 0 || (named && !namedCover))) {
-                    coverStream = streamIndex;
-                    namedCover = named;
+                if (streamIndex >= 0) {
+                    const std::string filename = lower(tagValue(tags, "filename"));
+                    const std::string title = lower(tagValue(tags, "title"));
+                    int priority = 0;
+                    if (filename.find("cover") != std::string::npos ||
+                        title.find("cover") != std::string::npos ||
+                        filename.find("poster") != std::string::npos ||
+                        title.find("poster") != std::string::npos) {
+                        priority = 100;
+                    } else if (filename.find("front") != std::string::npos ||
+                               title.find("front") != std::string::npos) {
+                        priority = 80;
+                    }
+                    embeddedCandidates.push_back({
+                        streamIndex, imageAttachment ? thisAttachmentOrdinal : -1,
+                        imageAttachment, priority
+                    });
                 }
             }
 
@@ -725,22 +1061,44 @@ namespace p2p {
             return false;
         }
 
-        std::string coverBytes, coverType, source;
-        if (coverStream >= 0) {
-            const std::vector<std::string> extract = {
-                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-headers", headers,
-                "-i", url, "-map", "0:" + std::to_string(coverStream), "-frames:v", "1",
-                "-vf", "scale=480:-2", "-f", "image2", coverOut
-            };
-            if (runFfmpeg(extract, kFfmpegTimeout) && readWhole(coverOut, coverBytes)) {
-                coverType = imageType(coverBytes);
-                if (coverType.empty() || coverBytes.size() > kMaxCoverBytes) coverBytes.clear();
-                else source = "embedded:" + baseName(file.path);
+        std::stable_sort(embeddedCandidates.begin(), embeddedCandidates.end(),
+                         [](const EmbeddedCandidate &a, const EmbeddedCandidate &b) {
+                             return a.priority > b.priority;
+                         });
+        for (const EmbeddedCandidate &candidate : embeddedCandidates) {
+            coverBytes.clear();
+            coverType.clear();
+            if (candidate.attachment) {
+                if (extractAttachmentImage(url, headers, candidate.attachmentOrdinal,
+                                           coverOut + ".attachment", coverOut, coverBytes, coverType)) {
+                    break;
+                }
+            } else {
+                std::remove(coverOut.c_str());
+                const std::vector<std::string> extract = {
+                    "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-headers", headers,
+                    "-i", url, "-map", "0:" + std::to_string(candidate.streamIndex), "-frames:v", "1",
+                    "-vf", "scale=480:-2", "-f", "image2", coverOut
+                };
+                std::string image;
+                if (runFfmpeg(extract, kFfmpegTimeout) && readWhole(coverOut, image)) {
+                    const std::string kind = imageType(image);
+                    if (!kind.empty() && image.size() <= kMaxCoverBytes) {
+                        coverBytes = std::move(image);
+                        coverType = kind;
+                        break;
+                    }
+                }
             }
         }
+        if (!coverBytes.empty() && !coverType.empty())
+            source = "embedded:" + baseName(file.path);
         std::remove(coverOut.c_str());
+        std::remove((coverOut + ".attachment").c_str());
+#endif
         const int64_t now = static_cast<int64_t>(time(nullptr));
         const json metadata = {
+            {"probe_version", kFileMediaProbeCacheVersion},
             {"media", media}, {"source", source}, {"type", coverType},
             {"bytes", coverBytes.size()}, {"at", now}, {"last_use", now}
         };
@@ -1007,6 +1365,7 @@ namespace p2p {
             std::remove((base + ".none").c_str());
             std::remove((base + ".probe.jpg").c_str());
             std::remove((base + ".probe.json").c_str());
+            std::remove((base + ".probe.jpg.attachment").c_str());
             std::remove((base + ".img.tmp").c_str());
             std::remove((base + ".json.tmp").c_str());
             std::remove((base + ".none.tmp").c_str());
@@ -1027,8 +1386,9 @@ namespace p2p {
         std::set<std::string> hashes;
         while (dirent *entry = readdir(directory)) {
             const std::string name = entry->d_name;
-            for (const char *suffix : {".probe.jpg.tmp", ".probe.json.tmp", ".img.tmp", ".json.tmp",
-                                       ".none.tmp", ".probe.jpg", ".probe.json", ".img", ".json", ".none"}) {
+            for (const char *suffix : {".probe.jpg.tmp", ".probe.json.tmp", ".probe.jpg.attachment",
+                                       ".img.tmp", ".json.tmp", ".none.tmp", ".probe.jpg",
+                                       ".probe.json", ".img", ".json", ".none"}) {
                 const size_t length = std::strlen(suffix);
                 if (name.size() > length && name.compare(name.size() - length, length, suffix) == 0) {
                     const std::string hash = name.substr(0, name.size() - length);
@@ -1129,7 +1489,8 @@ namespace p2p {
         return true;
     }
 
-    // Source priority: a named image file, attached artwork inside a video, then an optional frame.
+    // Source priority: all torrent images, embedded artwork from the largest video and audio
+    // files, then the main-video frame from the largest video file.
     bool Core::coverExtract(const TorrentPtr &t, std::string &bytes, std::string &type,
                             std::string &source, std::string &error) {
         auto extractionAllowed = [&] {
@@ -1144,7 +1505,7 @@ namespace p2p {
             error = "cover extraction was disabled";
             return false;
         }
-        std::lock_guard<std::mutex> probeLock(g_fileProbeMutex);
+        std::unique_lock<std::mutex> probeLock(g_fileProbeMutex);
         std::vector<FileInfo> files;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -1156,46 +1517,49 @@ namespace p2p {
             for (const FileInfo &f : files) {
                 const int score = coverNameScore(f.path);
                 if (score == 0 || f.length <= 0 || f.length > kMaxCoverSourceBytes) continue;
-                pictures.push_back({score, f.length, f.id, f.path});
+                pictures.push_back({score, f.length, f.legacyId, f.path});
             }
             std::sort(pictures.begin(), pictures.end(), [](const Candidate &a, const Candidate &b) {
                 if (a.score != b.score) return a.score > b.score;
                 if (a.length != b.length) return a.length < b.length;
                 return a.path < b.path;
             });
-            for (size_t i = 0; i < pictures.size() && i < 4; i++) {
+            for (const Candidate &picture : pictures) {
                 if (!extractionAllowed()) {
                     error = "cover extraction was disabled";
                     return false;
                 }
                 std::string data;
                 const size_t want = static_cast<size_t>(
-                        std::min<int64_t>(pictures[i].length, static_cast<int64_t>(kMaxCoverBytes)));
-                if (!fileBytes(t, pictures[i].id, 0, want, data)) continue;
+                        std::min<int64_t>(picture.length, static_cast<int64_t>(kMaxCoverBytes)));
+                if (!fileBytes(t, picture.id, 0, want, data)) continue;
                 const std::string kind = imageType(data);
                 if (kind.empty()) continue;
                 bytes = std::move(data);
                 type = kind;
-                source = "torrent:" + baseName(pictures[i].path);
+                source = "torrent:" + baseName(picture.path);
                 return true;
             }
         }
 
-        const FileInfo *video = nullptr;
+        std::vector<FileInfo> videos;
+        std::vector<FileInfo> audios;
         for (const FileInfo &f : files) {
-            if (!isVideoName(f.path) || f.length <= 0) continue;
-            if (video == nullptr || f.length > video->length) video = &f;
+            if (f.length <= 0 || f.index < 0) continue;
+            if (isVideoName(f.path)) videos.push_back(f);
+            else if (isAudioName(f.path)) audios.push_back(f);
         }
-        if (video == nullptr) {
-            error = "no picture file and no video inside the torrent";
-            return false;
-        }
+        const auto largestFirst = [](const FileInfo &a, const FileInfo &b) {
+            if (a.length != b.length) return a.length > b.length;
+            return a.index < b.index;
+        };
+        std::sort(videos.begin(), videos.end(), largestFirst);
+        std::sort(audios.begin(), audios.end(), largestFirst);
+        const FileInfo *mainVideo = videos.empty() ? nullptr : &videos.front();
+        const FileInfo *mainAudio = audios.empty() ? nullptr : &audios.front();
+
         if (!m_settings.coverEmbedded && !m_settings.coverProbe) {
             error = "embedded artwork and frame extraction are disabled";
-            return false;
-        }
-        if (!onPath("ffmpeg")) {
-            error = "ffmpeg is not on PATH";
             return false;
         }
         if (m_http.port() == 0 || m_internalToken.empty()) {
@@ -1207,10 +1571,6 @@ namespace p2p {
         const std::string cacheDir = coverPath(m_store.dir(), hash);
         makeDirs(cacheDir.substr(0, cacheDir.rfind('/')));
         const std::string out = cacheDir + ".probe.jpg";
-        const std::string probeOut = coverPath(m_store.dir(), hash) + ".probe.json";
-        const int index = video->index >= 0 ? video->index : video->id - 1;
-        const std::string url = "http://127.0.0.1:" + std::to_string(m_http.port()) + m_config.httpPrefix +
-                                "/api/v1/torrents/" + hash + "/files/" + std::to_string(index) + "/stream";
         const std::string headers = "X-P2Play-Internal: " + m_internalToken + "\r\n";
         auto readImage = [&](const std::vector<std::string> &args, const std::string &sourceName) {
             std::remove(out.c_str());
@@ -1230,42 +1590,55 @@ namespace p2p {
             return true;
         };
 
-        // Embedded cover art is a separate attached-picture stream, not a regular video frame.
-        // ffprobe identifies that stream so the full video is never mistaken for its poster.
-        if (m_settings.coverEmbedded && onPath("ffprobe") && extractionAllowed()) {
-            const std::vector<std::string> args = {"ffprobe", "-v", "error", "-select_streams", "v",
-                                                    "-show_entries", "stream=index:stream_disposition=attached_pic",
-                                                    "-of", "json", "-headers", headers, url};
-            std::remove(probeOut.c_str());
-            if (extractionAllowed() && runFfprobe(args, probeOut, kFfmpegTimeout)) {
-                std::string jsonText;
-                if (readWhole(probeOut, jsonText)) {
-                    const json inventory = json::parse(jsonText, nullptr, false);
-                    const json streams = inventory.is_object() ? inventory.value("streams", json::array()) : json::array();
-                    if (streams.is_array()) {
-                        for (const json &stream : streams) {
-                            if (!stream.is_object() || !stream.value("index", json()).is_number_integer()) continue;
-                            const json disposition = stream.value("disposition", json::object());
-                            if (!disposition.is_object()) continue;
-                            const json attachedPic = disposition.value("attached_pic", json(false));
-                            const bool attached = attachedPic.is_boolean()
-                                                          ? attachedPic.get<bool>()
-                                                          : attachedPic.is_number_integer() && attachedPic.get<int>() != 0;
-                            if (!attached) continue;
-                            const int streamIndex = stream["index"].get<int>();
-                            const std::vector<std::string> extract = {"ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-                                "-headers", headers, "-i", url, "-map", "0:" + std::to_string(streamIndex),
-                                "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2", out};
-                            if (readImage(extract, "embedded:" + baseName(video->path))) {
-                                std::remove(probeOut.c_str());
-                                std::remove(out.c_str());
-                                return true;
-                            }
-                        }
-                    }
+        // Probe at most one file per media kind: the largest video, then the largest
+        // audio file. This keeps episodic torrents bounded while still finding an album
+        // cover in mixed video+audio torrents. Other files can be probed and selected by
+        // an administrator through the per-file metadata and poster-promotion API.
+        if (m_settings.coverEmbedded) {
+            // probeFileMedia owns the same single-flight mutex, so release the image-file
+            // scan lock before entering it. Successful per-file probes are cached and
+            // reused by Details and future torrent-level poster requests.
+            probeLock.unlock();
+            auto tryEmbeddedFile = [&](const FileInfo *candidate) {
+                if (candidate == nullptr) return false;
+                if (!extractionAllowed()) {
+                    error = "cover extraction was disabled";
+                    return false;
                 }
-            }
-            std::remove(probeOut.c_str());
+                json fileMedia;
+                bool hasEmbeddedCover = false;
+                std::string fileProbeError;
+                if (!probeFileMedia(t, *candidate, candidate->index, fileMedia,
+                                    &hasEmbeddedCover, fileProbeError)) {
+                    if (!fileProbeError.empty()) {
+                        log("[Cover:%s] embedded probe of %s: %s", hash.c_str(),
+                            baseName(candidate->path).c_str(), fileProbeError.c_str());
+                    }
+                    return false;
+                }
+                if (!hasEmbeddedCover) return false;
+
+                const std::string fileBase = coverPath(
+                    m_store.dir(), lower(hash) + "-f" + std::to_string(candidate->index));
+                std::string candidateBytes;
+                {
+                    std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
+                    if (!readWhole(fileBase + ".img", candidateBytes)) return false;
+                }
+                const std::string candidateType = imageType(candidateBytes);
+                if (candidateType.empty() || candidateBytes.empty() ||
+                    candidateBytes.size() > kMaxCoverBytes) return false;
+                bytes = std::move(candidateBytes);
+                type = candidateType;
+                source = "embedded:" + baseName(candidate->path);
+                return true;
+            };
+            // Video art wins when present; audio is still checked once even in a mixed
+            // torrent, and both are ahead of the synthetic main-video frame.
+            if (tryEmbeddedFile(mainVideo)) return true;
+            if (error == "cover extraction was disabled") return false;
+            if (tryEmbeddedFile(mainAudio)) return true;
+            if (error == "cover extraction was disabled") return false;
         }
 
         if (!m_settings.coverProbe) {
@@ -1275,10 +1648,25 @@ namespace p2p {
             std::remove(out.c_str());
             return false;
         }
+        if (!onPath("ffmpeg")) {
+            error = "ffmpeg is not on PATH";
+            std::remove(out.c_str());
+            return false;
+        }
+        if (mainVideo == nullptr) {
+            error = audios.empty()
+                    ? "no supported media file was available for embedded artwork or frame extraction"
+                    : "no embedded artwork was found in audio files; no video frame is available";
+            std::remove(out.c_str());
+            return false;
+        }
+        const int index = mainVideo->index;
+        const std::string url = "http://127.0.0.1:" + std::to_string(m_http.port()) + m_config.httpPrefix +
+                                "/api/v1/torrents/" + hash + "/files/" + std::to_string(index) + "/stream";
 
         for (const char *seek : {"30", "0"}) {
             const std::vector<std::string> args = {"ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-                "-headers", headers, "-ss", seek, "-i", url, "-frames:v", "1",
+                "-headers", headers, "-ss", seek, "-i", url, "-map", "0:V:0", "-frames:v", "1",
                 "-vf", "scale=480:-2", "-f", "image2", out};
             if (readImage(args, "probe")) {
                 std::remove(out.c_str());
@@ -1309,7 +1697,26 @@ namespace p2p {
                 m_coverQueue.pop_front();
                 m_coverQueued.erase(hash);
                 forceMetadata = m_metadataForced.erase(hash) > 0;
+                if (forceMetadata) m_metadataRunning.insert(hash);
             }
+            // The status endpoint observes forced work from enqueue until every exit
+            // path below (including early continues and exceptions).
+            struct MetadataRunGuard {
+                std::mutex *mutex;
+                std::condition_variable *changed;
+                std::set<std::string> *running;
+                const std::string *hash;
+                ~MetadataRunGuard() {
+                    if (mutex == nullptr || running == nullptr || hash == nullptr) return;
+                    {
+                        std::lock_guard<std::mutex> lock(*mutex);
+                        running->erase(*hash);
+                    }
+                    if (changed != nullptr) changed->notify_all();
+                }
+            } metadataRunGuard{
+                forceMetadata ? &m_coverMutex : nullptr, &m_coverChanged, &m_metadataRunning, &hash
+            };
             try {
                 expirePreviewLeases();
                 TorrentPtr t = find(hash);
@@ -1354,10 +1761,17 @@ namespace p2p {
                     record = t->rec;
                 }
                 const std::string base = coverPath(m_store.dir(), hash);
-                if (!record.poster.empty() || fileExists(base + ".img") || fileExists(base + ".none")) {
+                const std::string negativeCache = base + ".none";
+                bool negativeCacheCurrent = false;
+                if (fileExists(negativeCache)) {
+                    std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
+                    negativeCacheCurrent = currentNegativeCoverCache(negativeCache);
+                    if (!negativeCacheCurrent) std::remove(negativeCache.c_str());
+                }
+                if (!record.poster.empty() || fileExists(base + ".img") || negativeCacheCurrent) {
                     std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
                     if (fileExists(base + ".img")) touchCacheRecord(base + ".json");
-                    else if (fileExists(base + ".none")) touchCacheRecord(base + ".none");
+                    else if (negativeCacheCurrent) touchCacheRecord(negativeCache);
                     continue;
                 }
 
@@ -1423,7 +1837,8 @@ namespace p2p {
                     makeDirs(coverPath(m_store.dir(), hash).substr(0, coverPath(m_store.dir(), hash).rfind('/')));
                     const int64_t now = static_cast<int64_t>(time(nullptr));
                     writeWhole(base + ".none",
-                               json{{"reason", error}, {"at", now}, {"last_use", now}}.dump());
+                               json{{"reason", error}, {"extractor_version", kCoverExtractionVersion},
+                                    {"at", now}, {"last_use", now}}.dump());
                     log("[Cover:%s] none: %s", hash.c_str(), error.c_str());
                 } else if (error == "torrent metadata is not ready") {
                     log("[Cover:%s] metadata is not ready; will retry when it arrives", hash.c_str());

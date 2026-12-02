@@ -384,7 +384,7 @@ namespace p2p {
         for (const auto &r : m_torrents) {
             json files = json::array();
             for (const auto &f : r.files) {
-                files.push_back({{"id", f.id}, {"path", f.path}, {"length", f.length}, {"index", f.index}});
+                files.push_back({{"id", f.legacyId}, {"path", f.path}, {"length", f.length}, {"index", f.index}});
             }
             json users = json::object();
             for (const auto &u : r.users) {

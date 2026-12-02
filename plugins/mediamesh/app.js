@@ -145,7 +145,7 @@ function catalogDisplayTitle(title){
  return /^[a-f0-9]{40,64}$/i.test(value)?"":value;
 }
 function compareTorrentFilesByIndex(a,b){
- var ai=Number(a&&a.id),bi=Number(b&&b.id);
+ var ai=Number(a&&a.index),bi=Number(b&&b.index);
  return Number.isFinite(ai)&&Number.isFinite(bi)?ai-bi:0;
 }
 var renderedResultSets={};
@@ -586,7 +586,7 @@ async function loadFiles(){
   }
  }
  async function requestMedia(row,file,method){
-  var endpoint="/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.id+"/metadata";
+  var endpoint="/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.index+"/metadata";
   try{
    var result=await native(endpoint,method==="POST"?{}:undefined,method);
    row.dataset.mediaLoaded="1";renderMedia(row,result);
@@ -600,15 +600,15 @@ async function loadFiles(){
   }
  }
  files.forEach(function(file){
-  var current=progress.find(function(x){return x.id===file.id;})||{};
-  var isViewed=viewed.indexOf(file.id)>=0||!!current.viewed;
+  var current=progress.find(function(x){return x.index===file.index;})||{};
+  var isViewed=viewed.indexOf(file.index)>=0||!!current.viewed;
   var row=el("article",undefined,"row file-row file-row-compact");
   row.classList.toggle("file-viewed",isViewed);
   var summary=el("div",undefined,"file-summary");
   var toggle=document.createElement("button");
   toggle.type="button";toggle.className="file-summary-toggle";
   toggle.setAttribute("aria-expanded","false");
-  var ordinal=el("span",String(Number(file.id)+1),"file-ordinal");
+  var ordinal=el("span",String(Number(file.index)+1),"file-ordinal");
   var displayName=String(file.path||tr("Untitled file")).split("/").pop();
   var name=el("strong",displayName||tr("Untitled file"),"file-summary-name");
   name.title=String(file.path||"");
@@ -621,10 +621,10 @@ async function loadFiles(){
    var b=button(label,fn,"icon-only "+(extraClass||""),icon);
    b.title=tr(label);b.setAttribute("aria-label",tr(label));return b;
   }
-  var play=function(){var v=$("torrent-player");v.src=appPath("/api/v1/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.id+"/stream");v.hidden=false;v.play().catch(function(){status("Press Play to start the stream.");});};
-  var copy=async function(){var x=await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.id+"/share",{},"POST");var link=location.origin+x.url;if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(link);else{var input=document.createElement("textarea");input.value=link;document.body.append(input);input.select();document.execCommand("copy");input.remove();}status("Stream link copied.");};
-  var mark=async function(){await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.id+"/viewed",{viewed:!isViewed},"PUT");await loadFiles();};
-  var reset=async function(){await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.id+"/progress",undefined,"DELETE");await loadFiles();};
+  var play=function(){var v=$("torrent-player");v.src=appPath("/api/v1/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.index+"/stream");v.hidden=false;v.play().catch(function(){status("Press Play to start the stream.");});};
+  var copy=async function(){var x=await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.index+"/share",{},"POST");var link=location.origin+x.url;if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(link);else{var input=document.createElement("textarea");input.value=link;document.body.append(input);input.select();document.execCommand("copy");input.remove();}status("Stream link copied.");};
+  var mark=async function(){await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.index+"/viewed",{viewed:!isViewed},"PUT");await loadFiles();};
+  var reset=async function(){await native("/torrents/"+encodeURIComponent(currentHash)+"/files/"+file.index+"/progress",undefined,"DELETE");await loadFiles();};
   compactActions.append(iconAction("Play",play,"play"),iconAction("Copy stream link",copy,"copy"),
                         iconAction(isViewed?"Mark unviewed":"Mark watched",mark,isViewed?"eye-off":"eye"),
                         iconAction("Reset progress",reset,"rotate"));

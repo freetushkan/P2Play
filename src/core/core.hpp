@@ -75,9 +75,9 @@ namespace p2p {
         bool diskCacheEnabled = false;
         int64_t diskCacheSize = 8LL << 30;
         bool cacheListsInMemory = P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY != 0; // platform default; stored settings override
-        // A torrent added without a poster (a magnet, a .torrent file, a torrs:// card without
-        // one) gets the image found inside it; with none there, a frame of its video through
-        // ffmpeg when that binary is present. Off: only posters given by the client.
+        // A torrent added without a poster gets an in-torrent image, then embedded art from
+        // the largest video and audio files. A frame from the largest video is the last fallback.
+        // Off: only posters given by the client.
         bool coverFiles = true;
         bool coverEmbedded = true;
         bool coverProbe = true;
@@ -271,9 +271,9 @@ namespace p2p {
         void coverCleanup();
         void coverInit();
         void coverRequest(const std::string &hash);
-        void metadataRequest(const std::string &hash);
+        bool metadataRequest(const std::string &hash);
         bool refreshProviderMetadata(const TorrentPtr &torrent, bool force, std::string *error = nullptr);
-        // the picture of a torrent: an image file inside it, or a frame of its video
+        // a torrent picture: image file, embedded art from the largest video/audio files, or the final video frame
         bool coverExtract(const TorrentPtr &t, std::string &bytes, std::string &type,
                           std::string &source, std::string &error);
         // the cached cover of a torrent: its bytes, image type and where it came from
@@ -374,6 +374,7 @@ namespace p2p {
         std::deque<std::string> m_coverQueue;
         std::set<std::string> m_coverQueued;
         std::set<std::string> m_metadataForced;
+        std::set<std::string> m_metadataRunning;
         std::string m_internalToken;
         std::mutex m_logMutex;
     };

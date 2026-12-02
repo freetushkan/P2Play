@@ -293,17 +293,18 @@ def native_library():
     check(len(file_list.get("files", [])) == 1, "native file-list route returns one file")
     check(file_list["files"][0].get("name") == "one.bin",
           "native file-list route returns the correct torrent-relative filename")
-    file_id = file_list["files"][0]["id"]
-    status, marked = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_id) + "/viewed",
+    file_index = file_list["files"][0]["index"]
+    check("id" not in file_list["files"][0], "native file-list response exposes only index")
+    status, marked = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/viewed",
                             {"viewed": True})
     check(status == 200 and marked["viewed"],
           "native API can mark an individual file as watched")
-    status, progress = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_id) + "/progress",
+    status, progress = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress",
                               {"position": 5.0, "duration": 120.0})
     check(status == 200 and progress["position"] == 5.0,
           "native API stores per-user file playback progress")
     status, continued = api_v1("GET", "/api/v1/progress")
-    check(status == 200 and any(x["hash"] == file_hash and x["file_id"] == file_id
+    check(status == 200 and any(x["hash"] == file_hash and x["file_index"] == file_index
                                 for x in continued["progress"]),
           "native Continue Watching endpoint returns the current user's playback")
     status, cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
@@ -312,7 +313,7 @@ def native_library():
     status, peers = api_v1("GET", "/api/v1/torrents/" + file_hash + "/peers")
     check(status == 200 and isinstance(peers["peers"], list),
           "native peer diagnostics return a list")
-    status, reset = api_v1("DELETE", "/api/v1/torrents/" + file_hash + "/files/" + str(file_id) + "/progress")
+    status, reset = api_v1("DELETE", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress")
     check(status == 200 and reset["status"] == "reset",
           "native API resets per-file viewed state and playback position")
     status, bad_stream = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/999/stream")
@@ -481,21 +482,59 @@ def png_bytes(width, height):
             chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-def make_video(path):
+def make_video(path, duration=3):
     """A short real video through ffmpeg; False when ffmpeg is not here."""
     try:
         subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                        "testsrc=size=320x240:rate=10:duration=3", "-pix_fmt", "yuv420p", path],
+                        "testsrc=size=320x240:rate=10:duration=" + str(duration), "-pix_fmt", "yuv420p", path],
                        check=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return False
     return os.path.exists(path) and os.path.getsize(path) > 0
 
 
+
+def make_audio(path, duration=3):
+    """Create an MP3 or AAC/M4A fixture through ffmpeg."""
+    extension = os.path.splitext(path)[1].lower()
+    codec = "aac" if extension in (".m4a", ".m4b", ".m4p") else "libmp3lame"
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=frequency=440:sample_rate=44100:duration=" + str(duration),
+                        "-c:a", codec, "-b:a", "96k", path], check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return os.path.exists(path) and os.path.getsize(path) > 0
+
+
+def make_audio_with_attached_cover(audio, picture):
+    """Mux album artwork as an attached picture stream into MP3 or AAC/M4A."""
+    base, extension = os.path.splitext(audio)
+    poster_png, poster_jpg, output = base + ".cover.png", base + ".cover.jpg", base + ".with-cover" + extension
+    with open(poster_png, "wb") as f:
+        f.write(picture)
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", poster_png,
+                        "-frames:v", "1", poster_jpg], check=True, timeout=30)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", audio, "-i", poster_jpg,
+                        "-map", "0:a:0", "-map", "1:v:0", "-c:a", "copy", "-c:v", "mjpeg",
+                        "-disposition:v:0", "attached_pic", "-metadata:s:v:0", "title=Album cover",
+                        output], check=True, timeout=60)
+        os.replace(output, audio)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        for path in (poster_png, poster_jpg, output):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    return os.path.exists(audio) and os.path.getsize(audio) > 0
+
 def make_video_with_attached_cover(video, picture):
     """Put a real attached_pic video stream into MP4; False if ffmpeg cannot mux it."""
-    base, _ = os.path.splitext(video)
-    poster_png, poster_jpg, output = base + ".cover.png", base + ".cover.jpg", base + ".attached.mp4"
+    base, extension = os.path.splitext(video)
+    poster_png, poster_jpg, output = base + ".cover.png", base + ".cover.jpg", base + ".attached" + extension
     with open(poster_png, "wb") as f:
         f.write(picture)
     try:
@@ -514,6 +553,30 @@ def make_video_with_attached_cover(video, picture):
             except OSError:
                 pass
     return os.path.exists(video) and os.path.getsize(video) > 0
+
+
+def make_video_with_matroska_cover_attachment(video, picture):
+    """Attach JPEG artwork to a Matroska video as codec_type=attachment."""
+    base, _ = os.path.splitext(video)
+    poster_png, poster_jpg, output = base + ".cover.png", base + ".cover.jpg", base + ".attached.mkv"
+    with open(poster_png, "wb") as f:
+        f.write(picture)
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", poster_png,
+                        "-frames:v", "1", poster_jpg], check=True, timeout=30)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", video, "-map", "0",
+                        "-c", "copy", "-attach", poster_jpg, "-metadata:s:t:0", "mimetype=image/jpg",
+                        "-metadata:s:t:0", "filename=cover.jpg", output], check=True, timeout=60)
+        os.remove(video)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        for path in (poster_png, poster_jpg):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    return os.path.exists(output) and os.path.getsize(output) > 0
 
 
 def seed(directory, port):
@@ -568,6 +631,16 @@ def wait_cover(cover_hash, seconds=180):
             raise RuntimeError("the cover route answered " + str(status) + " without its marker")
         time.sleep(1)
     raise RuntimeError("no cover for " + cover_hash)
+
+
+def wait_metadata(metadata_hash, seconds=180):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        status, value = api_v1("GET", "/api/v1/torrents/" + metadata_hash + "/metadata")
+        if status == 200 and not value.get("updating", False):
+            return value
+        time.sleep(0.5)
+    raise RuntimeError("torrent metadata refresh did not finish for " + metadata_hash)
 
 
 def multipart_parts(fields, files):
@@ -709,6 +782,28 @@ def covers(workdir):
         status, refused = api_v1("POST", "/api/v1/torrents/" + explicit + "/cover", {})
         check(status == 409, "a torrent with a poster of its own is not given a server cover")
 
+        # Do not stop after an arbitrary number of invalid image candidates.
+        image_search_root = os.path.join(workdir, "image-search")
+        os.makedirs(os.path.join(image_search_root, "ImageSearch"))
+        for name in ("poster.png", "cover.png", "folder.png", "front.png"):
+            with open(os.path.join(image_search_root, "ImageSearch", name), "wb") as f:
+                f.write(b"not an image")
+        with open(os.path.join(image_search_root, "ImageSearch", "extra-art.png"), "wb") as f:
+            f.write(picture)
+        image_search_session, image_search_hash = seed(image_search_root, 7815)
+        try:
+            status, added = api_v1("POST", "/api/v1/torrents", {
+                "link": "magnet:?xt=urn:btih:" + image_search_hash +
+                        "&dn=ImageSearch&x.pe=127.0.0.1:7815",
+                "title": "Image candidate fallback"})
+            check(status == 201, "the image-candidate fallback torrent is in the library")
+            image_headers, image_body = wait_cover(image_search_hash)
+            check(image_body == picture and image_headers.get("X-P2Play-Cover") == "torrent:extra-art.png",
+                  "image search continues beyond four invalid named candidates")
+        finally:
+            image_search_session.pause() if hasattr(image_search_session, "pause") else None
+            api_v1("DELETE", "/api/v1/torrents/" + image_search_hash)
+
         # A preview is volatile. The content policy changes live, but only "all"
         # may inspect its files. Provider-ID lookup itself is independent of the mode.
         preview_root = os.path.join(workdir, "preview-policy")
@@ -811,21 +906,24 @@ def covers(workdir):
                 status, file_listing = api_v1("GET", "/api/v1/torrents/" + embedded_hash + "/files?wait=15")
                 movie_file = next((x for x in file_listing.get("files", [])
                                    if x.get("path", "").endswith("movie.mp4")), None)
-                check(status == 200 and movie_file is not None,
-                      "the embedded-art torrent exposes the video file index")
+                check(status == 200 and movie_file is not None and
+                      "index" in movie_file and "id" not in movie_file,
+                      "the embedded-art torrent exposes only its native file index")
                 if movie_file is not None:
-                    file_index = movie_file["id"]
-                    status, file_media = api_v1("POST", "/api/v1/torrents/" + embedded_hash +
-                                                "/files/" + str(file_index) + "/metadata", {})
+                    file_index = movie_file["index"]
+                    status, file_media = api_v1("GET", "/api/v1/torrents/" + embedded_hash +
+                                                "/files/" + str(file_index) + "/metadata")
                     media = file_media.get("media", {})
                     check(status == 200 and media.get("known") is True and media.get("duration", 0) > 0 and
                           any(track.get("width", 0) > 0 and track.get("height", 0) > 0
                               for track in media.get("videos", [])),
-                          "server media probe returns duration, video codec and resolution for one file")
+                          "a file metadata GET cache miss probes duration, streams and artwork on the P2Play server")
                     check(file_media.get("cover") is True and file_media.get("cover_url", "").endswith(
                           "/files/" + str(file_index) + "/cover") and
-                          "token=" not in file_media.get("cover_url", ""),
-                          "file metadata returns an authenticated same-origin cover URL without exposing the bearer token")
+                          "token=" not in file_media.get("cover_url", "") and
+                          file_media.get("can_set_poster") is True and
+                          file_media.get("torrent_poster_kind") == "cover",
+                          "file metadata returns its cached cover, torrent fallback and admin action capability")
                     status, file_cover_headers, file_cover = poster_bytes(
                         "/api/v1/torrents/" + embedded_hash + "/files/" + str(file_index) + "/cover")
                     check(status == 200 and file_cover_headers.get("X-P2Play-Cover", "").startswith("embedded:") and
@@ -833,12 +931,63 @@ def covers(workdir):
                           "the per-file cover endpoint returns the embedded picture")
                     file_cover_cache = os.path.join(workdir, "covers", embedded_hash + "-f" +
                                                      str(file_index) + ".img")
-                    check(os.path.exists(file_cover_cache),
-                          "file-specific cover is cached by infohash and ordered file index")
+                    file_media_cache = os.path.join(workdir, "covers", embedded_hash + "-f" +
+                                                     str(file_index) + ".json")
+                    check(os.path.exists(file_cover_cache) and os.path.exists(file_media_cache),
+                          "file-specific cover and metadata are cached by infohash and ordered file index")
+
+                    # Simulate the unversioned cache written by the previous probe implementation.
+                    with open(file_media_cache, encoding="utf-8") as f:
+                        stale_file_media = json.load(f)
+                    stale_file_media.pop("probe_version", None)
+                    with open(file_media_cache, "w", encoding="utf-8") as f:
+                        json.dump(stale_file_media, f)
                     status, file_media_again = api_v1("GET", "/api/v1/torrents/" + embedded_hash +
                                                       "/files/" + str(file_index) + "/metadata")
-                    check(status == 200 and file_media_again.get("cover") is True,
-                          "a repeated file metadata GET reads the server cache without re-probing")
+                    with open(file_media_cache, encoding="utf-8") as f:
+                        current_file_media = json.load(f)
+                    check(status == 200 and file_media_again.get("cover") is True and
+                          current_file_media.get("probe_version") == 2 and
+                          os.path.exists(file_cover_cache),
+                          "an unversioned per-file cache is invalidated and embedded artwork is probed again")
+
+                    status, file_user = api_v1("POST", "/api/v1/users", {
+                        "username": "file-cover-user", "password": "file-cover-password", "rank": 10
+                    })
+                    check(status == 201, "a regular user can be created for file-poster permission testing")
+                    file_user_token = file_user["api_token"]
+                    status, user_added = api_v1("POST", "/api/v1/torrents", {
+                        "link": "magnet:?xt=urn:btih:" + embedded_hash
+                    }, token=file_user_token)
+                    check(status == 201 and user_added["torrent"]["hash"] == embedded_hash,
+                          "the regular user can add the same torrent to their own library")
+                    status, user_file_media = api_v1("GET", "/api/v1/torrents/" + embedded_hash +
+                                                     "/files/" + str(file_index) + "/metadata",
+                                                     token=file_user_token)
+                    check(status == 200 and user_file_media.get("cover") is True and
+                          user_file_media.get("can_set_poster") is False,
+                          "a regular user can read file metadata but is not offered poster promotion")
+                    status, denied_poster = api_v1("POST", "/api/v1/torrents/" + embedded_hash +
+                                                   "/files/" + str(file_index) + "/poster", {},
+                                                   token=file_user_token)
+                    check(status == 403,
+                          "the server rejects file-to-torrent poster promotion for rank below 50")
+                    status, _ = api_v1("DELETE", "/api/v1/torrents/" + embedded_hash, token=file_user_token)
+                    check(status == 200, "the regular user's temporary library entry can be removed")
+
+                    status, promoted = api_v1("POST", "/api/v1/torrents/" + embedded_hash +
+                                              "/files/" + str(file_index) + "/poster", {})
+                    check(status == 200 and promoted.get("file_index") == file_index,
+                          "an administrator can promote a cached embedded file cover to the torrent poster")
+                    status, selected_poster_headers, selected_poster = poster_bytes(
+                        "/api/v1/torrents/" + embedded_hash + "/poster")
+                    check(status == 200 and selected_poster == file_cover and
+                          selected_poster_headers.get("X-P2Play-Poster") == "client",
+                          "the torrent poster endpoint serves the exact selected file-cover bytes")
+                    status, selected_torrent = api_v1("GET", "/api/v1/torrents/" + embedded_hash)
+                    check(status == 200 and selected_torrent["torrent"].get("poster", "").endswith("/poster") and
+                          selected_torrent["torrent"].get("cover") is False,
+                          "the selected file cover becomes the torrent's explicit poster")
             finally:
                 embedded_session.pause() if hasattr(embedded_session, "pause") else None
                 api_v1("DELETE", "/api/v1/torrents/" + embedded_hash)
@@ -847,6 +996,184 @@ def covers(workdir):
                       "removing the library torrent preserves its per-file cover cache")
     else:
         print("SKIP the embedded-attached-picture test: ffmpeg or ffprobe is not here")
+
+    # Only the largest video is probed automatically; smaller episodes remain available for
+    # explicit per-file probing and administrator poster selection.
+    if has_ffmpeg and shutil.which("ffprobe"):
+        multi_video_dir = os.path.join(workdir, "multi-video")
+        multi_video_folder = os.path.join(multi_video_dir, "MultiVideo")
+        os.makedirs(multi_video_folder)
+        main_video = os.path.join(multi_video_folder, "main.mp4")
+        side_video = os.path.join(multi_video_folder, "bonus.mp4")
+        main_ok = make_video(main_video, duration=15)
+        side_ok = make_video(side_video, duration=2) and make_video_with_attached_cover(side_video, picture)
+        check(main_ok and side_ok and os.path.getsize(main_video) > os.path.getsize(side_video),
+              "the multi-video torrent has a larger unadorned main video and a smaller covered video")
+        if main_ok and side_ok and os.path.getsize(main_video) > os.path.getsize(side_video):
+            multi_video_session, multi_video_hash = seed(multi_video_dir, 7816)
+            try:
+                status, added = api_v1("POST", "/api/v1/torrents", {
+                    "link": "magnet:?xt=urn:btih:" + multi_video_hash +
+                            "&dn=MultiVideo&x.pe=127.0.0.1:7816",
+                    "title": "Largest video selection and manual secondary-artwork override"})
+                check(status == 201, "the multi-video embedded-art torrent is in the library")
+                headers, body = wait_cover(multi_video_hash)
+                check(headers.get("X-P2Play-Cover") == "probe" and
+                      headers.get("Content-Type") == "image/jpeg" and len(body) > 1000,
+                      "the smaller episode is not probed automatically; the largest video's frame is the fallback")
+                status, listing = api_v1("GET", "/api/v1/torrents/" + multi_video_hash + "/files?wait=15")
+                smaller = next((entry for entry in listing.get("files", [])
+                                if entry.get("path", "").endswith("bonus.mp4")), None)
+                check(status == 200 and smaller is not None,
+                      "a non-primary episode remains available for manual file selection")
+                if smaller is not None:
+                    file_index = smaller["index"]
+                    media_status, media = api_v1(
+                        "GET", "/api/v1/torrents/" + multi_video_hash + "/files/" +
+                        str(file_index) + "/metadata")
+                    check(media_status == 200 and media.get("cover") is True,
+                          "an administrator can probe embedded artwork in a non-primary episode on demand")
+                    promoted_status, promoted = api_v1(
+                        "POST", "/api/v1/torrents/" + multi_video_hash + "/files/" +
+                        str(file_index) + "/poster", {})
+                    check(promoted_status == 200 and promoted.get("file_index") == file_index,
+                          "an administrator can manually promote that episode's artwork to the torrent poster")
+                    poster_status, poster_headers, poster_body = poster_bytes(
+                        "/api/v1/torrents/" + multi_video_hash + "/poster")
+                    check(poster_status == 200 and poster_headers.get("X-P2Play-Poster") == "client" and
+                          len(poster_body) > 1000,
+                          "the manually selected secondary artwork is served as the torrent poster")
+            finally:
+                multi_video_session.pause() if hasattr(multi_video_session, "pause") else None
+                api_v1("DELETE", "/api/v1/torrents/" + multi_video_hash)
+
+    # Audio-only torrents use embedded album artwork from MP3, AAC/M4A and similar files.
+    if has_ffmpeg and shutil.which("ffprobe"):
+        audio_dir = os.path.join(workdir, "audio-only")
+        audio_folder = os.path.join(audio_dir, "AudioOnly")
+        os.makedirs(audio_folder)
+        plain_mp3 = os.path.join(audio_folder, "00-unadorned.mp3")
+        covered_mp3 = os.path.join(audio_folder, "01-album.mp3")
+        covered_aac = os.path.join(audio_folder, "02-album.m4a")
+        plain_ok = make_audio(plain_mp3, duration=2)
+        mp3_ok = make_audio(covered_mp3, duration=20) and make_audio_with_attached_cover(covered_mp3, picture)
+        aac_ok = make_audio(covered_aac, duration=3) and make_audio_with_attached_cover(covered_aac, picture)
+        check(plain_ok and mp3_ok and aac_ok,
+              "an audio-only torrent can contain unadorned MP3, covered MP3 and covered AAC/M4A files")
+        if plain_ok and mp3_ok and aac_ok:
+            audio_session, audio_hash = seed(audio_dir, 7817)
+            try:
+                status, added = api_v1("POST", "/api/v1/torrents", {
+                    "link": "magnet:?xt=urn:btih:" + audio_hash +
+                            "&dn=AudioOnly&x.pe=127.0.0.1:7817",
+                    "title": "Audio-only embedded artwork"})
+                check(status == 201, "the audio-only embedded-art torrent is in the library")
+                headers, body = wait_cover(audio_hash)
+                check(headers.get("X-P2Play-Cover") == "embedded:01-album.mp3" and
+                      headers.get("Content-Type") == "image/jpeg" and len(body) > 1000,
+                      "the largest audio file is checked for artwork when the torrent has no video files")
+                status, listing = api_v1("GET", "/api/v1/torrents/" + audio_hash + "/files?wait=15")
+                audio_files = listing.get("files", []) if status == 200 else []
+                for file_name, expected in (("00-unadorned.mp3", False),
+                                            ("01-album.mp3", True), ("02-album.m4a", True)):
+                    item = next((entry for entry in audio_files
+                                 if entry.get("path", "").endswith(file_name)), None)
+                    if item is None:
+                        check(False, "the audio-only torrent exposes " + file_name)
+                        continue
+                    media_status, metadata = api_v1(
+                        "GET", "/api/v1/torrents/" + audio_hash + "/files/" +
+                        str(item["index"]) + "/metadata")
+                    check(media_status == 200 and metadata.get("cover") is expected,
+                          file_name + " metadata reports the expected embedded-art state")
+            finally:
+                audio_session.pause() if hasattr(audio_session, "pause") else None
+                api_v1("DELETE", "/api/v1/torrents/" + audio_hash)
+
+    # The largest audio file is still checked after the largest video in mixed torrents.
+    if has_ffmpeg and shutil.which("ffprobe"):
+        mixed_dir = os.path.join(workdir, "mixed-video-audio")
+        mixed_folder = os.path.join(mixed_dir, "MixedMedia")
+        os.makedirs(mixed_folder)
+        mixed_video = os.path.join(mixed_folder, "feature.mp4")
+        mixed_audio = os.path.join(mixed_folder, "album.mp3")
+        mixed_video_ok = make_video(mixed_video, duration=12)
+        mixed_audio_ok = make_audio(mixed_audio, duration=4) and make_audio_with_attached_cover(mixed_audio, picture)
+        check(mixed_video_ok and mixed_audio_ok,
+              "a mixed torrent can contain an ordinary video and an MP3 with embedded album artwork")
+        if mixed_video_ok and mixed_audio_ok:
+            mixed_session, mixed_hash = seed(mixed_dir, 7818)
+            try:
+                status, added = api_v1("POST", "/api/v1/torrents", {
+                    "link": "magnet:?xt=urn:btih:" + mixed_hash +
+                            "&dn=MixedMedia&x.pe=127.0.0.1:7818",
+                    "title": "Mixed video and audio artwork"})
+                check(status == 201, "the mixed-media torrent is in the library")
+                headers, body = wait_cover(mixed_hash)
+                check(headers.get("X-P2Play-Cover") == "embedded:album.mp3" and
+                      headers.get("Content-Type") == "image/jpeg" and len(body) > 1000,
+                      "the largest audio file's artwork wins after the largest video has no artwork")
+            finally:
+                mixed_session.pause() if hasattr(mixed_session, "pause") else None
+                api_v1("DELETE", "/api/v1/torrents/" + mixed_hash)
+
+    # Matroska codec_type=attachment remains supported alongside attached_pic streams.
+    import shutil
+    if has_ffmpeg and shutil.which("ffprobe"):
+        matroska_dir = os.path.join(workdir, "matroska-attachment")
+        os.makedirs(os.path.join(matroska_dir, "OneMovie"))
+        source_video = os.path.join(matroska_dir, "OneMovie", "movie.mp4")
+        source_ok = make_video(source_video)
+        check(source_ok, "a source video for the single-MKV embedded cover test")
+        attachment_ok = source_ok and make_video_with_matroska_cover_attachment(source_video, picture)
+        check(attachment_ok, "a single MKV can be created with a Matroska image attachment")
+        if attachment_ok:
+            attachment_session, attachment_hash = seed(matroska_dir, 7814)
+            try:
+                status, added = api_v1("POST", "/api/v1/torrents", {
+                    "link": "magnet:?xt=urn:btih:" + attachment_hash +
+                            "&dn=OneMovie&x.pe=127.0.0.1:7814",
+                    "title": "Single MKV embedded artwork"})
+                check(status == 201, "the single-MKV embedded-art torrent is in the library")
+                headers, body = wait_cover(attachment_hash)
+                check(headers.get("X-P2Play-Cover", "").startswith("embedded:") and
+                      headers.get("X-P2Play-Cover", "").endswith("movie.attached.mkv") and len(body) > 1000,
+                      "the Matroska attachment is extracted as embedded artwork before any frame fallback")
+                first_embedded_poster = body
+                # Exercise the same path as the user's Update metadata action: remove the
+                # automatically extracted poster, then queue a forced server refresh.
+                status, dropped = api_v1("DELETE", "/api/v1/torrents/" + attachment_hash + "/cover")
+                check(status == 200, "the current torrent cover can be cleared before metadata refresh")
+                status, queued = api_v1("POST", "/api/v1/torrents/" + attachment_hash + "/metadata", {})
+                check(status == 202, "Update metadata queues a server-owned refresh for the MKV torrent")
+                if status == 202:
+                    refresh_state = wait_metadata(attachment_hash)
+                    refreshed_headers, refreshed_body = wait_cover(attachment_hash)
+                    check(not refresh_state.get("updating", True) and
+                          refreshed_headers.get("X-P2Play-Cover", "").startswith("embedded:") and
+                          refreshed_headers.get("X-P2Play-Cover", "").endswith("movie.attached.mkv") and
+                          refreshed_body == first_embedded_poster,
+                          "Update metadata restores the same MKV embedded cover instead of replacing it with a frame")
+                status, file_listing = api_v1("GET", "/api/v1/torrents/" + attachment_hash + "/files?wait=15")
+                selected = next((x for x in file_listing.get("files", [])
+                                 if x.get("path", "").endswith("movie.attached.mkv")), None)
+                check(status == 200 and selected is not None and "index" in selected,
+                      "the selected MKV is addressable by its native torrent index")
+                if selected is not None:
+                    file_index = selected["index"]
+                    status, file_media = api_v1("GET", "/api/v1/torrents/" + attachment_hash +
+                                                "/files/" + str(file_index) + "/metadata")
+                    check(status == 200 and file_media.get("cover") is True,
+                          "a selected-file GET probes and caches the MKV attachment on the P2Play server")
+                    status, file_cover_headers, file_cover = poster_bytes(
+                        "/api/v1/torrents/" + attachment_hash + "/files/" + str(file_index) + "/cover")
+                    check(status == 200 and file_cover_headers.get("X-P2Play-Cover", "").startswith("embedded:"),
+                          "the per-file cover endpoint serves the server-extracted MKV attachment")
+            finally:
+                attachment_session.pause() if hasattr(attachment_session, "pause") else None
+                api_v1("DELETE", "/api/v1/torrents/" + attachment_hash)
+    else:
+        print("SKIP the single-MKV embedded-art test: ffmpeg or ffprobe is not here")
 
     # Confirm that the owner can explicitly retain or re-enable the default frame fallback.
     if not has_ffmpeg:
@@ -985,7 +1312,7 @@ if (cases.some(([item, expected]) => isActiveTorrent(item) !== expected)) proces
           "owner Server settings exposes the three live cover-extraction modes with localized guidance")
     check("file-summary-toggle" in app and "file-extra-grid" in app and
           'img.loading="lazy"' in app and
-          '"/files/"+file.id+"/metadata"' in app and
+          '"/files/"+file.index+"/metadata"' in app and
           ".file-row-compact" in css and ".file-extra-actions" in css and
           en.get("Get data") == "Get data" and ru.get("Get data") == "Получить данные" and
           en.get("No embedded cover found.") == "No embedded cover found." and
@@ -1055,8 +1382,8 @@ const hash = "0123456789abcdef0123456789abcdef01234567";
 if (catalogDisplayTitle("Example title [" + hash + "]") !== "Example title") process.exit(1);
 if (catalogDisplayTitle("Example title (" + hash + ")") !== "Example title") process.exit(1);
 if (catalogDisplayTitle(hash) !== "") process.exit(1);
-const sorted = [{id: 10}, {id: 2}, {id: 1}].sort(compareTorrentFilesByIndex);
-if (sorted.map(x => x.id).join(",") !== "1,2,10") process.exit(1);
+const sorted = [{index: 10}, {index: 2}, {index: 1}].sort(compareTorrentFilesByIndex);
+if (sorted.map(x => x.index).join(",") !== "1,2,10") process.exit(1);
 """
         try:
             result = subprocess.run(["node", "-e", behavior_test], capture_output=True,
