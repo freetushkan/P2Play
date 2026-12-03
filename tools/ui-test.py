@@ -409,11 +409,24 @@ def native_library():
     status, own_before = api_v1("GET", "/api/v1/library/torrents", token=user_token)
     check(status == 200 and own_before["total"] == 0,
           "a second user starts with an isolated empty library")
+    status, empty_page = api_v1(
+        "GET", "/api/v1/library/torrents?offset=0&limit=1", token=user_token)
+    status2, empty_categories = api_v1(
+        "GET", "/api/v1/library/categories", token=user_token)
+    check(status == 200 and empty_page["total"] == 0 and not empty_page["items"] and
+          empty_page["offset"] == 0 and empty_page["limit"] == 1 and
+          status2 == 200 and not empty_categories["categories"],
+          "an empty library returns an empty first page and no categories")
     status, shared = api_v1("POST", "/api/v1/torrents", {
         "link": magnet, "title": "Ignored duplicate title", "category": "Ignored"
     }, token=user_token)
     check(status == 201 and shared["torrent"]["hash"] == magnet_hash,
           "the same infohash can be saved by a second user")
+    status, one_item = api_v1(
+        "GET", "/api/v1/library/torrents?offset=0&limit=1", token=user_token)
+    check(status == 200 and one_item["total"] == 1 and len(one_item["items"]) == 1 and
+          one_item["items"][0]["hash"] == magnet_hash,
+          "a library containing one membership returns exactly that item")
     status, same_hash_preview = api_v1("POST", "/api/v1/torrents/preview", {
         "link": magnet, "title": "Transient copy of an existing library torrent"
     })
@@ -438,8 +451,10 @@ def native_library():
     # deterministic and does not create active torrent sessions.
     page_hashes = [format(0x100000 + i, "040x") for i in range(1005)]
     page_cards = [
-        make_torrs_link(infohash, "Native page record %04d" % i,
-                        category="Bulk", size=i + 1)
+        make_torrs_link(
+            infohash,
+            "Native duplicate title" if i in (123, 456) else "Native page record %04d" % i,
+            category="Bulk", size=i + 1)
         for i, infohash in enumerate(page_hashes)
     ]
     uncategorized_hash = "f" * 40
@@ -471,6 +486,17 @@ def native_library():
           "library pagination returns every row once across the 1000-row boundary")
     check(paged_titles == sorted(paged_titles, key=str.casefold),
           "title sorting is applied to the full library before page slicing")
+    duplicate_hashes = [item["hash"] for item in paged_items
+                        if item["title"] == "Native duplicate title"]
+    check(len(duplicate_hashes) == 2 and duplicate_hashes == sorted(duplicate_hashes),
+          "equal titles use an infohash tie-breaker independent of import order")
+    status, title_desc = api_v1(
+        "GET", "/api/v1/library/torrents?sort=title&order=desc&offset=0&limit=1000",
+        token=user_token)
+    desc_titles = [item["title"] for item in title_desc.get("items", [])]
+    check(status == 200 and title_desc["total"] == 1006 and
+          desc_titles == sorted(desc_titles, key=str.casefold, reverse=True),
+          "title sorting supports descending order after full-library sorting")
 
     status, filtered_tail = api_v1(
         "GET", "/api/v1/library/torrents?category=bulk&sort=title&order=asc&offset=1000&limit=1000",
