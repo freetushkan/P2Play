@@ -686,11 +686,26 @@ namespace p2p {
         std::lock_guard<std::mutex> lock(m_mutex);
         uint64_t hash = 1469598103934665603ULL;
         auto mix = [&](unsigned char value) { hash ^= value; hash *= 1099511628211ULL; };
+        auto mixText = [&](const std::string &value) {
+            for (unsigned char ch : value) mix(ch);
+            mix(0xff);
+        };
         for (const auto &entry : m_lists) {
-            for (unsigned char ch : entry.first) mix(ch);
+            mixText(entry.first);
             const uint64_t seq = static_cast<uint64_t>(entry.second.card.seq);
             for (unsigned int i = 0; i < 8; ++i)
                 mix(static_cast<unsigned char>(seq >> (i * 8)));
+
+            // A signed version may be accepted before its selected record shards
+            // finish downloading. Searches during that window can legitimately be
+            // empty; invalidate those cached results as each shard becomes available
+            // or policy selection changes, even though the signed sequence is stable.
+            for (const MeshFile &file : entry.second.files) {
+                if (file.kind != "records") continue;
+                mixText(file.path);
+                mixText(file.sha256);
+                mix(static_cast<unsigned char>((file.selected ? 1 : 0) | (file.present ? 2 : 0)));
+            }
         }
         return hash;
     }
