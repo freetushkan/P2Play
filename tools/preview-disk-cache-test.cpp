@@ -28,8 +28,13 @@ int main() {
     assert(p2p::PreviewDiskCache::store(root, secondHash, 2000, metadata));
     assert(p2p::PreviewDiskCache::touch(root, firstHash, 2000 + 6 * day));
     assert(!p2p::PreviewDiskCache::touch(root, "bad-hash", 2000 + 6 * day));
-    assert(p2p::PreviewDiskCache::cleanup(root, 2000 + 8 * day, 7 * day) == 2);
-    assert(!p2p::PreviewDiskCache::load(root, firstHash, 2000 + 8 * day, 7 * day, loaded));
+    // Cleanup removes only the untouched second entry; the first was touched two days ago.
+    assert(p2p::PreviewDiskCache::cleanup(root, 2000 + 8 * day, 7 * day) == 1);
+    assert(p2p::PreviewDiskCache::load(root, firstHash, 2000 + 8 * day, 7 * day, loaded));
+    assert(!p2p::PreviewDiskCache::load(root, secondHash, 2000 + 8 * day, 7 * day, loaded));
+    // The first entry expires seven idle days after that final read.
+    assert(p2p::PreviewDiskCache::cleanup(root, 2000 + 16 * day, 7 * day) == 1);
+    assert(!p2p::PreviewDiskCache::load(root, firstHash, 2000 + 16 * day, 7 * day, loaded));
 
     assert(rmdir((root + "/preview-cache").c_str()) == 0);
     assert(rmdir(root.c_str()) == 0);
