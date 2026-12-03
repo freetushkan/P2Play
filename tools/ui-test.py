@@ -533,14 +533,28 @@ def native_library():
     check(status == 200 and largest["items"][0]["size"] == 1005 and
           status2 == 200 and smallest["items"][0]["size"] == 0,
           "size sorting supports both directions over the complete library")
-    date_pages = []
-    for order in ("asc", "desc"):
-        date_status, date_page = api_v1(
-            "GET", "/api/v1/library/torrents?sort=date&order=" + order + "&limit=1",
-            token=user_token)
-        date_pages.append(date_status == 200 and date_page["total"] == 1006 and
-                          len(date_page["items"]) == 1)
-    check(all(date_pages), "date sorting accepts ascending and descending order")
+    # Import one membership after the bulk fixture so its addedAt value is later.
+    # This proves ordering, not merely that the two direction parameters are accepted.
+    time.sleep(1.2)
+    newest_date_hash = "e" * 40
+    status, newest_import = api_v1(
+        "POST", "/api/v1/library/import",
+        (make_torrs_link(newest_date_hash, "Newest date-sort fixture") + "\n").encode(),
+        token=user_token, content_type="text/plain; charset=utf-8")
+    check(status == 200 and newest_import["added"] == 1 and
+          newest_import["rejected"] == 0,
+          "date-sort fixture is added after the original 1006-row page fixture")
+    status, date_asc = api_v1(
+        "GET", "/api/v1/library/torrents?sort=date&order=asc&limit=1",
+        token=user_token)
+    status2, date_desc = api_v1(
+        "GET", "/api/v1/library/torrents?sort=date&order=desc&limit=1",
+        token=user_token)
+    check(status == 200 and status2 == 200 and date_asc["total"] == 1007 and
+          date_desc["total"] == 1007 and
+          date_desc["items"][0]["hash"] == newest_date_hash and
+          date_asc["items"][0]["hash"] != newest_date_hash,
+          "date sorting places the newest membership last in ascending and first in descending order")
     status, over_limit = api_v1(
         "GET", "/api/v1/library/torrents?limit=1001", token=user_token)
     status2, bad_sort = api_v1(

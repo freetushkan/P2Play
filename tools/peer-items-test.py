@@ -188,9 +188,11 @@ class Node:
             self.proc.wait(timeout=30)
             self.proc = None
 
-    def call(self, path, body=None, raw=None):
+    def call(self, path, body=None, raw=None, method=None):
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-        req = urllib.request.Request(f"http://127.0.0.1:{self.http}" + path, data=data)
+        request_method = method or ("POST" if body is not None or raw is not None else "GET")
+        req = urllib.request.Request(f"http://127.0.0.1:{self.http}" + path,
+                                     data=data, method=request_method)
         req.add_header("Authorization", "Bearer " + TOKEN)
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
@@ -360,6 +362,11 @@ def main():
         assert c.call(f"/api/v1/lists/{pk}", {"peers": [f"127.0.0.1:{b.bt}"]})[0] == 202
         wait(lambda: any(l["pubkey"] == pk and l["seq"] == 3 and l["net"].get("records_ready") for l in c.lists()), 60)
         print("PASS third node subscribes via directory peer hint after publisher exits")
+
+        status, removed = c.call(f"/api/v1/lists/{pk}", method="DELETE")
+        assert status == 200, f"unsubscribe returned HTTP {status}: {removed!r}"
+        wait(lambda: not any(l["pubkey"] == pk for l in c.lists()), 20)
+        print("PASS subscriber can unsubscribe and the list leaves its local inventory")
         print("PASS signed peer item network tests")
     finally:
         for peer in peers:
