@@ -90,9 +90,8 @@ def main():
     os.makedirs(b)
     proc = None
     try:
-        # A fresh Linux server keeps the traditional in-memory default. A stored
-        # CacheListsInMemory value must override that platform default; the catalog
-        # nodes below set it explicitly to exercise the RAM-backed API path.
+        # Catalog records are disk-backed by default. A stored CacheListsInMemory
+        # choice can still opt into the RAM-backed index for owners who want it.
         defaults = os.path.join(root, "defaults")
         os.makedirs(defaults)
         with open(os.path.join(defaults, "settings.json"), "w", encoding="utf-8") as f:
@@ -100,21 +99,21 @@ def main():
         default_proc = ct.start_daemon(daemon, defaults)
         try:
             status, configured = call("/api/v1/settings")
-            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is True,
-                  "fresh Linux server defaults MediaMesh list cache to RAM")
+            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is False,
+                  "fresh Linux server keeps MediaMesh list records disk-backed by default")
         finally:
             ct.stop_daemon(default_proc)
 
-        # A persisted user choice must override the Linux compile-time default.
+        # A persisted user choice must override the disk-backed default.
         overridden = os.path.join(root, "overridden")
         os.makedirs(overridden)
         with open(os.path.join(overridden, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": False}, f)
+            json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": True}, f)
         override_proc = ct.start_daemon(daemon, overridden)
         try:
             status, configured = call("/api/v1/settings")
-            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is False,
-                  "saved CacheListsInMemory=false overrides the Linux RAM-cache default")
+            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is True,
+                  "saved CacheListsInMemory=true opts into the RAM-backed catalog index")
         finally:
             ct.stop_daemon(override_proc)
 
