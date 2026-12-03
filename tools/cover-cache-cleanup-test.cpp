@@ -57,6 +57,10 @@ int main() {
     writeFile(legacy + ".img.tmp", "partial");
     writeFile(legacy + ".probe.jpg", "scratch");
     writeFile(legacy + ".probe.json.tmp", "scratch");
+    // All parts of this legacy entry are old on disk as well as in metadata.
+    // lastAccess() now uses file mtimes to implement sliding idle TTL on hits.
+    for (const char *suffix : {".json", ".img", ".img.tmp", ".probe.jpg", ".probe.json.tmp"})
+        setMtime(legacy + suffix, 100);
     assert(p2p::CoverCacheCleanup::lastAccess(legacy) == 100);
     assert(p2p::CoverCacheCleanup::removeIfExpired(legacy, now, ttl) == 5);
     assert(!exists(legacy + ".json") && !exists(legacy + ".img") &&
