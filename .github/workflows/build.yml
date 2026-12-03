@@ -88,6 +88,10 @@ jobs:
           /tmp/file-index-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/preview-lease-cache-test.cpp -o /tmp/preview-lease-cache-test
           /tmp/preview-lease-cache-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/catalog-search-cache-test.cpp -o /tmp/catalog-search-cache-test
+          /tmp/catalog-search-cache-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/preview-disk-cache-test.cpp -o /tmp/preview-disk-cache-test
+          /tmp/preview-disk-cache-test
           python3 -I tools/peer-items-test.py build/src/app/p2playd
           python3 -I tools/mediamesh-interop-test.py build/src/app/p2playd
           python3 -I tools/mesh-media-test.py build/src/app/p2playd

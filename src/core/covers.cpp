@@ -32,6 +32,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <utime.h>
 
 #if defined(P2P_USE_LIBAV)
 extern "C" {
@@ -52,7 +53,6 @@ namespace p2p {
 
     using nlohmann::json;
     using Clock = std::chrono::steady_clock;
-    constexpr int64_t kCoverCacheTtl = 30ll * 24 * 60 * 60;
     constexpr int64_t kCoverAccessWriteInterval = 24ll * 60 * 60;
     constexpr int kFileMediaProbeCacheVersion = 3;
     constexpr int kCoverExtractionVersion = 2;
@@ -405,6 +405,9 @@ namespace p2p {
                 if (!metadata.contains("at")) metadata["at"] = now;
                 writeWhole(path, metadata.dump());
             }
+            // Preserve precise idle-TTL semantics without rewriting metadata on every hit.
+            const struct utimbuf times {static_cast<time_t>(now), static_cast<time_t>(now)};
+            utime(path.c_str(), &times);
         }
 
         bool isCoverCacheKey(const std::string &name) {
@@ -637,7 +640,7 @@ namespace p2p {
         if (!CoverPolicy::allowsProviderLookup(libraryOwner, previewOwner)) return false;
         const int64_t systemNow = static_cast<int64_t>(time(nullptr));
         const int64_t now = force ? std::max(systemNow, record.metadataUpdated + 1) : systemNow;
-        constexpr int64_t kMetadataTtl = 30ll * 24 * 60 * 60;
+        const int64_t kMetadataTtl = static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60;
         if (!force && record.metadataUpdated > 0 && now - record.metadataUpdated < kMetadataTtl)
             return true;
 
@@ -743,13 +746,9 @@ namespace p2p {
         if (!stored.is_object() || !stored.value("provider_metadata", json()).is_object()) return false;
 
         const int64_t now = static_cast<int64_t>(time(nullptr));
-        int64_t lastUse = CoverCacheCleanup::timestamp(stored, "last_use");
-        if (lastUse <= 0) lastUse = CoverCacheCleanup::timestamp(stored, "at");
-        if (lastUse <= 0) {
-            struct stat st{};
-            if (stat((base + ".json").c_str(), &st) == 0) lastUse = static_cast<int64_t>(st.st_mtime);
-        }
-        if (CoverPolicy::expired(now, lastUse, kCoverCacheTtl + kCoverAccessWriteInterval)) {
+        const int64_t lastUse = CoverCacheCleanup::lastAccess(base);
+        const int64_t cacheTtl = static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60;
+        if (CoverPolicy::expired(now, lastUse, cacheTtl)) {
             stored.erase("provider_metadata");
             if (fileExists(base + ".img")) writeWhole(base + ".json", stored.dump());
             else std::remove((base + ".json").c_str());
@@ -828,6 +827,14 @@ namespace p2p {
         const std::string key = lower(hash) + "-f" + std::to_string(fileIndex);
         std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
         const std::string base = coverPath(m_store.dir(), key);
+        const int64_t now = static_cast<int64_t>(time(nullptr));
+        const int64_t cacheTtl = static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60;
+        if (CoverPolicy::expired(now, CoverCacheCleanup::lastAccess(base), cacheTtl)) {
+            std::remove((base + ".img").c_str());
+            std::remove((base + ".json").c_str());
+            std::remove((base + ".none").c_str());
+            return false;
+        }
         std::string text;
         if (!readWhole(base + ".json", text)) return false;
         const json metadata = json::parse(text, nullptr, false);
@@ -1426,7 +1433,7 @@ namespace p2p {
             // turning poster views into repeated flash writes. Keep the same grace
             // period while the extracted helper handles old metadata and mtime fallback.
             removed += CoverCacheCleanup::removeIfExpired(
-                base, now, kCoverCacheTtl + kCoverAccessWriteInterval);
+                base, now, static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60);
         }
         if (removed > 0) log("[Cover] cache cleanup: %d stale files removed", removed);
     }

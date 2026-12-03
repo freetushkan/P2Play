@@ -24,6 +24,7 @@
 #include <sstream>
 
 #include "provider_metadata.hpp"
+#include "catalog_search_cache.hpp"
 #include "core_torrent.hpp"
 
 namespace p2p {
@@ -254,11 +255,42 @@ namespace p2p {
                     listFilter.insert(std::move(listKey));
                 }
 
-                json results = json::array();
-                if (requestedLists.empty() || !listFilter.empty()) {
-                    for (const MeshRecord &r : m_mesh.search(req.param("q"), req.param("tag"),
-                                                              static_cast<size_t>(limit), listFilter)) {
-                        results.push_back(r.json());
+                json cacheLists = json::array();
+                for (const auto &key : listFilter) cacheLists.push_back(key);
+                const std::string cacheKey = json{
+                    {"query", req.param("q")}, {"tag", req.param("tag")},
+                    // Keep the caller's original selection distinct from the resolved
+                    // filter: an invalid non-empty selection must never share the
+                    // all-lists cache entry just because it resolves to an empty set.
+                    {"requested_lists", requestedLists}, {"lists", cacheLists},
+                    {"limit", limit}, {"revision", m_mesh.searchRevision()}
+                }.dump();
+                const std::string cacheDirectory = m_store.dir() + "/catalog-search";
+                const int64_t now = static_cast<int64_t>(std::time(nullptr));
+                const int64_t ttl = static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60;
+                json results;
+                const bool cacheHit = CatalogSearchCache::load(cacheDirectory, cacheKey, now, ttl, results);
+                if (!cacheHit) {
+                    results = json::array();
+                    if (requestedLists.empty() || !listFilter.empty()) {
+                        for (const MeshRecord &r : m_mesh.search(req.param("q"), req.param("tag"),
+                                                                  static_cast<size_t>(limit), listFilter)) {
+                            results.push_back(r.json());
+                        }
+                    }
+                    CatalogSearchCache::store(cacheDirectory, cacheKey, now, results);
+                }
+                // Expiry sweep runs at most once per hour; hits only touch file mtimes and
+                // never create an in-memory cache of search results.
+                static std::mutex cleanupMutex;
+                static std::chrono::steady_clock::time_point lastCleanup;
+                {
+                    std::lock_guard<std::mutex> lock(cleanupMutex);
+                    const auto steadyNow = std::chrono::steady_clock::now();
+                    if (lastCleanup.time_since_epoch().count() == 0 ||
+                        steadyNow - lastCleanup >= std::chrono::hours(1)) {
+                        lastCleanup = steadyNow;
+                        CatalogSearchCache::cleanup(cacheDirectory, now, ttl);
                     }
                 }
                 res.json(200, json{{"results", results}}.dump());

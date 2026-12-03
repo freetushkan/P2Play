@@ -31,6 +31,7 @@
 
 #include "core_torrent.hpp"
 #include "preview_lease_cache.hpp"
+#include "preview_disk_cache.hpp"
 #include "torrs.hpp"
 #include "hybrid_disk.hpp"
 
@@ -578,6 +579,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         if (s.contains("CacheSize") && s["CacheSize"].is_number()) {
             m_settings.cacheSize = std::max<int64_t>(16LL << 20, s["CacheSize"].get<int64_t>());
         }
+        i("CacheTtlDays", m_settings.cacheTtlDays);
         i("ReaderReadAHead", m_settings.readAhead);
         i("PreloadCache", m_settings.preloadCache);
         b("UseDisk", m_settings.useDisk);
@@ -615,6 +617,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         m_settings.readAhead = std::min(100, std::max(5, m_settings.readAhead));
         m_settings.preloadCache = std::min(100, std::max(0, m_settings.preloadCache));
         m_settings.disconnectTimeout = std::max(5, m_settings.disconnectTimeout);
+        m_settings.cacheTtlDays = std::min(3650, std::max(1, m_settings.cacheTtlDays));
         m_settings.connectionsLimit = std::max(5, m_settings.connectionsLimit);
     }
 
@@ -686,6 +689,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // P2Play's BTSets; the stored ones on top of the defaults
         json s = {
                 {"CacheSize", m_settings.cacheSize},
+                {"CacheTtlDays", m_settings.cacheTtlDays},
                 {"ReaderReadAHead", m_settings.readAhead},
                 {"PreloadCache", m_settings.preloadCache},
                 {"UseDisk", m_settings.useDisk},
@@ -723,7 +727,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         };
         // the ones the core uses come from m_settings (checked values), the others as stored
         static const std::set<std::string> used = {
-                "CacheSize", "ReaderReadAHead", "PreloadCache", "UseDisk", "TorrentsSavePath",
+                "CacheSize", "CacheTtlDays", "ReaderReadAHead", "PreloadCache", "UseDisk", "TorrentsSavePath",
                 "DiskCacheEnabled", "DiskCacheSize", "CacheListsInMemory",
                 "CoverFiles", "CoverEmbedded", "CoverProbe", "CoverMode",
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
@@ -886,16 +890,20 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
     bool Core::owns(const TorrentPtr &t, const std::string &user) {
         if (!t) return false;
-        bool owned = false, orphaned = false;
+        bool owned = false, orphaned = false, previewOwned = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             const auto now = Clock::now();
             PreviewLeaseCache::expire(t->previewUsers, now);
-            const bool previewOwned = PreviewLeaseCache::touch(t->previewUsers, user, now);
+            previewOwned = PreviewLeaseCache::touch(t->previewUsers, user, now);
             owned = t->rec.users.count(user) > 0 || previewOwned;
             if (owned) t->lastUse = now;
             orphaned = !owned && t->rec.users.empty() && t->previewUsers.empty() && t->temporaryRefs == 0;
         }
+        // Every authorized preview access refreshes both the short in-memory ownership
+        // lease and the disk metadata mtime, so background TTL cleanup cannot race usage.
+        if (previewOwned)
+            PreviewDiskCache::touch(m_store.dir(), t->rec.hash, static_cast<int64_t>(time(nullptr)));
         if (orphaned) remove(t);
         return owned;
     }
@@ -1155,21 +1163,32 @@ return "P2Play/" P2P_NATIVE_VERSION;
         lt::error_code ec;
         std::string resume;
         std::string meta = m_store.metadataPath(t->rec.hash);
-        if (readFile(m_store.resumePath(t->rec.hash), resume)) {
-            atp = lt::read_resume_data({resume.data(), static_cast<std::ptrdiff_t>(resume.size())}, ec);
-            if (ec || !atp.ti) {
-                atp = lt::add_torrent_params();
-            } else {
-                // nothing kept in memory between runs; the windows decide what is downloaded
-                if (m_cache && !m_settings.diskCacheEnabled && !m_settings.useDisk) {
-                    atp.have_pieces.clear();
-                    atp.verified_pieces.clear();
-                    atp.unfinished_pieces.clear();
-                }
-                atp.piece_priorities.clear();
-                atp.file_priorities.assign(static_cast<size_t>(atp.ti->num_files()), lt::dont_download);
+        bool libraryOwned = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            libraryOwned = t->saved;
+        }
+        auto useResume = [&](const std::string &bytes) {
+            lt::error_code resumeError;
+            lt::add_torrent_params cached = lt::read_resume_data(
+                {bytes.data(), static_cast<std::ptrdiff_t>(bytes.size())}, resumeError);
+            if (resumeError || !cached.ti) return false;
+            atp = std::move(cached);
+            // nothing kept in memory between runs; the windows decide what is downloaded
+            if (m_cache && !m_settings.diskCacheEnabled && !m_settings.useDisk) {
+                atp.have_pieces.clear();
+                atp.verified_pieces.clear();
+                atp.unfinished_pieces.clear();
             }
-            ec.clear();
+            atp.piece_priorities.clear();
+            atp.file_priorities.assign(static_cast<size_t>(atp.ti->num_files()), lt::dont_download);
+            return true;
+        };
+        bool haveResume = readFile(m_store.resumePath(t->rec.hash), resume) && useResume(resume);
+        if (!haveResume && !libraryOwned &&
+            PreviewDiskCache::load(m_store.dir(), t->rec.hash, static_cast<int64_t>(time(nullptr)),
+                                   static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60, resume)) {
+            haveResume = useResume(resume);
         }
         if (!atp.ti && fileExists(meta)) {
             auto ti = std::make_shared<lt::torrent_info>(meta, ec);
@@ -1264,7 +1283,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // nothing is downloaded but the readers' windows
         h.prioritize_files(std::vector<lt::download_priority_t>(static_cast<size_t>(fs.num_files()), lt::dont_download));
 
-        bool saved;
+        bool saved, cachePreview;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             t->rec.files = files;
@@ -1279,10 +1298,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
             t->cacheKey = h.info_hashes().get_best();
             t->gotInfo = true;
             saved = t->saved;
+            cachePreview = !saved && ( !t->previewUsers.empty() || t->temporaryRefs > 0);
         }
         if (saved) {
-            // Only library torrents need a resume file. Preview/cover-worker activations
-            // are volatile and are cleaned up on close; do not write flash for them.
             h.save_resume_data(lt::torrent_handle::save_info_dict);
             save(t);
             bool needsCover = false;
@@ -1291,6 +1309,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 needsCover = t->saved && t->rec.poster.empty();
             }
             if (needsCover) coverRequest(t->rec.hash);
+        } else if (cachePreview) {
+            // Keep only the compact torrent info/resume blob on disk. The transient
+            // Torrent object and its libtorrent handle can still be closed after idle TTL.
+            h.save_resume_data(lt::torrent_handle::save_info_dict);
         }
         log("[Torrent:%s] metadata: %s, %d files, %.1f MB", t->rec.hash.c_str(), ti->name().c_str(),
             static_cast<int>(files.size()), static_cast<double>(size) / 1048576.0);
@@ -1546,13 +1568,29 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 } else if (auto *sr = lt::alert_cast<lt::save_resume_data_alert>(a)) {
                     std::string hash = hexOf(sr->params.info_hashes);
                     std::vector<char> buf = lt::write_resume_data_buf(sr->params);
-                    std::string path = m_store.resumePath(hash), tmp = path + ".tmp";
-                    if (FILE *f = std::fopen(tmp.c_str(), "wb")) {
-                        bool ok = std::fwrite(buf.data(), 1, buf.size(), f) == buf.size();
-                        ok = std::fclose(f) == 0 && ok;
-                        if (ok && std::rename(tmp.c_str(), path.c_str()) != 0) {
-                            std::remove(path.c_str());
-                            std::rename(tmp.c_str(), path.c_str());
+                    bool libraryOwned = false, transientTorrent = false;
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        const auto found = m_torrents.find(hash);
+                        if (found != m_torrents.end()) {
+                            libraryOwned = found->second->saved;
+                            transientTorrent = !libraryOwned;
+                        }
+                    }
+                    const std::string bytes(buf.begin(), buf.end());
+                    if (transientTorrent) {
+                        // A late save alert from a preview must never populate the
+                        // permanent library resume namespace, even after its lease expires.
+                        PreviewDiskCache::store(m_store.dir(), hash, static_cast<int64_t>(time(nullptr)), bytes);
+                    } else if (libraryOwned) {
+                        const std::string path = m_store.resumePath(hash), tmp = path + ".tmp";
+                        if (FILE *f = std::fopen(tmp.c_str(), "wb")) {
+                            bool ok = std::fwrite(buf.data(), 1, buf.size(), f) == buf.size();
+                            ok = std::fclose(f) == 0 && ok;
+                            if (ok && std::rename(tmp.c_str(), path.c_str()) != 0) {
+                                std::remove(path.c_str());
+                                std::rename(tmp.c_str(), path.c_str());
+                            }
                         }
                     }
                     {
@@ -1610,6 +1648,13 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
             expirePreviewLeases();
+            static auto nextPreviewCacheCleanup = Clock::now();
+            const auto steadyNow = Clock::now();
+            if (steadyNow >= nextPreviewCacheCleanup) {
+                PreviewDiskCache::cleanup(m_store.dir(), static_cast<int64_t>(time(nullptr)),
+                                          static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60);
+                nextPreviewCacheCleanup = steadyNow + std::chrono::hours(1);
+            }
             std::vector<TorrentPtr> idle;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);

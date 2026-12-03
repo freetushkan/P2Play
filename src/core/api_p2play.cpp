@@ -563,7 +563,7 @@ namespace p2p {
                 "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP"
             };
             static const std::set<std::string> integerKeys = {
-                "CacheSize", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
+                "CacheSize", "CacheTtlDays", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
                 "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit", "PeersListenPort"
             };
             static const std::set<std::string> stringKeys = {"TorrentsSavePath", "P2PDhtBootstrap", "CoverMode"};
@@ -580,6 +580,7 @@ namespace p2p {
                     const int64_t value = it.value().get<int64_t>();
                     int64_t minimum = 0, maximum = 1000000000;
                     if (key == "CacheSize") { minimum = 16LL * 1024 * 1024; maximum = 8LL * 1024 * 1024 * 1024; }
+                    else if (key == "CacheTtlDays") { minimum = 1; maximum = 3650; }
                     else if (key == "DiskCacheSize") { minimum = 256LL * 1024 * 1024; maximum = 2LL * 1024 * 1024 * 1024 * 1024; }
                     else if (key == "ReaderReadAHead") { minimum = 5; maximum = 100; }
                     else if (key == "PreloadCache") { minimum = 0; maximum = 100; }

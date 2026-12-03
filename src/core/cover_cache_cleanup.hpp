@@ -33,12 +33,9 @@ namespace p2p::CoverCacheCleanup {
                                    std::istreambuf_iterator<char>());
             const json metadata = json::parse(text, nullptr, false);
             if (!metadata.is_object()) continue;
-            int64_t candidate = timestamp(metadata, "last_use");
-            if (candidate <= 0) candidate = timestamp(metadata, "at");
-            last = std::max(last, candidate);
+            last = std::max(last, timestamp(metadata, "last_use"));
+            last = std::max(last, timestamp(metadata, "at"));
         }
-        if (last > 0) return last;
-
         struct stat st{};
         for (const char *suffix : {".img", ".img.tmp", ".none", ".none.tmp",
                                    ".json", ".json.tmp", ".probe.jpg", ".probe.json",

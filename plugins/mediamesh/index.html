@@ -230,6 +230,11 @@
           <label id="disk-cache-size-control" class="wide cache-size-control" hidden>Maximum disk cache size (GiB)<input id="setting-disk-cache-size" type="range" min="1" max="2048" step="1"><output id="setting-disk-cache-size-value"></output></label>
         </fieldset>
         <fieldset class="wide">
+          <legend>Metadata cache</legend>
+          <label class="wide">Metadata and catalog search cache TTL (days)<input id="setting-cache-ttl" type="number" min="1" max="3650" step="1" required></label>
+          <p class="hint wide">Disk-backed preview torrent metadata, file/provider metadata, posters and catalog searches expire after this many idle days. Streaming piece cache remains size-limited.</p>
+        </fieldset>
+        <fieldset class="wide">
           <legend>Catalog</legend>
           <label class="checkbox"><input id="setting-cache-lists" type="checkbox">Keep catalog index in memory</label>
           <label class="checkbox"><input id="setting-no-mesh" type="checkbox">Disable public MediaMesh directory (restart required)</label>

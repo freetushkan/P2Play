@@ -682,6 +682,19 @@ namespace p2p {
         }
     }
 
+    uint64_t Mesh::searchRevision() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        uint64_t hash = 1469598103934665603ULL;
+        auto mix = [&](unsigned char value) { hash ^= value; hash *= 1099511628211ULL; };
+        for (const auto &entry : m_lists) {
+            for (unsigned char ch : entry.first) mix(ch);
+            const uint64_t seq = static_cast<uint64_t>(entry.second.card.seq);
+            for (unsigned int i = 0; i < 8; ++i)
+                mix(static_cast<unsigned char>(seq >> (i * 8)));
+        }
+        return hash;
+    }
+
     std::vector<MeshList> Mesh::lists() const {
         std::lock_guard<std::mutex> lock(m_mutex);
         std::vector<MeshList> out;

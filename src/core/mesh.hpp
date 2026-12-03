@@ -92,6 +92,9 @@ namespace p2p {
         std::vector<MeshList> lists() const;
         bool list(const std::string &pubkey, MeshList &out) const;
         std::vector<std::string> tags() const;
+        // Stable fingerprint of held list versions; it invalidates persistent search results
+        // when any signed catalog manifest changes, including across server restarts.
+        uint64_t searchRevision() const;
         std::vector<MeshRecord> search(const std::string &query, const std::string &tag, size_t limit,
                                         const std::set<std::string> &lists = {}) const;
         bool record(const std::string &ih, MeshRecord &out) const;

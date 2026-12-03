@@ -1,8 +1,8 @@
 #pragma once
 
 #ifndef P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY
-// Keep direct/non-CMake integrations compatible with the traditional Linux default.
-#define P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY 1
+// Direct/non-CMake integrations also keep catalog records disk-backed by default.
+#define P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY 0
 #endif
 
 // The P2Play core: libtorrent session, library, streaming, native REST API and users.
@@ -53,6 +53,7 @@ namespace p2p {
     // P2Play's settings (BTSets) the core uses; the others are kept and given back
     struct Settings {
         int64_t cacheSize = 128LL * 1024 * 1024;
+        int cacheTtlDays = 7;           // idle TTL for disk-backed metadata and catalog search caches
         int readAhead = 95;          // % of the cache for the readers' windows (at most half of it)
         int preloadCache = 50;       // % of the cache preloaded
         bool useDisk = false;        // whole pieces on disk (restart)
