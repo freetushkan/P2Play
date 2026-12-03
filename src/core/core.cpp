@@ -30,6 +30,7 @@
 #include <libtorrent/write_resume_data.hpp>
 
 #include "core_torrent.hpp"
+#include "preview_lease_cache.hpp"
 #include "torrs.hpp"
 #include "hybrid_disk.hpp"
 
@@ -875,10 +876,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             std::lock_guard<std::mutex> lock(m_mutex);
             for (const auto &entry : m_torrents) {
                 const TorrentPtr &torrent = entry.second;
-                for (auto it = torrent->previewUsers.begin(); it != torrent->previewUsers.end();) {
-                    if (it->second <= now) it = torrent->previewUsers.erase(it);
-                    else ++it;
-                }
+                PreviewLeaseCache::expire(torrent->previewUsers, now);
                 if (!torrent->saved && torrent->rec.users.empty() && torrent->previewUsers.empty() &&
                     torrent->temporaryRefs == 0) expired.push_back(torrent);
             }
@@ -892,11 +890,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             const auto now = Clock::now();
-            for (auto it = t->previewUsers.begin(); it != t->previewUsers.end();) {
-                if (it->second <= now) it = t->previewUsers.erase(it);
-                else ++it;
-            }
-            owned = t->rec.users.count(user) > 0 || t->previewUsers.count(user) > 0;
+            PreviewLeaseCache::expire(t->previewUsers, now);
+            const bool previewOwned = PreviewLeaseCache::touch(t->previewUsers, user, now);
+            owned = t->rec.users.count(user) > 0 || previewOwned;
+            if (owned) t->lastUse = now;
             orphaned = !owned && t->rec.users.empty() && t->previewUsers.empty() && t->temporaryRefs == 0;
         }
         if (orphaned) remove(t);

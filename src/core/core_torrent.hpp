@@ -3,6 +3,7 @@
 // Core::Torrent, shared by core.cpp, stream.cpp and api.cpp. Fields under Core::m_mutex.
 
 #include "core.hpp"
+#include "preview_lease_cache.hpp"
 
 namespace p2p {
 

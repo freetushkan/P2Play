@@ -1,5 +1,6 @@
 // P2Play's native, versioned library API.
 #include "core_torrent.hpp"
+#include "preview_lease_cache.hpp"
 #include "torrent_tags.hpp"
 #include "mesh_identifier_tag.hpp"
 #include "provider_metadata.hpp"
@@ -314,8 +315,9 @@ namespace p2p {
                     if (!previewTags.empty()) tagsMerged = TorrentTags::merge(torrent->rec.tags, previewTags, &error);
                 }
                 if (tagsMerged) {
-                    torrent->previewUsers[user.id] = std::chrono::steady_clock::now() + std::chrono::minutes(2);
-                    torrent->lastUse = std::chrono::steady_clock::now();
+                    const auto now = std::chrono::steady_clock::now();
+                    PreviewLeaseCache::grant(torrent->previewUsers, user.id, now);
+                    torrent->lastUse = now;
                     // Provider lookups are useful in every mode when a supported ID is
                     // present. Content extraction for a preview still requires "all".
                     queueCover = !torrent->rec.users.empty() || hasSupportedProviderId ||

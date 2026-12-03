@@ -86,6 +86,8 @@ jobs:
           /tmp/torrent-tags-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/file-index-test.cpp -o /tmp/file-index-test
           /tmp/file-index-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/preview-lease-cache-test.cpp -o /tmp/preview-lease-cache-test
+          /tmp/preview-lease-cache-test
           python3 -I tools/peer-items-test.py build/src/app/p2playd
           python3 -I tools/mediamesh-interop-test.py build/src/app/p2playd
           python3 -I tools/mesh-media-test.py build/src/app/p2playd
