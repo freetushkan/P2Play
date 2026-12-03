@@ -29,9 +29,13 @@ The existing API contract, rather than a Filer-specific virtual path, is the bou
 - [ ] Cover subscribed-list inventory, discovery, status, subscription, unsubscription and policy read/update, including permission failures for a non-admin user.
 - [ ] Verify owner/account isolation: a client sees only the authenticated user's library while public catalog/list data remains governed by its existing visibility rules.
 - [ ] Keep list-policy budgets and shard selection persistent and compatible with the current Web-UI; do not silently reset them when a client merely opens Manage lists.
-- [ ] Retain API pagination and response fields for existing pPlay and Web-UI callers.
+- [ ] Keep the in-tree MediaMesh Web-UI working; when a deliberate API change affects it, update its caller in the same development line. Do not retain obsolete routes or response fields solely for interim native pPlay builds or forks.
 
-## Non-goals and compatibility
+## Pre-release contract policy
+
+The native API surface used by the pPlay integration has not shipped in a pPlay release. It is a pre-release implementation contract, not a compatibility promise to interim builds or external forks. API routes, parameters and response shapes may be simplified or reshaped when that reduces complexity; there is no need to preserve legacy variants solely for unreleased clients. Keep the in-tree MediaMesh Web-UI working by updating its caller in the same change if an API adjustment affects it. Filer service paths and `watch_later` state are client-side details and do not require server-side compatibility or migration.
+
+## Non-goals
 
 - No dialog or Filer implementation in P2Play.
 - No local media probing in pPlay. Media metadata and artwork for P2Play files remain server-owned.
@@ -41,4 +45,4 @@ The existing API contract, rather than a Filer-specific virtual path, is the bou
 
 ## Acceptance
 
-The companion work is complete when the API regression suite proves the behaviours above and the pPlay client can use the existing native endpoints for library pagination, search, categories, list selection and list management without adding filesystem-like service directories or server-side UI state.
+The companion work is complete when the API regression suite proves the behaviours above and the pPlay client can use the native endpoints for library pagination, search, categories, list selection and list management without adding filesystem-like service directories or server-side UI state. The in-tree MediaMesh Web-UI remains functional; no compatibility guarantee is made for unreleased native pPlay builds or forks.
