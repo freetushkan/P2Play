@@ -427,8 +427,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             log("[Core] invalid or unreadable settings; refusing network startup");
             return false;
         }
-        m_mesh.load(m_store.dir(), [this](const std::string &line) { log("%s", line.c_str()); },
-                    m_settings.cacheListsInMemory);
+        m_mesh.load(m_store.dir(), [this](const std::string &line) { log("%s", line.c_str()); });
         m_auth.load(m_store.dir());
         if (!m_config.ownerPassword.empty()) {
             const std::string authError = m_auth.setOwnerPassword(m_config.ownerPassword);
@@ -571,6 +570,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
     void Core::loadSettings() {
         json s = m_store.settings();
+        // Retire the old setting from installations that stored it. Its presence
+        // must never enable a full in-memory catalog index.
+        if (s.is_object() && s.erase("CacheListsInMemory") != 0) m_store.setSettings(s);
         auto i = [&](const char *k, int &v) { if (s.contains(k) && s[k].is_number()) v = s[k].get<int>(); };
         auto b = [&](const char *k, bool &v) { if (s.contains(k) && s[k].is_boolean()) v = s[k].get<bool>(); };
         if (s.contains("CacheSize") && s["CacheSize"].is_number()) {
@@ -581,7 +583,6 @@ return "P2Play/" P2P_NATIVE_VERSION;
         i("PreloadCache", m_settings.preloadCache);
         b("UseDisk", m_settings.useDisk);
         b("DiskCacheEnabled", m_settings.diskCacheEnabled);
-        b("CacheListsInMemory", m_settings.cacheListsInMemory);
         b("CoverFiles", m_settings.coverFiles);
         b("CoverEmbedded", m_settings.coverEmbedded);
         b("CoverProbe", m_settings.coverProbe);
@@ -621,7 +622,6 @@ return "P2Play/" P2P_NATIVE_VERSION;
     void Core::applySettings() {
         if (m_cache) m_cache->setCapacity(m_settings.cacheSize);
         m_diskTorrents->store(m_settings.diskCacheEnabled && !m_settings.useDisk);
-        m_mesh.setRecordCache(m_settings.cacheListsInMemory);
         if (m_settings.diskCacheEnabled && !m_settings.useDisk) {
             std::set<std::string> active;
             {
@@ -692,7 +692,6 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 {"UseDisk", m_settings.useDisk},
                 {"DiskCacheEnabled", m_settings.diskCacheEnabled},
                 {"DiskCacheSize", m_settings.diskCacheSize},
-                {"CacheListsInMemory", m_settings.cacheListsInMemory},
                 {"CoverFiles", m_settings.coverFiles},
                 {"CoverEmbedded", m_settings.coverEmbedded},
                 {"CoverProbe", m_settings.coverProbe},
@@ -725,7 +724,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // the ones the core uses come from m_settings (checked values), the others as stored
         static const std::set<std::string> used = {
                 "CacheSize", "CacheTtlDays", "ReaderReadAHead", "PreloadCache", "UseDisk", "TorrentsSavePath",
-                "DiskCacheEnabled", "DiskCacheSize", "CacheListsInMemory",
+                "DiskCacheEnabled", "DiskCacheSize",
                 "CoverFiles", "CoverEmbedded", "CoverProbe", "CoverMode",
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
                 "DisableUpload", "DisableTCP", "DisableUTP", "DisableDHT", "DisableMeshDirectory",
