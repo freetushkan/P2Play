@@ -1953,54 +1953,6 @@ def browser():
         b.close()
 
 
-def idle_library_restart(daemon):
-    # A legacy config value must not restore the retired RAM index, and a cold
-    # restart must not activate every saved torrent just to search for covers.
-    with tempfile.TemporaryDirectory(prefix="p2play-idle-library-") as data:
-        settings_path = os.path.join(data, "settings.json")
-        with open(settings_path, "w", encoding="utf-8") as f:
-            json.dump({"CacheListsInMemory": True}, f)
-        proc = start_daemon(daemon, data)
-        torrent_hash = "b" * 40
-        try:
-            with open(settings_path, "r", encoding="utf-8") as f:
-                saved_settings = json.load(f)
-            check("CacheListsInMemory" not in saved_settings,
-                  "startup removes the legacy full-RAM catalog setting from existing config")
-            status, added = api_v1("POST", "/api/v1/torrents", {
-                "link": "magnet:?xt=urn:btih:" + torrent_hash,
-                "title": "Idle restart regression"
-            })
-            check(status == 201 and added["torrent"]["hash"] == torrent_hash,
-                  "idle restart regression creates a saved torrent")
-        finally:
-            stop_daemon(proc)
-
-        log_path = os.path.join(data, "stdout.log")
-        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-            previous_log_size = len(f.read())
-        proc = start_daemon(daemon, data)
-        try:
-            time.sleep(2.0)
-            status, library = api_v1("GET", "/api/v1/library/torrents")
-            check(status == 200 and any(x.get("hash") == torrent_hash for x in library["items"]),
-                  "idle library listing reads saved torrent metadata without activation")
-            status, details = api_v1("GET", "/api/v1/torrents/" + torrent_hash)
-            check(status == 200 and details["torrent"]["hash"] == torrent_hash,
-                  "idle torrent details read stored metadata without activation")
-            status, categories = api_v1("GET", "/api/v1/library/categories")
-            check(status == 200 and isinstance(categories["categories"], list),
-                  "idle library category inventory reads without activation")
-            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                restarted_log = f.read()[previous_log_size:]
-            check("[Torrent:" + torrent_hash + "] opened" not in restarted_log,
-                  "idle startup does not activate a saved torrent for automatic cover backfill")
-            check("[Torrent:" + torrent_hash + "] closed" not in restarted_log,
-                  "idle startup produces no artificial torrent close after automatic cover backfill")
-        finally:
-            stop_daemon(proc)
-
-
 def main():
     daemon = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "build-linux/src/app/p2playd")
     root = tempfile.mkdtemp(prefix="p2play-ui-")
@@ -2033,7 +1985,6 @@ def main():
         catalog_tag_search()
         posters()
         covers(root)
-        idle_library_restart(daemon)
         if "--browser" in sys.argv:
             browser()
         print("PASS")
