@@ -250,8 +250,9 @@ def native_library():
     info = (b"d6:lengthi1e4:name7:one.bin" +
             b"12:piece lengthi16384e6:pieces20:" + piece + b"e")
     torrent_file = b"d4:info" + info + b"e"
-    body, content_type = multipart({"title": "Uploaded", "category": "Files"},
-                                   "uploaded.torrent", torrent_file)
+    # A non-empty poster marker disables automatic cover extraction for this tiny fixture.
+    body, content_type = multipart({"title": "Uploaded", "category": "Files",
+                                    "poster": "fixture-poster"}, "uploaded.torrent", torrent_file)
     status, uploaded = api_v1("POST", "/api/v1/torrents", body, content_type=content_type)
     file_hash = uploaded["torrent"]["hash"] if uploaded and uploaded.get("torrent") else ""
     check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["category"] == "Files",
@@ -282,6 +283,41 @@ def native_library():
     status, detail = api_v1("GET", "/api/v1/torrents/" + file_hash)
     check(status == 200 and "file_stats" in detail["details"],
           "native detailed torrent route exposes file metadata and per-user playback state")
+    # Read-only library/file metadata endpoints must not reactivate an idle torrent.
+    status, settings_before_idle = api_v1("GET", "/api/v1/settings")
+    original_disconnect_timeout = settings_before_idle["settings"]["TorrentDisconnectTimeout"]
+    status, shortened_idle = api_v1("PUT", "/api/v1/settings",
+                                    {"settings": {"TorrentDisconnectTimeout": 5}})
+    check(status == 200 and shortened_idle["settings"]["TorrentDisconnectTimeout"] == 5,
+          "idle lifecycle regression temporarily shortens the disconnect timeout")
+    inactive = False
+    for _ in range(24):
+        status, cache_state = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+        if status == 200 and not cache_state["active"]:
+            inactive = True
+            break
+        time.sleep(0.5)
+    check(inactive, "uploaded test torrent reaches idle state before read-only metadata requests")
+    status, idle_files = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files")
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 200 and len(idle_files.get("files", [])) == 1 and
+          status2 == 200 and not idle_cache["active"],
+          "reading a cached file list does not reactivate an idle torrent")
+    status, idle_share = api_v1("POST", "/api/v1/torrents/" + file_hash + "/files/0/share", {})
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 200 and idle_share.get("file") == "one.bin" and
+          status2 == 200 and not idle_cache["active"],
+          "creating a share URL from cached file metadata does not reactivate an idle torrent")
+    status, idle_cover = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/0/cover")
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 404 and status2 == 200 and not idle_cache["active"],
+          "a missing cached file cover does not wake a torrent just to return 404")
+    status, wake = api_v1("POST", "/api/v1/torrents/" + file_hash + "/wake", {})
+    check(status == 200 and wake.get("status") == "active",
+          "the explicit wake route still activates a torrent when requested")
+    status, restored_idle = api_v1("PUT", "/api/v1/settings",
+                                   {"settings": {"TorrentDisconnectTimeout": original_disconnect_timeout}})
+    check(status == 200, "idle lifecycle regression restores the original disconnect timeout")
     status, file_list = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files");
     status, file_share = api_v1("POST", "/api/v1/torrents/" + file_hash + "/files/0/share", {})
     check(status == 200 and "/files/0/stream?token=" in file_share["url"] and file_share["file"],
