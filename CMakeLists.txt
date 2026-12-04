@@ -36,13 +36,14 @@ if (PLATFORM_SWITCH OR PLATFORM_PS4)
 endif ()
 if (PLATFORM_SWITCH)
     include_directories(BEFORE SYSTEM ${CMAKE_CURRENT_SOURCE_DIR}/compat/switch)
-    # libnx threads may not have a usable TPIDR_EL0 for Boost.Asio's compiler TLS
-    # pointer. Use pthread-specific storage instead; the Switch runtime provides
-    # pthread_key_create/getspecific/setspecific.
+    # libnx threads do not provide a usable compiler TLS pointer (TPIDR_EL0).
+    # Keep Asio on pthread-specific storage and make libtorrent use its
+    # mutex-protected process-wide RNG instead of C++ thread_local state.
     add_compile_definitions(
         BOOST_ASIO_DISABLE_LOCAL_SOCKETS
         BOOST_ASIO_USE_NULL_SIGNAL_BLOCKER
         BOOST_ASIO_DISABLE_THREAD_KEYWORD_EXTENSION
+        BOOST_NO_CXX11_THREAD_LOCAL
     )
 elseif (PLATFORM_PS4)
     add_compile_definitions(BOOST_ASIO_DISABLE_KQUEUE)
