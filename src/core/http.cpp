@@ -5,7 +5,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
+#include <exception>
+#include <system_error>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -184,9 +187,11 @@ namespace p2p {
         stop();
     }
 
-    bool HttpServer::start(uint16_t port, Handler handler, bool loopbackOnly, BodyLimit bodyLimit) {
+    bool HttpServer::start(uint16_t port, Handler handler, bool loopbackOnly,
+                           BodyLimit bodyLimit, ErrorHandler errorHandler) {
         m_handler = std::move(handler);
         m_bodyLimit = std::move(bodyLimit);
+        m_errorHandler = std::move(errorHandler);
         m_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (m_fd < 0) {
             return false;
@@ -246,96 +251,158 @@ namespace p2p {
         }
         m_handler = {};
         m_bodyLimit = {};
+        m_errorHandler = {};
         m_port = 0;
     }
 
+    void HttpServer::reportException(const char *where, const std::exception &error) noexcept {
+        if (!m_errorHandler) return;
+        try {
+            char line[1024];
+            const auto *systemError = dynamic_cast<const std::system_error *>(&error);
+            if (systemError != nullptr) {
+                const std::error_code &code = systemError->code();
+                const std::string message = code.message();
+                std::snprintf(line, sizeof(line),
+                              "[Web] %s: %s (error=%d, category=%s, message=%s)",
+                              where, error.what(), code.value(), code.category().name(), message.c_str());
+            } else {
+                std::snprintf(line, sizeof(line), "[Web] %s: %s", where, error.what());
+            }
+            m_errorHandler(line);
+        } catch (...) {
+        }
+    }
+
+    void HttpServer::reportFailure(const char *where) noexcept {
+        if (!m_errorHandler) return;
+        try {
+            m_errorHandler(std::string("[Web] ") + where + ": unknown exception");
+        } catch (...) {
+        }
+    }
+
     void HttpServer::acceptLoop() {
-        while (m_running) {
-            fd_set readable;
-            FD_ZERO(&readable);
-            FD_SET(m_fd, &readable);
-            timeval timeout{0, 100000};
-            const int ready = select(m_fd + 1, &readable, nullptr, nullptr, &timeout);
-            if (!m_running) break;
-            if (ready <= 0) continue;
-            sockaddr_in addr{};
-            socklen_t len = sizeof(addr);
-            int client = accept(m_fd, reinterpret_cast<sockaddr *>(&addr), &len);
-            if (client < 0) {
-                if (!m_running) {
-                    break;
+        try {
+            while (m_running) {
+                fd_set readable;
+                FD_ZERO(&readable);
+                FD_SET(m_fd, &readable);
+                timeval timeout{0, 100000};
+                const int ready = select(m_fd + 1, &readable, nullptr, nullptr, &timeout);
+                if (!m_running) break;
+                if (ready <= 0) continue;
+                sockaddr_in addr{};
+                socklen_t len = sizeof(addr);
+                int client = accept(m_fd, reinterpret_cast<sockaddr *>(&addr), &len);
+                if (client < 0) {
+                    if (!m_running) {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
+                // Accepted sockets may inherit O_NONBLOCK on some platforms.
+                const int clientFlags = fcntl(client, F_GETFL, 0);
+                if (clientFlags < 0 || fcntl(client, F_SETFL, clientFlags & ~O_NONBLOCK) < 0) {
+                    close(client);
+                    continue;
+                }
+                char ip[INET_ADDRSTRLEN] = "";
+                inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+                {
+                    std::lock_guard<std::mutex> lock(m_clientsMutex);
+                    m_clients.insert(client);
+                    m_connections++;
+                }
+                try {
+                    std::thread worker(&HttpServer::serve, this, client, std::string(ip));
+                    worker.detach();
+                } catch (const std::exception &e) {
+                    reportException("cannot start HTTP connection worker", e);
+                    closeClient(client);
+                } catch (...) {
+                    reportFailure("cannot start HTTP connection worker");
+                    closeClient(client);
+                }
             }
-            // Accepted sockets may inherit O_NONBLOCK on some platforms.
-            const int clientFlags = fcntl(client, F_GETFL, 0);
-            if (clientFlags < 0 || fcntl(client, F_SETFL, clientFlags & ~O_NONBLOCK) < 0) {
-                close(client);
-                continue;
-            }
-            char ip[INET_ADDRSTRLEN] = "";
-            inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
-            {
-                std::lock_guard<std::mutex> lock(m_clientsMutex);
-                m_clients.insert(client);
-                m_connections++;
-            }
-            std::thread(&HttpServer::serve, this, client, std::string(ip)).detach();
+        } catch (const std::exception &e) {
+            m_running = false;
+            reportException("HTTP accept loop stopped", e);
+        } catch (...) {
+            m_running = false;
+            reportFailure("HTTP accept loop stopped");
         }
     }
 
     void HttpServer::serve(int fd, std::string peer) {
-        int one = 1;
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-
-        std::string data;
-        char buf[8192];
-        size_t headEnd;
-        while ((headEnd = data.find("\r\n\r\n")) == std::string::npos && data.size() < kMaxHead) {
-            ssize_t n = recv(fd, buf, sizeof(buf), 0);
-            if (n <= 0) {
+        bool clientClosed = false;
+        auto finish = [this, fd, &clientClosed]() {
+            if (!clientClosed) {
+                clientClosed = true;
                 closeClient(fd);
-                return;
             }
-            data.append(buf, static_cast<size_t>(n));
-        }
+        };
+        std::string requestContext = "HTTP connection worker";
+        try {
+            int one = 1;
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 
-        HttpRequest request;
-        request.peer = peer;
-        HttpResponse response(fd);
-        if (headEnd == std::string::npos || !parseHead(data.substr(0, headEnd + 2), request)) {
-            response.text(400, "bad request\n");
-        } else {
-            size_t length = static_cast<size_t>(strtoull(request.header("content-length").c_str(), nullptr, 10));
-            const size_t maxBody = m_bodyLimit ? m_bodyLimit(request) : kMaxBody;
-            if (length > maxBody) {
-                response.text(413, "too large\n");
-            } else {
-                request.body = data.substr(headEnd + 4);
-                while (request.body.size() < length) {
-                    ssize_t n = recv(fd, buf, sizeof(buf), 0);
-                    if (n <= 0) {
-                        closeClient(fd);
-                        return;
-                    }
-                    request.body.append(buf, static_cast<size_t>(n));
+            std::string data;
+            char buf[8192];
+            size_t headEnd;
+            while ((headEnd = data.find("\r\n\r\n")) == std::string::npos && data.size() < kMaxHead) {
+                ssize_t n = recv(fd, buf, sizeof(buf), 0);
+                if (n <= 0) {
+                    finish();
+                    return;
                 }
-                request.body.resize(std::min(request.body.size(), length));
-                if (request.method == "OPTIONS") {
-                    // CORS preflight
-                    response.begin(204, "", 0, {
-                            {"Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS"},
-                            {"Access-Control-Allow-Headers", "*"},
-                            {"Access-Control-Max-Age", "86400"}});
+                data.append(buf, static_cast<size_t>(n));
+            }
+
+            HttpRequest request;
+            request.peer = peer;
+            HttpResponse response(fd);
+            if (headEnd == std::string::npos || !parseHead(data.substr(0, headEnd + 2), request)) {
+                response.text(400, "bad request\n");
+            } else {
+                requestContext = request.method + " " + request.path;
+                size_t length = static_cast<size_t>(strtoull(request.header("content-length").c_str(), nullptr, 10));
+                const size_t maxBody = m_bodyLimit ? m_bodyLimit(request) : kMaxBody;
+                if (length > maxBody) {
+                    response.text(413, "too large\n");
                 } else {
-                    m_handler(request, response);
-                    if (!response.started()) {
-                        response.text(500, "no response\n");
+                    request.body = data.substr(headEnd + 4);
+                    while (request.body.size() < length) {
+                        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+                        if (n <= 0) {
+                            finish();
+                            return;
+                        }
+                        request.body.append(buf, static_cast<size_t>(n));
+                    }
+                    request.body.resize(std::min(request.body.size(), length));
+                    if (request.method == "OPTIONS") {
+                        // CORS preflight
+                        response.begin(204, "", 0, {
+                                {"Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS"},
+                                {"Access-Control-Allow-Headers", "*"},
+                                {"Access-Control-Max-Age", "86400"}});
+                    } else {
+                        m_handler(request, response);
+                        if (!response.started()) {
+                            response.text(500, "no response\n");
+                        }
                     }
                 }
             }
+            finish();
+        } catch (const std::exception &e) {
+            reportException(requestContext.c_str(), e);
+            finish();
+        } catch (...) {
+            reportFailure(requestContext.c_str());
+            finish();
         }
-        closeClient(fd);
     }
 
     void HttpServer::closeClient(int fd) {
