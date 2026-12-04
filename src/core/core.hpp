@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY
-// Direct/non-CMake integrations also keep catalog records disk-backed by default.
-#define P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY 0
-#endif
-
 // The P2Play core: libtorrent session, library, streaming, native REST API and users.
 // Torrents are downloaded only around what is read (the readers' windows), as in
 // P2Play; with the RAM storage nothing else is kept.
@@ -75,7 +70,6 @@ namespace p2p {
         // UseDisk, which is the old unlimited mode. Chosen when a torrent is activated.
         bool diskCacheEnabled = false;
         int64_t diskCacheSize = 8LL << 30;
-        bool cacheListsInMemory = P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY != 0; // platform default; stored settings override
         // A torrent added without a poster gets an in-torrent image, then embedded art from
         // the largest video and audio files. A frame from the largest video is the last fallback.
         // Off: only posters given by the client.

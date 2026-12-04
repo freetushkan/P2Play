@@ -429,11 +429,6 @@ def main():
         # The list is already present on disk. Restart explicitly in disk-backed
         # mode: startup must load signed cards/descriptors without materializing
         # the selected records into a temporary in-memory index.
-        settings_path = Path(subscriber.data) / "settings.json"
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        settings["CacheListsInMemory"] = False
-        settings_path.write_text(json.dumps(settings), encoding="utf-8")
-
         started = time.monotonic()
         subscriber.start()
         metrics["disk_backed_cold_start_seconds"] = round(time.monotonic() - started, 3)
@@ -442,7 +437,7 @@ def main():
         metrics["disk_backed_rss_high_water_after_start_bytes"] = memory_after_restart.get("VmHWM", 0)
         startup_log = (Path(subscriber.data) / "stdout.log").read_text(errors="replace")
         check("disk-backed index" in startup_log,
-              "MediaMesh restart honored CacheListsInMemory=false")
+              "MediaMesh startup uses the mandatory disk-backed index")
         search_before = proc_memory(subscriber.proc.pid)
         search_times = []
         for iteration in range(50):
@@ -486,7 +481,7 @@ def main():
         metrics["rss_high_water_before_restart_bytes"] = memory_before_restart.get("VmHWM", 0)
         metrics["rss_after_restart_bytes"] = memory_after_restart.get("VmRSS", 0)
         metrics["rss_high_water_after_restart_bytes"] = memory_after_restart.get("VmHWM", 0)
-        metrics["profile"] = "100k selected records + 512 unselected records; restart with CacheListsInMemory=false"
+        metrics["profile"] = "100k selected records + 512 unselected records; disk-backed index is mandatory"
         metrics["record_segments"] = len(movie_segments) + len(series_segments)
         metrics["record_budget_bytes"] = RECORD_BUDGET
         metrics["media_budget_bytes"] = MEDIA_BUDGET
