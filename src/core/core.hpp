@@ -61,7 +61,7 @@ namespace p2p {
         int disconnectTimeout = 30;  // s without a reader before a torrent is closed
         int connectionsLimit = 25;
         int downloadRateLimit = 0;   // KB/s, 0: none
-        int uploadRateLimit = 0;
+        int uploadRateLimit = 610; // KiB/s; approximately 5 Mbit/s
         bool disableUpload = false;
         bool disableTcp = false;
         bool disableUtp = false;

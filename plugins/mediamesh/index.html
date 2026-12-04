@@ -96,6 +96,16 @@
           <img id="detail-cover-image" alt="" hidden>
           <div><p id="detail-cover-source" class="hint">No cover yet.</p><div class="detail-cover-actions"><button id="detail-cover-refresh" type="button" class="secondary">Update metadata</button><button id="detail-cover-delete" type="button" class="secondary" hidden>Delete poster</button></div></div>
         </div>
+        <section id="detail-poster-admin" class="panel detail-poster-admin" hidden aria-label="Set torrent poster">
+          <h4>Set custom poster</h4>
+          <form id="detail-poster-form" class="detail-poster-form">
+            <label>Image file<input id="detail-poster-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+            <div class="form-divider">or</div>
+            <label>Image URL<input id="detail-poster-url" type="url" maxlength="2048" placeholder="https://example.com/poster.jpg"></label>
+            <div class="modal-actions"><span class="spacer"></span><button type="submit" class="secondary">Set poster</button></div>
+          </form>
+          <p class="hint">JPEG, PNG, WebP or GIF; uploaded files are limited to 2 MiB.</p>
+        </section>
         <div id="detail-metadata" class="metadata-ratings"></div>
         <section class="panel provider-editor" aria-label="Provider metadata">
           <h4>Provider metadata</h4>

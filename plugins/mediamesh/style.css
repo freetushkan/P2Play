@@ -206,3 +206,10 @@ select{
 .tag-suggestions[hidden]{display:none}
 .tag-suggestion{display:block;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
 .tag-suggestion:hover,.tag-suggestion:focus-visible{background:var(--surface-2);outline:none}
+
+.detail-poster-admin{margin:12px 0;padding:16px}
+.detail-poster-admin h4{margin-bottom:12px}
+.detail-poster-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.detail-poster-form .form-divider{margin:0}
+.detail-poster-form .modal-actions{margin-top:0}
+.detail-poster-admin>.hint{margin:10px 0 0}

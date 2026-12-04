@@ -702,6 +702,7 @@ namespace p2p {
                     return apiOk(res, 200, {{"torrent", item(torrent)}});
                 }
                 if (method == "DELETE") {
+                    if (user.rank < 50) return apiError(res, 403, "administrator rank is required to delete a shared poster");
                     { std::lock_guard<std::mutex> lock(m_mutex); torrent->rec.poster.clear(); }
                     save(torrent);
                     coverForget(hash);
@@ -711,7 +712,17 @@ namespace p2p {
                 return apiError(res, 405, "method not allowed");
             }
 
-            if (get) return apiOk(res, 200, {{"torrent", item(torrent)}, {"details", torrentStatus(torrent, user.id)}});
+            if (get) {
+                std::string selectedPoster;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    selectedPoster = torrent->rec.poster;
+                }
+                const std::string posterPath = m_config.httpPrefix + "/api/v1/torrents/" + hash + "/poster";
+                const bool canDeletePoster = user.rank >= 50 && selectedPoster == posterPath;
+                return apiOk(res, 200, {{"torrent", item(torrent)}, {"details", torrentStatus(torrent, user.id)},
+                                       {"can_delete_poster", canDeletePoster}});
+            }
 
             if (method == "PUT") {
                 const json body = apiBody(req);
