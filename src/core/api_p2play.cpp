@@ -559,7 +559,7 @@ namespace p2p {
             json next = settingsJson();
             bool restartRequired = false;
             static const std::set<std::string> booleanKeys = {
-                "UseDisk", "DiskCacheEnabled", "CacheListsInMemory", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
+                "UseDisk", "DiskCacheEnabled", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
                 "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP"
             };
             static const std::set<std::string> integerKeys = {

@@ -323,24 +323,28 @@ def native_library():
     original_readahead = before_settings["settings"]["ReaderReadAHead"]
     original_disk_cache = before_settings["settings"]["DiskCacheEnabled"]
     original_disk_limit = before_settings["settings"]["DiskCacheSize"]
-    original_list_cache = before_settings["settings"]["CacheListsInMemory"]
+    check(status == 200 and "CacheListsInMemory" not in before_settings["settings"],
+          "native settings no longer expose the retired full-RAM catalog index")
+    status, legacy_cache_setting = api_v1("PUT", "/api/v1/settings",
+                                          {"settings": {"CacheListsInMemory": True}})
+    check(status == 400,
+          "native settings reject attempts to re-enable the retired full-RAM catalog index")
     status, storage_settings = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024,
-        "CacheListsInMemory": False
+        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024
     }})
     check(status == 200 and not storage_settings["restart_required"] and
           storage_settings["settings"]["DiskCacheEnabled"] and
-          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024 and
-          not storage_settings["settings"]["CacheListsInMemory"],
-          "disk cache and disk-backed catalog settings apply without restarting")
+          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024,
+          "streaming disk cache settings apply without changing catalog memory policy")
     status, disk_catalog = api_v1("GET", "/api/v1/catalog/search?q=UI")
-    check(status == 200, "catalog search works with the in-memory record cache disabled")
+    check(status == 200, "catalog search works with the disk-backed record index")
     status, restored_storage = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit,
-        "CacheListsInMemory": original_list_cache
+        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit
     }})
-    check(status == 200 and restored_storage["settings"]["CacheListsInMemory"] == original_list_cache,
-          "storage settings test restores the original cache modes")
+    check(status == 200 and
+          restored_storage["settings"]["DiskCacheEnabled"] == original_disk_cache and
+          restored_storage["settings"]["DiskCacheSize"] == original_disk_limit,
+          "storage settings test restores the original streaming disk-cache settings")
     original_mesh_directory = before_settings["settings"]["DisableMeshDirectory"]
     status, mesh_disabled = api_v1("PUT", "/api/v1/settings",
                                    {"settings": {"DisableMeshDirectory": not original_mesh_directory}})
@@ -1906,8 +1910,8 @@ def browser():
         # whole tab with a script error before
         check(page.evaluate("document.querySelector('#setting-disk-cache-enabled').checked") is not None,
               "the server tab shows the disk cache switch")
-        check(page.evaluate("document.querySelector('#setting-cache-lists').checked") in (True, False),
-              "the server tab shows the catalog cache switch")
+        check(page.locator("#setting-cache-lists").count() == 0,
+              "the server tab no longer offers the retired full-RAM catalog index")
         check(page.locator("#disk-cache-size-control").is_hidden(),
               "the disk cache size slider is hidden when disk cache is disabled")
         page.check("#setting-disk-cache-enabled")

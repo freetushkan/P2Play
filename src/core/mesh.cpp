@@ -345,72 +345,29 @@ namespace p2p {
     std::string Mesh::listDir(const std::string &pk) const { return hexString(pk, 64) ? m_dir + "/lists/" + pk : m_dir + "/lists/.invalid"; }
     MeshPolicy Mesh::policy(const std::string &pk) const { return hexString(pk, 64) ? readPolicy(m_dir, pk) : MeshPolicy(); }
 
-    void Mesh::load(const std::string &dir, std::function<void(const std::string &)> log, bool cacheRecordsInMemory) {
+    void Mesh::load(const std::string &dir, std::function<void(const std::string &)> log) {
         std::lock_guard<std::mutex> writer(m_writeMutex);
         m_dir = dir; m_log = log ? std::move(log) : [](const std::string &) {};
         mkdir((dir + "/lists").c_str(), 0777); mkdir((dir + "/keys").c_str(), 0700); mkdir((dir + "/mesh-local").c_str(), 0700);
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_cacheRecordsInMemory = cacheRecordsInMemory;
         m_lists.clear();
         if (DIR *d = opendir((dir + "/lists").c_str())) {
             while (auto *e = readdir(d)) {
                 std::string pk = e->d_name; if (!hexString(pk, 64)) continue;
                 Loaded l;
-                // With the RAM index disabled, startup only needs the signed manifest and
-                // bounded file descriptors. Do not inflate/parse every record segment just
-                // to throw the resulting index away; records are validated when searched.
-                auto err = read(listDir(pk), l, nullptr, nullptr, m_cacheRecordsInMemory);
+                // Startup retains signed list metadata and bounded descriptors only.
+                // Record payloads remain on disk and are loaded into bounded query scopes.
+                auto err = read(listDir(pk), l, nullptr, nullptr, false);
                 if (!err.empty() || l.card.pubkey != pk) { m_log("[Mesh] refused " + pk + ": " + err); continue; }
                 makeDirs(dir, pk); prune(pk, l, policy(pk));
                 m_lists[pk] = std::move(l);
             }
             closedir(d);
         }
-        rebuild();
         size_t recordCount = 0;
         for (const auto &entry : m_lists) recordCount += static_cast<size_t>(entry.second.card.records);
         m_log("[Mesh] " + std::to_string(m_lists.size()) + " lists, " +
-              std::to_string(recordCount) + " records (" +
-              (m_cacheRecordsInMemory ? "RAM index" : "disk-backed index") + ")");
-    }
-
-    void Mesh::setRecordCache(bool enabled) {
-        std::lock_guard<std::mutex> writer(m_writeMutex);
-        std::vector<std::string> keys;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_cacheRecordsInMemory == enabled) return;
-            if (!enabled) {
-                m_cacheRecordsInMemory = false;
-                for (auto &entry : m_lists) {
-                    std::vector<MeshRecord>().swap(entry.second.records);
-                }
-                m_index.clear();
-                m_log("[Mesh] record RAM cache disabled; signed records will be read from disk on demand");
-                return;
-            }
-            // Keep the disk-backed mode active while loading, so concurrent searches
-            // never observe an enabled-but-empty index.
-            for (const auto &entry : m_lists) keys.push_back(entry.first);
-        }
-
-        std::map<std::string, std::vector<MeshRecord>> records;
-        for (const std::string &pk : keys) {
-            Loaded loaded;
-            const std::string err = read(listDir(pk), loaded);
-            if (err.empty()) records.emplace(pk, std::move(loaded.records));
-            else m_log("[Mesh] RAM cache skipped " + pk + ": " + err);
-        }
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (auto &entry : records) {
-                auto current = m_lists.find(entry.first);
-                if (current != m_lists.end()) current->second.records = std::move(entry.second);
-            }
-            m_cacheRecordsInMemory = true;
-            rebuild();
-        }
-        m_log("[Mesh] record RAM cache enabled");
+              std::to_string(recordCount) + " records (disk-backed index)");
     }
 
     std::string Mesh::read(const std::string &dir, Loaded &out, const std::string *manifest,
@@ -648,40 +605,6 @@ namespace p2p {
         return "";
     }
 
-    void Mesh::rebuild() {
-        m_index.clear();
-        if (!m_cacheRecordsInMemory) {
-            for (auto &entry : m_lists) {
-                std::vector<MeshRecord>().swap(entry.second.records);
-            }
-            return;
-        }
-        for (const auto &l : m_lists) {
-            for (const MeshRecord &r : l.second.records) {
-                auto it = m_index.find(r.ih);
-                if (it == m_index.end()) {
-                    m_index[r.ih] = r;
-                    continue;
-                }
-                MeshRecord &merged = it->second;
-                merged.lists.insert(l.first);
-                if (!merged.size) merged.size = r.size;
-                if (!merged.files) merged.files = r.files;
-                if (!merged.date || (r.date && r.date < merged.date)) merged.date = r.date ? r.date : merged.date;
-                if (merged.poster.empty()) merged.poster = r.poster;
-                if (merged.descriptionRef.empty()) merged.descriptionRef = r.descriptionRef;
-                if (merged.posterRef.empty()) merged.posterRef = r.posterRef;
-                for (const std::string &tag : r.tags) {
-                    if (std::find(merged.tags.begin(), merged.tags.end(), tag) == merged.tags.end()) merged.tags.push_back(tag);
-                }
-                for (const std::string &tracker : r.trackers) {
-                    if (std::find(merged.trackers.begin(), merged.trackers.end(), tracker) == merged.trackers.end())
-                        merged.trackers.push_back(tracker);
-                }
-            }
-        }
-    }
-
     uint64_t Mesh::searchRevision() const {
         std::lock_guard<std::mutex> lock(m_mutex);
         uint64_t hash = 1469598103934665603ULL;
@@ -734,22 +657,14 @@ namespace p2p {
         std::vector<std::string> keys;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_cacheRecordsInMemory) {
-                for (const auto &entry : m_index)
-                    unique.insert(entry.second.tags.begin(), entry.second.tags.end());
-            } else {
-                for (const auto &entry : m_lists) keys.push_back(entry.first);
-            }
+            for (const auto &entry : m_lists) keys.push_back(entry.first);
         }
-        // In disk-backed mode, scan one signed list at a time and discard its records.
+        // Scan one signed list at a time and discard records after collecting tags.
         for (const std::string &pubkey : keys) {
             Loaded loaded;
             const auto collectTags = [&](const MeshRecord &record) {
                 unique.insert(record.tags.begin(), record.tags.end());
             };
-            // Do not materialize a whole source list in RAM just to build the
-            // category/identifier suggestion set. read() walks latest records
-            // in reverse order and visits each effective infohash once.
             if (!read(listDir(pubkey), loaded, nullptr, nullptr, true, false,
                       {}, {}, 0, collectTags).empty()) continue;
         }
@@ -815,58 +730,54 @@ namespace p2p {
             return a.date > b.date;
         };
         std::map<std::string, MeshRecord> diskRecords;
-        bool cacheEnabled = true;
         std::vector<std::string> keys;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            cacheEnabled = m_cacheRecordsInMemory;
-            if (!cacheEnabled) {
-                for (const auto &entry : m_lists) {
-                    if (lists.empty() || lists.count(entry.first)) keys.push_back(entry.first);
-                }
+            for (const auto &entry : m_lists) {
+                if (lists.empty() || lists.count(entry.first)) keys.push_back(entry.first);
             }
         }
-        if (!cacheEnabled) {
-            // Load one signed list at a time. Only records matching the query are retained
-            // in this temporary result map; the full catalog is never installed in RAM.
-            for (const std::string &pk : keys) {
-                Loaded loaded;
-                const std::string readError = read(listDir(pk), loaded, nullptr, nullptr,
-                                                   true, true, {}, recordRank, limit);
-                if (!readError.empty()) {
-                    if (m_log) m_log("[Mesh] disk-backed search skipped " + pk + ": " + readError);
-                    continue;
+        // Load one signed list at a time. Each read retains no more than the best
+        // query-limit candidates; the complete catalog is never installed in RAM.
+        for (const std::string &pk : keys) {
+            Loaded loaded;
+            const std::string readError = read(listDir(pk), loaded, nullptr, nullptr,
+                                               true, true, {}, recordRank, limit);
+            if (!readError.empty()) {
+                if (m_log) m_log("[Mesh] disk-backed search skipped " + pk + ": " + readError);
+                continue;
+            }
+            for (const MeshRecord &record : loaded.records) {
+                if (!lists.empty() && !record.lists.empty() && !record.lists.count(pk)) continue;
+                auto it = diskRecords.find(record.ih);
+                if (it == diskRecords.end()) {
+                    diskRecords.emplace(record.ih, record);
+                } else {
+                    MeshRecord &merged = it->second;
+                    merged.lists.insert(record.lists.begin(), record.lists.end());
+                    if (!merged.size) merged.size = record.size;
+                    if (!merged.files) merged.files = record.files;
+                    if (!merged.date || (record.date && record.date < merged.date))
+                        merged.date = record.date ? record.date : merged.date;
+                    if (merged.poster.empty()) merged.poster = record.poster;
+                    if (merged.descriptionRef.empty()) merged.descriptionRef = record.descriptionRef;
+                    if (merged.posterRef.empty()) merged.posterRef = record.posterRef;
+                    for (const std::string &value : record.tags)
+                        if (std::find(merged.tags.begin(), merged.tags.end(), value) == merged.tags.end())
+                            merged.tags.push_back(value);
+                    for (const std::string &value : record.trackers)
+                        if (std::find(merged.trackers.begin(), merged.trackers.end(), value) == merged.trackers.end())
+                            merged.trackers.push_back(value);
                 }
-                for (const MeshRecord &record : loaded.records) {
-                    if (!lists.empty() && !record.lists.empty() && !record.lists.count(pk)) continue;
-                    auto it = diskRecords.find(record.ih);
-                    if (it == diskRecords.end()) {
-                        diskRecords.emplace(record.ih, record);
-                    } else {
-                        MeshRecord &merged = it->second;
-                        merged.lists.insert(record.lists.begin(), record.lists.end());
-                        if (!merged.size) merged.size = record.size;
-                        if (!merged.files) merged.files = record.files;
-                        if (!merged.date || (record.date && record.date < merged.date))
-                            merged.date = record.date ? record.date : merged.date;
-                        if (merged.poster.empty()) merged.poster = record.poster;
-                        if (merged.descriptionRef.empty()) merged.descriptionRef = record.descriptionRef;
-                        if (merged.posterRef.empty()) merged.posterRef = record.posterRef;
-                        for (const std::string &value : record.tags)
-                            if (std::find(merged.tags.begin(), merged.tags.end(), value) == merged.tags.end()) merged.tags.push_back(value);
-                        for (const std::string &value : record.trackers)
-                            if (std::find(merged.trackers.begin(), merged.trackers.end(), value) == merged.trackers.end()) merged.trackers.push_back(value);
-                    }
-                }
-                if (diskRecords.size() > limit) {
-                    std::vector<std::map<std::string, MeshRecord>::iterator> ranked;
-                    ranked.reserve(diskRecords.size());
-                    for (auto it = diskRecords.begin(); it != diskRecords.end(); ++it) ranked.push_back(it);
-                    std::sort(ranked.begin(), ranked.end(), [&](const auto &a, const auto &b) {
-                        return recordBetter(a->second, b->second);
-                    });
-                    for (size_t i = limit; i < ranked.size(); ++i) diskRecords.erase(ranked[i]);
-                }
+            }
+            if (diskRecords.size() > limit) {
+                std::vector<std::map<std::string, MeshRecord>::iterator> ranked;
+                ranked.reserve(diskRecords.size());
+                for (auto it = diskRecords.begin(); it != diskRecords.end(); ++it) ranked.push_back(it);
+                std::sort(ranked.begin(), ranked.end(), [&](const auto &a, const auto &b) {
+                    return recordBetter(a->second, b->second);
+                });
+                for (size_t i = limit; i < ranked.size(); ++i) diskRecords.erase(ranked[i]);
             }
         }
 
@@ -896,12 +807,7 @@ namespace p2p {
             addHit(score, record);
         };
 
-        if (cacheEnabled) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (const auto &entry : m_index) consider(entry.second);
-        } else {
-            for (const auto &entry : diskRecords) consider(entry.second);
-        }
+        for (const auto &entry : diskRecords) consider(entry.second);
         if (categoryTagFound) {
             hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const auto &hit) {
                 return !matchesCategoryTag(hit.second);
@@ -919,12 +825,6 @@ namespace p2p {
         std::vector<std::string> keys;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_cacheRecordsInMemory) {
-                auto it = m_index.find(wanted);
-                if (it == m_index.end()) return false;
-                out = it->second;
-                return true;
-            }
             for (const auto &entry : m_lists) keys.push_back(entry.first);
         }
         bool found = false;
@@ -947,7 +847,8 @@ namespace p2p {
                 for (const std::string &value : it->tags)
                     if (std::find(out.tags.begin(), out.tags.end(), value) == out.tags.end()) out.tags.push_back(value);
                 for (const std::string &value : it->trackers)
-                    if (std::find(out.trackers.begin(), out.trackers.end(), value) == out.trackers.end()) out.trackers.push_back(value);
+                    if (std::find(out.trackers.begin(), out.trackers.end(), value) == out.trackers.end())
+                        out.trackers.push_back(value);
             }
         }
         return found;
@@ -1074,7 +975,7 @@ namespace p2p {
         lt::dht::public_key pk; lt::dht::secret_key sk; if (!keys(m_dir, pubkey, pk, sk)) return "not a list of this node";
         const auto dir = listDir(pubkey), staging = localDir(m_dir, pubkey) + "/staging";
         FileTransaction tx;
-        const bool retainOldRecords = m_cacheRecordsInMemory || (snapshot && !replacement);
+        const bool retainOldRecords = snapshot && !replacement;
         Loaded old; auto err = read(dir, old, nullptr, nullptr, true, retainOldRecords); if (!err.empty()) return err;
         if (replacement && old.card.meta) return "meta-lists cannot publish catalog records";
         for (const auto &f : old.files) if (f.kind == "records" && (!f.selected || !f.present)) return "publishing needs all record shards";
@@ -1255,7 +1156,7 @@ namespace p2p {
         e["seq"] = old.card.seq + 1;
         if (snapshot) e["snapshot"] = old.card.seq;
         auto candidate = encodeSigned(e, pk, sk);
-        Loaded next; err = read(dir, next, &candidate, nullptr, true, m_cacheRecordsInMemory); if (!err.empty()) return err;
+        Loaded next; err = read(dir, next, &candidate, nullptr, true, false); if (!err.empty()) return err;
         for (const auto &f : next.files) if (f.kind == "records" && !f.selected) return "record disk budget exceeded";
         auto p = policy(pubkey); int64_t mediaBytes = 0;
         for (const auto &f : next.files) if (f.kind != "records") mediaBytes += f.bytes;
@@ -1268,7 +1169,7 @@ namespace p2p {
         if (hasPendingMeta) std::remove(pendingMetaPath.c_str());
         cleanDirectory(staging, {});
         if (snapshot) prune(pubkey, next, p);
-        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pubkey] = std::move(next); rebuild(); }
+        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pubkey] = std::move(next); ; }
         m_log("[Mesh] " + pubkey + " version " + std::to_string(seq) + (snapshot ? " snapshot" : " released"));
         return "";
     }
@@ -1283,9 +1184,7 @@ namespace p2p {
 
     std::string Mesh::accept(const std::string &dir, const std::string &expectedPk, int64_t expectedSeq, bool rejectMetaChild) {
         std::lock_guard<std::mutex> writer(m_writeMutex);
-        bool retainRecords = true;
-        { std::lock_guard<std::mutex> lock(m_mutex); retainRecords = m_cacheRecordsInMemory; }
-        Loaded l; auto err = read(dir, l, nullptr, nullptr, true, retainRecords); if (!err.empty()) return err;
+        Loaded l; auto err = read(dir, l, nullptr, nullptr, true, false); if (!err.empty()) return err;
         if ((!expectedPk.empty() && l.card.pubkey != expectedPk) || (expectedSeq >= 0 && l.card.seq != expectedSeq)) return "pointer/manifest key or version mismatch";
         if (rejectMetaChild && l.card.meta) return "nested meta-lists are not allowed";
         for (const auto &item : l.card.items) {
@@ -1318,7 +1217,7 @@ namespace p2p {
         if (!writeFile(to + "/manifest.ben", manifest)) return "cannot copy manifest";
         tx.committed = true;
         prune(pk, next, p);
-        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); rebuild(); }
+        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); ; }
         return "";
     }
 
@@ -1356,9 +1255,7 @@ namespace p2p {
         if (p.shards.size() > kMaxSegments) return "too many shards";
         for (const auto &s : p.shards) if (s != "*" && !shardName(s)) return "bad shard";
         for (auto b : {p.recordBytes, p.mediaBytes, p.cacheBytes}) if (b < 0 || b > kMaxBudget) return "bad disk budget";
-        bool retainRecords = true;
-        { std::lock_guard<std::mutex> lock(m_mutex); retainRecords = m_cacheRecordsInMemory; }
-        Loaded next; auto err = have ? read(listDir(pk), next, nullptr, &p, true, retainRecords) : std::string(); if (!err.empty()) return err;
+        Loaded next; auto err = have ? read(listDir(pk), next, nullptr, &p, true, false) : std::string(); if (!err.empty()) return err;
         if (l.own) {
             int64_t mediaBytes = 0;
             for (const auto &f : next.files) { if (f.kind == "records" && !f.selected) return "owner must retain all shards"; if (f.kind != "records") mediaBytes += f.bytes; }
@@ -1368,7 +1265,7 @@ namespace p2p {
         if (!writeFile(localDir(m_dir, pk) + "/policy.json", p.json().dump())) return "cannot write policy";
         if (have) {
             prune(pk, next, p);
-            std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); rebuild();
+            std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); ;
         }
         return "";
     }
@@ -1390,29 +1287,17 @@ namespace p2p {
         // Keep the prior bytes for rollback if a signed segment is semantically invalid.
         std::string previous; bool had = readFile(dest, previous, f->kind == "records" ? kMaxSegmentBytes : kMaxPackBytes);
         if (!writeFile(dest, bytes)) return "cannot install file";
-        bool retainRecords = true;
-        { std::lock_guard<std::mutex> lock(m_mutex); retainRecords = m_cacheRecordsInMemory; }
-        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, retainRecords);
+        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, false);
         if (!err.empty()) { if (had) writeFile(dest, previous); else std::remove(dest.c_str()); return err; }
-        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); rebuild(); }
+        { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); ; }
         return "";
     }
 
     std::string Mesh::mediaPath(const std::string &pk, const std::string &ih, const std::string &kind) const {
         if (kind != "description" && kind != "poster") return {};
-        bool cacheEnabled = true;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            auto l = m_lists.find(pk);
-            if (l == m_lists.end()) return {};
-            cacheEnabled = m_cacheRecordsInMemory;
-            if (cacheEnabled) {
-                for (const auto &record : l->second.records) if (record.ih == lowerAscii(ih)) {
-                    const auto &ref = kind == "description" ? record.descriptionRef : record.posterRef;
-                    return ref.empty() ? std::string() : "media/" + ref.pack;
-                }
-                return {};
-            }
+            if (m_lists.find(pk) == m_lists.end()) return {};
         }
         Loaded loaded;
         const std::string wanted = lowerAscii(ih);
@@ -1425,54 +1310,48 @@ namespace p2p {
         return {};
     }
 
-    std::string Mesh::media(const std::string &pk, const std::string &ih, const std::string &kind, std::string &bytes, std::string &type) {
+    std::string Mesh::media(const std::string &pk, const std::string &ih, const std::string &kind,
+                            std::string &bytes, std::string &type) {
         std::lock_guard<std::mutex> writer(m_writeMutex);
         bytes.clear(); type.clear();
         MeshMediaRef ref;
         Loaded version;
-        bool cacheEnabled = true;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             auto l = m_lists.find(pk);
             if (l == m_lists.end()) return "list not found";
-            cacheEnabled = m_cacheRecordsInMemory;
             version.card = l->second.card;
             version.files = l->second.files;
-            if (cacheEnabled) {
-                auto record = std::find_if(l->second.records.begin(), l->second.records.end(),
-                                           [&](const MeshRecord &r) { return r.ih == lowerAscii(ih); });
-                if (record == l->second.records.end()) return "record not found";
-                if (kind == "description") ref = record->descriptionRef;
-                else if (kind == "poster") ref = record->posterRef;
-                else return "bad media kind";
-            }
         }
-        if (!cacheEnabled) {
-            const std::string wanted = lowerAscii(ih);
-            const std::string err = read(listDir(pk), version, nullptr, nullptr, true, true,
-                                         [&](const MeshRecord &r) { return r.ih == wanted; });
-            if (!err.empty()) return err;
-            auto record = std::find_if(version.records.begin(), version.records.end(),
-                                       [&](const MeshRecord &r) { return r.ih == wanted; });
-            if (record == version.records.end()) return "record not found";
-            if (kind == "description") ref = record->descriptionRef;
-            else if (kind == "poster") ref = record->posterRef;
-            else return "bad media kind";
-        }
+        const std::string wanted = lowerAscii(ih);
+        const std::string err = read(listDir(pk), version, nullptr, nullptr, true, true,
+                                     [&](const MeshRecord &r) { return r.ih == wanted; });
+        if (!err.empty()) return err;
+        auto record = std::find_if(version.records.begin(), version.records.end(),
+                                   [&](const MeshRecord &r) { return r.ih == wanted; });
+        if (record == version.records.end()) return "record not found";
+        if (kind == "description") ref = record->descriptionRef;
+        else if (kind == "poster") ref = record->posterRef;
+        else return "bad media kind";
         if (ref.empty()) return "media not found";
         auto p = policy(pk); makeDirs(m_dir, pk); const auto cache = localDir(m_dir, pk) + "/cache/" + ref.sha256;
-        if (readFile(cache, bytes, static_cast<size_t>(ref.length)) && static_cast<int64_t>(bytes.size()) == ref.length && hashHex(bytes) == ref.sha256 && validMedia(kind, ref.type, bytes)) {
+        if (readFile(cache, bytes, static_cast<size_t>(ref.length)) &&
+            static_cast<int64_t>(bytes.size()) == ref.length && hashHex(bytes) == ref.sha256 &&
+            validMedia(kind, ref.type, bytes)) {
             type = ref.type; return "";
         }
         std::remove(cache.c_str()); bytes.clear();
-        auto f = std::find_if(version.files.begin(), version.files.end(), [&](const MeshFile &f) { return f.path == "media/" + ref.pack; });
+        auto f = std::find_if(version.files.begin(), version.files.end(),
+                              [&](const MeshFile &f) { return f.path == "media/" + ref.pack; });
         if (f == version.files.end()) return "unsigned media descriptor";
         std::string pack;
         if (!readFile(listDir(pk) + "/" + f->path, pack, kMaxPackBytes)) return "media unavailable";
         if (static_cast<int64_t>(pack.size()) != f->bytes || hashHex(pack) != f->sha256) return "media pack hash mismatch";
         if (ref.offset > static_cast<int64_t>(pack.size()) - ref.length) return "media bounds mismatch";
         bytes = pack.substr(static_cast<size_t>(ref.offset), static_cast<size_t>(ref.length));
-        if (hashHex(bytes) != ref.sha256 || !validMedia(kind, ref.type, bytes)) { bytes.clear(); return "media hash or type mismatch"; }
+        if (hashHex(bytes) != ref.sha256 || !validMedia(kind, ref.type, bytes)) {
+            bytes.clear(); return "media hash or type mismatch";
+        }
         type = ref.type;
         if (ref.length <= p.cacheBytes) { writeFile(cache, bytes); prune(pk, version, p); }
         return "";
@@ -1488,6 +1367,6 @@ namespace p2p {
         rmdir((local + "/staging").c_str()); rmdir((local + "/cache").c_str());
         std::remove((local + "/policy.json").c_str()); std::remove((local + "/pending-meta.json").c_str());
         rmdir(local.c_str());
-        std::lock_guard<std::mutex> lock(m_mutex); m_lists.erase(pk); rebuild(); return "";
+        std::lock_guard<std::mutex> lock(m_mutex); m_lists.erase(pk); ; return "";
     }
 }
