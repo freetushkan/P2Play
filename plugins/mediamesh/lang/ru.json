@@ -404,5 +404,7 @@
   "Kinopoisk ID must contain positive digits only.": "ID Кинопоиска должен содержать только положительные цифры.",
   "Provider IDs saved. Ratings and automatic poster lookup are updating in the background.": "ID сохранены. Рейтинги и автоматический поиск постера обновляются в фоне.",
   "Enter the original title first.": "Сначала введите оригинальное название.",
-  "Other": "Прочее"
+  "Other": "Прочее",
+  "Download limit (Mbit/s, 0 = unlimited)": "Лимит загрузки (Мбит/с, 0 = без ограничений)",
+  "Upload limit (Mbit/s, 0 = unlimited)": "Лимит отдачи (Мбит/с, 0 = без ограничений)"
 }

@@ -230,8 +230,8 @@
         <label>Preload cache (%)<input id="setting-preload" type="range" min="0" max="100" step="1"><output id="setting-preload-value"></output></label>
         <label>Idle disconnect (seconds)<input id="setting-disconnect" type="number" min="5" max="86400" step="1" required></label>
         <label>Connection limit<input id="setting-connections" type="number" min="5" max="1000" step="1" required></label>
-        <label>Download limit (KiB/s, 0 = unlimited)<input id="setting-download" type="number" min="0" max="1000000000" step="1" required></label>
-        <label>Upload limit (KiB/s, 0 = unlimited)<input id="setting-upload" type="number" min="0" max="1000000000" step="1" required></label>
+        <label>Download limit (Mbit/s, 0 = unlimited)<input id="setting-download" type="number" min="0" max="8192000" step="0.01" required></label>
+        <label>Upload limit (Mbit/s, 0 = unlimited)<input id="setting-upload" type="number" min="0" max="8192000" step="0.01" required></label>
         <label>BitTorrent listen port (0 = automatic)<input id="setting-port" type="number" min="0" max="65535" step="1" required></label>
         <label class="wide">Download directory<input id="setting-savepath" type="text" maxlength="1024" placeholder="Empty = default data directory"></label>
         <fieldset class="wide">

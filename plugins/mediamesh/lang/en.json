@@ -404,5 +404,7 @@
   "Kinopoisk ID must contain positive digits only.": "Kinopoisk ID must contain positive digits only.",
   "Provider IDs saved. Ratings and automatic poster lookup are updating in the background.": "Provider IDs saved. Ratings and automatic poster lookup are updating in the background.",
   "Enter the original title first.": "Enter the original title first.",
-  "Other": "Other"
+  "Other": "Other",
+  "Download limit (Mbit/s, 0 = unlimited)": "Download limit (Mbit/s, 0 = unlimited)",
+  "Upload limit (Mbit/s, 0 = unlimited)": "Upload limit (Mbit/s, 0 = unlimited)"
 }
