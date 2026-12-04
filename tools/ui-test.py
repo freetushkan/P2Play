@@ -290,13 +290,11 @@ def native_library():
                                     {"settings": {"TorrentDisconnectTimeout": 5}})
     check(status == 200 and shortened_idle["settings"]["TorrentDisconnectTimeout"] == 5,
           "idle lifecycle regression temporarily shortens the disconnect timeout")
-    inactive = False
-    for _ in range(24):
-        status, cache_state = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
-        if status == 200 and not cache_state["active"]:
-            inactive = True
-            break
-        time.sleep(0.5)
+    # Do not poll an owner-only torrent route while waiting: every authorized
+    # access refreshes lastUse and would itself postpone the idle close.
+    time.sleep(8.0)
+    status, cache_state = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    inactive = status == 200 and not cache_state["active"]
     check(inactive, "uploaded test torrent reaches idle state before read-only metadata requests")
     status, idle_files = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files")
     status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
