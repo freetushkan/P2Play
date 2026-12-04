@@ -94,7 +94,7 @@
         <div class="section-heading"><h3 id="detail-heading">Torrent details</h3><button id="detail-close" type="button" class="secondary">Close</button></div>
         <div class="detail-cover">
           <img id="detail-cover-image" alt="" hidden>
-          <div><p id="detail-cover-source" class="hint">No cover yet.</p><button id="detail-cover-refresh" type="button" class="secondary">Update metadata</button></div>
+          <div><p id="detail-cover-source" class="hint">No cover yet.</p><div class="detail-cover-actions"><button id="detail-cover-refresh" type="button" class="secondary">Update metadata</button><button id="detail-cover-delete" type="button" class="secondary" hidden>Delete poster</button></div></div>
         </div>
         <div id="detail-metadata" class="metadata-ratings"></div>
         <section class="panel provider-editor" aria-label="Provider metadata">
@@ -308,6 +308,13 @@
       </form>
     </div>
   </section>
+  <section id="poster-preview-modal" class="modal-backdrop poster-preview-backdrop" hidden aria-modal="true" role="dialog" aria-label="Poster preview">
+    <div class="poster-preview-card">
+      <button id="poster-preview-close" type="button" class="icon-button poster-preview-close" aria-label="Close preview">×</button>
+      <img id="poster-preview-image" alt="">
+    </div>
+  </section>
   </main>
+</body>  </main>
 </body>
 </html>
