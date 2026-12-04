@@ -840,6 +840,12 @@ namespace p2p {
                 if (filesCached && !requireActive) return true;
 
                 if (!operationLease) {
+                    // Record the exact API route when it turns an idle torrent into a
+                    // temporary libtorrent session. This makes recurring wakeups traceable.
+                    log("[API] temporary torrent activation: %s %s (%s, cached_files=%d)",
+                        req.method.c_str(), req.path.c_str(),
+                        requireActive ? "active operation" : "file metadata unavailable",
+                        filesCached ? 1 : 0);
                     std::string addError;
                     operationLease = addTemporary(hash, addError);
                     if (!operationLease) {
