@@ -357,7 +357,7 @@ namespace p2p {
                 Loaded l;
                 // Startup retains signed list metadata and bounded descriptors only.
                 // Record payloads remain on disk and are loaded into bounded query scopes.
-                auto err = read(listDir(pk), l, nullptr, nullptr, false);
+                auto err = read(listDir(pk), l, nullptr, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {});
                 if (!err.empty() || l.card.pubkey != pk) { m_log("[Mesh] refused " + pk + ": " + err); continue; }
                 makeDirs(dir, pk); prune(pk, l, policy(pk));
                 m_lists[pk] = std::move(l);
@@ -472,6 +472,7 @@ namespace p2p {
         std::map<std::string, int> recordRanks;
         std::unordered_set<std::string> seen;
         size_t inflated = 0, totalRecords = 0;
+        size_t liveRecords = 0;
         // Search passes a bounded ranking policy. Since segments are append-only,
         // walk them newest-first and keep only the latest occurrence of each hash.
         // This lets us enforce the result limit without ever constructing a full map
@@ -507,9 +508,11 @@ namespace p2p {
             r.lists.insert(out.card.pubkey);
             if (visitLatest) {
                 // In reverse segment order, the first live row (or tombstone above)
-                // is the current state for this infohash. Do not retain the full row.
+                // is the current state for this infohash. Count and visit the latest
+                // live row without retaining a catalog-wide MeshRecord index.
                 if (!seen.insert(r.ih).second) return "";
-                recordVisitor(r);
+                ++liveRecords;
+                if (recordVisitor) recordVisitor(r);
                 return "";
             }
             if (!retainRecords) return "";
@@ -593,9 +596,12 @@ namespace p2p {
         if (retainRecords) {
             for (auto &r : records) out.records.push_back(std::move(r.second));
             out.card.records = static_cast<int>(out.records.size());
+        } else if (visitLatest) {
+            out.card.records = static_cast<int>(std::min<size_t>(
+                liveRecords, static_cast<size_t>(std::numeric_limits<int>::max())));
         } else {
-            // Validate every record without keeping a temporary catalog-wide index.
-            // The signed descriptors carry a bounded line count (including tombstones).
+            // Lightweight manifest-only reads expose a signed upper-bound (line count,
+            // including tombstones). Callers needing a live total use visitor-only mode.
             for (const auto &d : out.files) {
                 if (d.kind == "records" && d.selected)
                     out.card.records += static_cast<int>(std::min<int64_t>(d.records,
@@ -1156,7 +1162,7 @@ namespace p2p {
         e["seq"] = old.card.seq + 1;
         if (snapshot) e["snapshot"] = old.card.seq;
         auto candidate = encodeSigned(e, pk, sk);
-        Loaded next; err = read(dir, next, &candidate, nullptr, true, false); if (!err.empty()) return err;
+        Loaded next; err = read(dir, next, &candidate, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {}); if (!err.empty()) return err;
         for (const auto &f : next.files) if (f.kind == "records" && !f.selected) return "record disk budget exceeded";
         auto p = policy(pubkey); int64_t mediaBytes = 0;
         for (const auto &f : next.files) if (f.kind != "records") mediaBytes += f.bytes;
@@ -1184,7 +1190,7 @@ namespace p2p {
 
     std::string Mesh::accept(const std::string &dir, const std::string &expectedPk, int64_t expectedSeq, bool rejectMetaChild) {
         std::lock_guard<std::mutex> writer(m_writeMutex);
-        Loaded l; auto err = read(dir, l, nullptr, nullptr, true, false); if (!err.empty()) return err;
+        Loaded l; auto err = read(dir, l, nullptr, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {}); if (!err.empty()) return err;
         if ((!expectedPk.empty() && l.card.pubkey != expectedPk) || (expectedSeq >= 0 && l.card.seq != expectedSeq)) return "pointer/manifest key or version mismatch";
         if (rejectMetaChild && l.card.meta) return "nested meta-lists are not allowed";
         for (const auto &item : l.card.items) {
@@ -1213,7 +1219,7 @@ namespace p2p {
                 if (!readFile(to + "/" + f.path, existing, f.kind == "records" ? kMaxSegmentBytes : kMaxPackBytes) || existing != bytes) return "immutable filename collision";
             } else if (!immutableFile(to + "/" + f.path, bytes, tx)) return "cannot copy version file";
         }
-        Loaded next; err = read(to, next, &manifest, nullptr, true, false); if (!err.empty()) return err;
+        Loaded next; err = read(to, next, &manifest, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {}); if (!err.empty()) return err;
         if (!writeFile(to + "/manifest.ben", manifest)) return "cannot copy manifest";
         tx.committed = true;
         prune(pk, next, p);
