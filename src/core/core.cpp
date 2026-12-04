@@ -527,6 +527,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
                           m_config.httpLoopbackOnly,
                           [this](const HttpRequest &req) {
                               return requestBodyLimit(req, m_config.httpPrefix, m_auth, m_mesh);
+                          },
+                          [this](const std::string &line) {
+                              log("%s", line.c_str());
                           })) {
             log("[Web] cannot listen on port %d", m_config.httpPort);
             stop();
