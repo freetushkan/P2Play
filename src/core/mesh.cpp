@@ -1213,7 +1213,7 @@ namespace p2p {
                 if (!readFile(to + "/" + f.path, existing, f.kind == "records" ? kMaxSegmentBytes : kMaxPackBytes) || existing != bytes) return "immutable filename collision";
             } else if (!immutableFile(to + "/" + f.path, bytes, tx)) return "cannot copy version file";
         }
-        Loaded next; err = read(to, next, &manifest, nullptr, true, retainRecords); if (!err.empty()) return err;
+        Loaded next; err = read(to, next, &manifest, nullptr, true, false); if (!err.empty()) return err;
         if (!writeFile(to + "/manifest.ben", manifest)) return "cannot copy manifest";
         tx.committed = true;
         prune(pk, next, p);
