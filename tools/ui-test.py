@@ -1639,18 +1639,19 @@ if (sorted.map(x => x.index).join(",") !== "1,2,10") process.exit(1);
     rate_start = app.find("function bytes(n){")
     rate_end = app.find("\n", app.find("function formatRate(value){", rate_start))
     if rate_start < 0 or rate_end < 0:
-        check(False, "byte-rate formatter helpers are present for behavior regression")
+        check(False, "bit-rate formatter helpers are present for behavior regression")
     else:
         rate_test = "function tr(value){return value;}\n" + app[rate_start:rate_end] + """
-if (formatRate(0) !== "0 B/s") process.exit(1);
-if (formatRate(1024) !== "1.0 KiB/s") process.exit(1);
-if (formatRate(1048576) !== "1.0 MiB/s") process.exit(1);
+if (formatRate(0) !== "0 bit/s") process.exit(1);
+if (formatRate(1) !== "8 bit/s") process.exit(1);
+if (formatRate(1024) !== "8.19 kbit/s") process.exit(1);
+if (formatRate(1048576) !== "8.39 Mbit/s") process.exit(1);
 """
         try:
             result = subprocess.run(["node", "-e", rate_test], capture_output=True,
                                     text=True, timeout=10, check=False)
             check(result.returncode == 0,
-                  "torrent download and upload rates use B/s, KiB/s and MiB/s")
+                  "torrent download and upload rates use bit/s, kbit/s and Mbit/s")
         except (OSError, subprocess.TimeoutExpired):
             check(False, "Node.js is available to run transfer-rate formatting regression")
     check('"detail-cover-refresh"' in page and
