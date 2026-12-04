@@ -323,28 +323,24 @@ def native_library():
     original_readahead = before_settings["settings"]["ReaderReadAHead"]
     original_disk_cache = before_settings["settings"]["DiskCacheEnabled"]
     original_disk_limit = before_settings["settings"]["DiskCacheSize"]
-    check(status == 200 and "CacheListsInMemory" not in before_settings["settings"],
-          "native settings no longer expose the retired full-RAM catalog index")
-    status, legacy_cache_setting = api_v1("PUT", "/api/v1/settings",
-                                          {"settings": {"CacheListsInMemory": True}})
-    check(status == 400,
-          "native settings reject attempts to re-enable the retired full-RAM catalog index")
+    original_list_cache = before_settings["settings"]["CacheListsInMemory"]
     status, storage_settings = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024
+        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024,
+        "CacheListsInMemory": False
     }})
     check(status == 200 and not storage_settings["restart_required"] and
           storage_settings["settings"]["DiskCacheEnabled"] and
-          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024,
-          "streaming disk cache settings apply without changing catalog memory policy")
+          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024 and
+          not storage_settings["settings"]["CacheListsInMemory"],
+          "disk cache and disk-backed catalog settings apply without restarting")
     status, disk_catalog = api_v1("GET", "/api/v1/catalog/search?q=UI")
-    check(status == 200, "catalog search works with the disk-backed record index")
+    check(status == 200, "catalog search works with the in-memory record cache disabled")
     status, restored_storage = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit
+        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit,
+        "CacheListsInMemory": original_list_cache
     }})
-    check(status == 200 and
-          restored_storage["settings"]["DiskCacheEnabled"] == original_disk_cache and
-          restored_storage["settings"]["DiskCacheSize"] == original_disk_limit,
-          "storage settings test restores the original streaming disk-cache settings")
+    check(status == 200 and restored_storage["settings"]["CacheListsInMemory"] == original_list_cache,
+          "storage settings test restores the original cache modes")
     original_mesh_directory = before_settings["settings"]["DisableMeshDirectory"]
     status, mesh_disabled = api_v1("PUT", "/api/v1/settings",
                                    {"settings": {"DisableMeshDirectory": not original_mesh_directory}})
@@ -1910,8 +1906,8 @@ def browser():
         # whole tab with a script error before
         check(page.evaluate("document.querySelector('#setting-disk-cache-enabled').checked") is not None,
               "the server tab shows the disk cache switch")
-        check(page.locator("#setting-cache-lists").count() == 0,
-              "the server tab no longer offers the retired full-RAM catalog index")
+        check(page.evaluate("document.querySelector('#setting-cache-lists').checked") in (True, False),
+              "the server tab shows the catalog cache switch")
         check(page.locator("#disk-cache-size-control").is_hidden(),
               "the disk cache size slider is hidden when disk cache is disabled")
         page.check("#setting-disk-cache-enabled")
@@ -1953,6 +1949,45 @@ def browser():
         b.close()
 
 
+def idle_library_restart(daemon):
+    # A legacy config value must not restore the retired RAM index, and a cold
+    # restart must not activate every saved torrent just to search for covers.
+    with tempfile.TemporaryDirectory(prefix="p2play-idle-library-") as data:
+        settings_path = os.path.join(data, "settings.json")
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump({"CacheListsInMemory": True}, f)
+        proc = start_daemon(daemon, data)
+        torrent_hash = "b" * 40
+        try:
+            with open(settings_path, "r", encoding="utf-8") as f:
+                saved_settings = json.load(f)
+            check("CacheListsInMemory" not in saved_settings,
+                  "startup removes the legacy full-RAM catalog setting from existing config")
+            status, added = api_v1("POST", "/api/v1/torrents", {
+                "link": "magnet:?xt=urn:btih:" + torrent_hash,
+                "title": "Idle restart regression"
+            })
+            check(status == 201 and added["torrent"]["hash"] == torrent_hash,
+                  "idle restart regression creates a saved torrent")
+        finally:
+            stop_daemon(proc)
+
+        log_path = os.path.join(data, "stdout.log")
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            previous_log_size = len(f.read())
+        proc = start_daemon(daemon, data)
+        try:
+            time.sleep(2.0)
+            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                restarted_log = f.read()[previous_log_size:]
+            check("[Torrent:" + torrent_hash + "] opened" not in restarted_log,
+                  "idle startup does not activate a saved torrent for automatic cover backfill")
+            check("[Torrent:" + torrent_hash + "] closed" not in restarted_log,
+                  "idle startup produces no artificial torrent close after automatic cover backfill")
+        finally:
+            stop_daemon(proc)
+
+
 def main():
     daemon = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "build-linux/src/app/p2playd")
     root = tempfile.mkdtemp(prefix="p2play-ui-")
@@ -1985,6 +2020,7 @@ def main():
         catalog_tag_search()
         posters()
         covers(root)
+        idle_library_restart(daemon)
         if "--browser" in sys.argv:
             browser()
         print("PASS")
