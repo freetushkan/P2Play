@@ -338,6 +338,7 @@ function openAddModal(){
  $("add-search-panel").hidden=true;
  $("library-add-form").reset();selectedCatalogTags=[];$("add-modal-title").textContent=tr("Add a torrent");
  var resetSuggestions=$("library-imdb-suggestions"),resetChoice=el("option","Choose a result");resetChoice.value="";resetSuggestions.replaceChildren(resetChoice);resetSuggestions.value="";resetSuggestions.hidden=true;
+ var resetField=resetSuggestions.closest("label");if(resetField)resetField.hidden=true;
  openModal("add-modal");
  $("library-link").focus();
 }
@@ -442,19 +443,23 @@ function populateProviderEditor(torrent){
  });
  var select=$("detail-imdb-suggestions"),placeholder=el("option","Choose a result");
  placeholder.value="";select.replaceChildren(placeholder);select.value="";select.hidden=true;
+ var field=select.closest("label");if(field)field.hidden=true;
 }
 async function findImdbSuggestions(titleFieldId,selectId,targetFieldId){
  var title=$(titleFieldId).value.trim();
  if(title.length<2)throw new Error("Enter the original title first.");
  var data=await native("/metadata/suggest",{title:title},"POST"),select=$(selectId),placeholder=el("option","Choose a result");
  placeholder.value="";select.replaceChildren(placeholder);
- (data.results||[]).forEach(function(result){
+ var results=Array.isArray(data.results)?data.results:[];
+ results.forEach(function(result){
   var label=result.title+(result.year?" ("+result.year+")":"")+" · "+result.id;
   var option=el("option",label);option.value=result.id;select.append(option);
  });
- select.value="";select.hidden=false;
+ var field=select.closest("label");
+ select.value="";select.hidden=results.length===0;
+ if(field)field.hidden=results.length===0;
  if(targetFieldId)$(targetFieldId).focus();
- status((data.results||[]).length+" IMDb matches.");
+ status(results.length+" IMDb matches.");
 }
 async function saveProviderMetadata(hash){
  var imdb=$("detail-imdb-id").value.trim(),kp=$("detail-kinopoisk-id").value.trim();

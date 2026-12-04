@@ -115,7 +115,7 @@
             <label>Kinopoisk ID<input id="detail-kinopoisk-id" type="text" maxlength="12" inputmode="numeric" placeholder="301"></label>
             <button type="button" id="detail-find-imdb" class="secondary">Find IMDb ID</button>
           </div>
-          <label class="wide">IMDb title matches<select id="detail-imdb-suggestions" hidden><option value="">Choose a result</option></select></label>
+          <label class="wide imdb-match-field" id="detail-imdb-matches-field" hidden>IMDb title matches<select id="detail-imdb-suggestions" hidden><option value="">Choose a result</option></select></label>
           <button type="button" id="detail-provider-save" class="secondary">Save provider IDs</button>
         </section>
         <div id="detail-summary"></div>
@@ -153,7 +153,7 @@
             <label>Kinopoisk ID<input id="library-kinopoisk-id" type="text" maxlength="12" inputmode="numeric" placeholder="301"></label>
             <button type="button" id="library-find-imdb" class="secondary">Find IMDb ID</button>
           </div>
-          <label class="wide">IMDb title matches<select id="library-imdb-suggestions" hidden><option value="">Choose a result</option></select></label>
+          <label class="wide imdb-match-field" hidden>IMDb title matches<select id="library-imdb-suggestions" hidden><option value="">Choose a result</option></select></label>
           <p class="hint wide">Choose a match rather than relying on the release filename. IDs are stored with the torrent and used for ratings and poster lookup.</p>
           <div class="form-divider wide admin-poster"><span>Shared poster (administrator only)</span></div>
           <label class="wide admin-poster">Poster image URL<input id="library-poster-url" type="url" maxlength="2048" placeholder="https://…"></label>
