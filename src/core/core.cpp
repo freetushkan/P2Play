@@ -533,12 +533,15 @@ return "P2Play/" P2P_NATIVE_VERSION;
             return false;
         }
         // The cover worker uses the core's authenticated loopback stream. Start it only
-        // after the HTTP listener has a real port, otherwise explicit cover jobs could be
-        // cached as permanent misses before their source can be read. Existing library
-        // torrents are deliberately not activated at startup just to backfill artwork:
-        // newly added torrents enqueue from onMetadata(), while explicit metadata refreshes
-        // enqueue through metadataRequest().
+        // after the HTTP listener has a real port, otherwise startup jobs could be cached
+        // as permanent misses before their source can be read.
         m_coverThread = std::thread(&Core::coverLoop, this);
+        // Backfill artwork for the existing saved library, as before. coverLoop skips
+        // records whose poster or validated on-disk cover cache already exists.
+        for (const auto &entry : m_torrents) {
+            const bool saved = entry.second->saved;
+            if (saved) coverRequest(entry.first);
+        }
         log("[Core] %s, libtorrent %s, storage %s, http port %d, %d torrents in the library, the owner's password %s",
             version(), LIBTORRENT_VERSION,
             m_cache ? ("ram " + std::to_string(m_settings.cacheSize >> 20) + " MB").c_str() : "disk",
