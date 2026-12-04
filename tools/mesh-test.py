@@ -90,8 +90,8 @@ def main():
     os.makedirs(b)
     proc = None
     try:
-        # Catalog records are disk-backed by default. A stored CacheListsInMemory
-        # choice can still opt into the RAM-backed index for owners who want it.
+        # Catalog records are always disk-backed. The retired setting must not
+        # appear in the API, and a legacy true value must be discarded on startup.
         defaults = os.path.join(root, "defaults")
         os.makedirs(defaults)
         with open(os.path.join(defaults, "settings.json"), "w", encoding="utf-8") as f:
@@ -99,29 +99,34 @@ def main():
         default_proc = ct.start_daemon(daemon, defaults)
         try:
             status, configured = call("/api/v1/settings")
-            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is False,
-                  "fresh Linux server keeps MediaMesh list records disk-backed by default")
+            check(status == 200 and "CacheListsInMemory" not in configured.get("settings", {}),
+                  "fresh Linux server does not expose a catalog RAM-cache setting")
         finally:
             ct.stop_daemon(default_proc)
 
-        # A persisted user choice must override the disk-backed default.
-        overridden = os.path.join(root, "overridden")
-        os.makedirs(overridden)
-        with open(os.path.join(overridden, "settings.json"), "w", encoding="utf-8") as f:
+        legacy = os.path.join(root, "legacy")
+        os.makedirs(legacy)
+        legacy_settings = os.path.join(legacy, "settings.json")
+        with open(legacy_settings, "w", encoding="utf-8") as f:
             json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": True}, f)
-        override_proc = ct.start_daemon(daemon, overridden)
+        legacy_proc = ct.start_daemon(daemon, legacy)
         try:
             status, configured = call("/api/v1/settings")
-            check(status == 200 and configured.get("settings", {}).get("CacheListsInMemory") is True,
-                  "saved CacheListsInMemory=true opts into the RAM-backed catalog index")
+            check(status == 200 and "CacheListsInMemory" not in configured.get("settings", {}),
+                  "legacy CacheListsInMemory=true cannot enable a RAM-backed index")
+            with open(legacy_settings, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            check("CacheListsInMemory" not in saved,
+                  "legacy CacheListsInMemory value is removed from persisted settings")
         finally:
-            ct.stop_daemon(override_proc)
+            ct.stop_daemon(legacy_proc)
 
         # This test covers local catalog APIs and manual import only. Keep its
-        # nodes outside public DHT and the directory rendezvous.
+        # nodes outside public DHT and the directory rendezvous. The record index
+        # is disk-backed unconditionally; no opt-in config is needed.
         for data in (a, b):
             with open(os.path.join(data, "settings.json"), "w") as f:
-                json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": True}, f)
+                json.dump({"DisableDHT": True, "DisableMeshDirectory": True}, f)
         proc = ct.start_daemon(daemon, a)
         check(call("/api/v1/lists")[1]["lists"] == [], "fresh server has no catalog lists")
         check(call("/api/v1/catalog/search?q=anything")[1]["results"] == [], "search is empty before a list is added")
