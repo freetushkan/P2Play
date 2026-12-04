@@ -10,10 +10,12 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace p2p {
 
@@ -97,7 +99,13 @@ namespace p2p {
         static std::string urlEncode(const std::string &s);
 
     private:
+        struct ClientWorker {
+            std::thread thread;
+            std::atomic<bool> done{false};
+        };
+
         void acceptLoop();
+        void reapWorkers(bool all = false);
 
         void serve(int fd, std::string peer);
         void closeClient(int fd);
@@ -114,6 +122,8 @@ namespace p2p {
         std::atomic<int> m_connections{0};
         std::mutex m_clientsMutex;
         std::set<int> m_clients;
+        std::mutex m_workersMutex;
+        std::vector<std::unique_ptr<ClientWorker>> m_workers;
     };
 
     const char *httpReason(int status);

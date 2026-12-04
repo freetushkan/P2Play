@@ -244,15 +244,34 @@ namespace p2p {
             // closeClient serializes removal/close to avoid fd-reuse races.
             for (int fd: m_clients) shutdown(fd, SHUT_RDWR);
         }
-        // Connection workers are detached, but each decrements this counter as its last
-        // access to HttpServer. Never destroy the handler/core while one is still running.
-        while (m_connections.load() > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        // libnx does not implement pthread_detach. Keep every connection worker
+        // joinable, interrupt its socket, then join it before destroying this server.
+        reapWorkers(true);
         m_handler = {};
         m_bodyLimit = {};
         m_errorHandler = {};
         m_port = 0;
+    }
+
+    void HttpServer::reapWorkers(bool all) {
+        std::vector<std::unique_ptr<ClientWorker>> completed;
+        {
+            std::lock_guard<std::mutex> lock(m_workersMutex);
+            auto it = m_workers.begin();
+            while (it != m_workers.end()) {
+                if (all || (*it)->done.load(std::memory_order_acquire)) {
+                    completed.push_back(std::move(*it));
+                    it = m_workers.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        // Do not hold m_workersMutex while joining: the accept loop is the only
+        // producer/reaper, but completed workers still need normal client cleanup.
+        for (auto &worker: completed) {
+            if (worker->thread.joinable()) worker->thread.join();
+        }
     }
 
     void HttpServer::reportException(const char *where, const std::exception &error) noexcept {
@@ -285,6 +304,9 @@ namespace p2p {
     void HttpServer::acceptLoop() {
         try {
             while (m_running) {
+                // Finished workers release their joinable thread handles continuously,
+                // rather than keeping one OS thread resource per request until shutdown.
+                reapWorkers();
                 fd_set readable;
                 FD_ZERO(&readable);
                 FD_SET(m_fd, &readable);
@@ -314,17 +336,54 @@ namespace p2p {
                     m_clients.insert(client);
                     m_connections++;
                 }
+                ClientWorker *workerState = nullptr;
+                bool workerRegistered = false;
                 try {
-                    std::thread worker(&HttpServer::serve, this, client, std::string(ip));
-                    worker.detach();
+                    auto state = std::make_unique<ClientWorker>();
+                    workerState = state.get();
+                    std::string peer(ip);
+                    {
+                        std::lock_guard<std::mutex> lock(m_workersMutex);
+                        m_workers.push_back(std::move(state));
+                        workerRegistered = true;
+                    }
+                    workerState->thread = std::thread(
+                            [this, workerState, client, peer = std::move(peer)]() mutable noexcept {
+                                try {
+                                    serve(client, std::move(peer));
+                                } catch (...) {
+                                    // serve normally contains request exceptions. Keep this final
+                                    // guard so an unexpected failure never escapes a thread entry.
+                                    reportFailure("HTTP connection worker escaped");
+                                    closeClient(client);
+                                }
+                                workerState->done.store(true, std::memory_order_release);
+                            });
                 } catch (const std::exception &e) {
+                    if (workerRegistered) {
+                        std::lock_guard<std::mutex> lock(m_workersMutex);
+                        auto it = std::find_if(m_workers.begin(), m_workers.end(),
+                                               [workerState](const std::unique_ptr<ClientWorker> &item) {
+                                                   return item.get() == workerState;
+                                               });
+                        if (it != m_workers.end()) m_workers.erase(it);
+                    }
                     reportException("cannot start HTTP connection worker", e);
                     closeClient(client);
                 } catch (...) {
+                    if (workerRegistered) {
+                        std::lock_guard<std::mutex> lock(m_workersMutex);
+                        auto it = std::find_if(m_workers.begin(), m_workers.end(),
+                                               [workerState](const std::unique_ptr<ClientWorker> &item) {
+                                                   return item.get() == workerState;
+                                               });
+                        if (it != m_workers.end()) m_workers.erase(it);
+                    }
                     reportFailure("cannot start HTTP connection worker");
                     closeClient(client);
                 }
             }
+            reapWorkers();
         } catch (const std::exception &e) {
             m_running = false;
             reportException("HTTP accept loop stopped", e);
@@ -342,8 +401,9 @@ namespace p2p {
                 closeClient(fd);
             }
         };
-        std::string requestContext = "HTTP connection worker";
+        std::string requestContext;
         try {
+            requestContext = "HTTP connection worker";
             int one = 1;
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 
@@ -397,23 +457,27 @@ namespace p2p {
             }
             finish();
         } catch (const std::exception &e) {
-            reportException(requestContext.c_str(), e);
+            reportException(requestContext.empty() ? "HTTP connection worker" : requestContext.c_str(), e);
             finish();
         } catch (...) {
-            reportFailure(requestContext.c_str());
+            reportFailure(requestContext.empty() ? "HTTP connection worker" : requestContext.c_str());
             finish();
         }
     }
 
     void HttpServer::closeClient(int fd) {
+        bool closed = false;
         {
             std::lock_guard<std::mutex> lock(m_clientsMutex);
-            m_clients.erase(fd);
-            shutdown(fd, SHUT_RDWR);
-            close(fd);
+            if (m_clients.erase(fd) != 0) {
+                shutdown(fd, SHUT_RDWR);
+                close(fd);
+                closed = true;
+            }
         }
-        // Last access to this: stop() may destroy the object once it sees zero.
-        m_connections--;
+        // Idempotent: the outer worker guard may close a client if serve fails before
+        // entering its own request-level exception handler.
+        if (closed) m_connections--;
     }
 
     std::string HttpServer::urlDecode(const std::string &s, bool plusIsSpace) {
