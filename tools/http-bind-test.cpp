@@ -67,6 +67,11 @@ int main() {
     if (server.port() == 0) return 1;
     ok &= check(connectTo("127.0.0.1", server.port()), "default listener accepts loopback connections");
     ok &= check(connectTo(external, server.port()), "default listener remains reachable on the network interface");
+    bool repeatedConnections = true;
+    for (int i = 0; i < 16; ++i) {
+        repeatedConnections = connectTo("127.0.0.1", server.port()) && repeatedConnections;
+    }
+    ok &= check(repeatedConnections, "listener handles repeated short-lived client workers");
     server.stop();
 
     ok &= check(server.start(0, handler, true), "loopback-only HTTP server starts on any free port");
