@@ -250,8 +250,9 @@ def native_library():
     info = (b"d6:lengthi1e4:name7:one.bin" +
             b"12:piece lengthi16384e6:pieces20:" + piece + b"e")
     torrent_file = b"d4:info" + info + b"e"
-    body, content_type = multipart({"title": "Uploaded", "category": "Files"},
-                                   "uploaded.torrent", torrent_file)
+    # A non-empty poster marker disables automatic cover extraction for this tiny fixture.
+    body, content_type = multipart({"title": "Uploaded", "category": "Files",
+                                    "poster": "fixture-poster"}, "uploaded.torrent", torrent_file)
     status, uploaded = api_v1("POST", "/api/v1/torrents", body, content_type=content_type)
     file_hash = uploaded["torrent"]["hash"] if uploaded and uploaded.get("torrent") else ""
     check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["category"] == "Files",
@@ -282,6 +283,39 @@ def native_library():
     status, detail = api_v1("GET", "/api/v1/torrents/" + file_hash)
     check(status == 200 and "file_stats" in detail["details"],
           "native detailed torrent route exposes file metadata and per-user playback state")
+    # Read-only library/file metadata endpoints must not reactivate an idle torrent.
+    status, settings_before_idle = api_v1("GET", "/api/v1/settings")
+    original_disconnect_timeout = settings_before_idle["settings"]["TorrentDisconnectTimeout"]
+    status, shortened_idle = api_v1("PUT", "/api/v1/settings",
+                                    {"settings": {"TorrentDisconnectTimeout": 5}})
+    check(status == 200 and shortened_idle["settings"]["TorrentDisconnectTimeout"] == 5,
+          "idle lifecycle regression temporarily shortens the disconnect timeout")
+    # Do not poll an owner-only torrent route while waiting: every authorized
+    # access refreshes lastUse and would itself postpone the idle close.
+    time.sleep(8.0)
+    status, cache_state = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    inactive = status == 200 and not cache_state["active"]
+    check(inactive, "uploaded test torrent reaches idle state before read-only metadata requests")
+    status, idle_files = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files")
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 200 and len(idle_files.get("files", [])) == 1 and
+          status2 == 200 and not idle_cache["active"],
+          "reading a cached file list does not reactivate an idle torrent")
+    status, idle_share = api_v1("POST", "/api/v1/torrents/" + file_hash + "/files/0/share", {})
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 200 and idle_share.get("file") == "one.bin" and
+          status2 == 200 and not idle_cache["active"],
+          "creating a share URL from cached file metadata does not reactivate an idle torrent")
+    status, idle_cover = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/0/cover")
+    status2, idle_cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
+    check(status == 404 and status2 == 200 and not idle_cache["active"],
+          "a missing cached file cover does not wake a torrent just to return 404")
+    status, wake = api_v1("POST", "/api/v1/torrents/" + file_hash + "/wake", {})
+    check(status == 200 and wake.get("status") == "active",
+          "the explicit wake route still activates a torrent when requested")
+    status, restored_idle = api_v1("PUT", "/api/v1/settings",
+                                   {"settings": {"TorrentDisconnectTimeout": original_disconnect_timeout}})
+    check(status == 200, "idle lifecycle regression restores the original disconnect timeout")
     status, file_list = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files");
     status, file_share = api_v1("POST", "/api/v1/torrents/" + file_hash + "/files/0/share", {})
     check(status == 200 and "/files/0/stream?token=" in file_share["url"] and file_share["file"],
@@ -323,24 +357,28 @@ def native_library():
     original_readahead = before_settings["settings"]["ReaderReadAHead"]
     original_disk_cache = before_settings["settings"]["DiskCacheEnabled"]
     original_disk_limit = before_settings["settings"]["DiskCacheSize"]
-    original_list_cache = before_settings["settings"]["CacheListsInMemory"]
+    check(status == 200 and "CacheListsInMemory" not in before_settings["settings"],
+          "native settings no longer expose the retired full-RAM catalog index")
+    status, legacy_cache_setting = api_v1("PUT", "/api/v1/settings",
+                                          {"settings": {"CacheListsInMemory": True}})
+    check(status == 400,
+          "native settings reject attempts to re-enable the retired full-RAM catalog index")
     status, storage_settings = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024,
-        "CacheListsInMemory": False
+        "DiskCacheEnabled": True, "DiskCacheSize": 3 * 1024 * 1024 * 1024
     }})
     check(status == 200 and not storage_settings["restart_required"] and
           storage_settings["settings"]["DiskCacheEnabled"] and
-          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024 and
-          not storage_settings["settings"]["CacheListsInMemory"],
-          "disk cache and disk-backed catalog settings apply without restarting")
+          storage_settings["settings"]["DiskCacheSize"] == 3 * 1024 * 1024 * 1024,
+          "streaming disk cache settings apply without changing catalog memory policy")
     status, disk_catalog = api_v1("GET", "/api/v1/catalog/search?q=UI")
-    check(status == 200, "catalog search works with the in-memory record cache disabled")
+    check(status == 200, "catalog search works with the disk-backed record index")
     status, restored_storage = api_v1("PUT", "/api/v1/settings", {"settings": {
-        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit,
-        "CacheListsInMemory": original_list_cache
+        "DiskCacheEnabled": original_disk_cache, "DiskCacheSize": original_disk_limit
     }})
-    check(status == 200 and restored_storage["settings"]["CacheListsInMemory"] == original_list_cache,
-          "storage settings test restores the original cache modes")
+    check(status == 200 and
+          restored_storage["settings"]["DiskCacheEnabled"] == original_disk_cache and
+          restored_storage["settings"]["DiskCacheSize"] == original_disk_limit,
+          "storage settings test restores the original streaming disk-cache settings")
     original_mesh_directory = before_settings["settings"]["DisableMeshDirectory"]
     status, mesh_disabled = api_v1("PUT", "/api/v1/settings",
                                    {"settings": {"DisableMeshDirectory": not original_mesh_directory}})
@@ -1906,8 +1944,8 @@ def browser():
         # whole tab with a script error before
         check(page.evaluate("document.querySelector('#setting-disk-cache-enabled').checked") is not None,
               "the server tab shows the disk cache switch")
-        check(page.evaluate("document.querySelector('#setting-cache-lists').checked") in (True, False),
-              "the server tab shows the catalog cache switch")
+        check(page.locator("#setting-cache-lists").count() == 0,
+              "the server tab no longer offers the retired full-RAM catalog index")
         check(page.locator("#disk-cache-size-control").is_hidden(),
               "the disk cache size slider is hidden when disk cache is disabled")
         page.check("#setting-disk-cache-enabled")

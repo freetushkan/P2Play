@@ -11,10 +11,6 @@ include(cmake/toolchain.cmake)
 
 project(p2play C CXX)
 
-# Catalog records remain disk-backed by default on every platform. The optional
-# MediaMesh RAM index remains an explicit owner setting, not a platform default.
-add_compile_definitions(P2PLAY_DEFAULT_CACHE_LISTS_IN_MEMORY=0)
-
 set(VERSION_MAJOR "0")
 set(VERSION_MINOR "1")
 
@@ -40,7 +36,15 @@ if (PLATFORM_SWITCH OR PLATFORM_PS4)
 endif ()
 if (PLATFORM_SWITCH)
     include_directories(BEFORE SYSTEM ${CMAKE_CURRENT_SOURCE_DIR}/compat/switch)
-    add_compile_definitions(BOOST_ASIO_DISABLE_LOCAL_SOCKETS BOOST_ASIO_USE_NULL_SIGNAL_BLOCKER)
+    # libnx threads do not provide a usable compiler TLS pointer (TPIDR_EL0).
+    # Keep Asio on pthread-specific storage and make libtorrent use its
+    # mutex-protected process-wide RNG instead of C++ thread_local state.
+    add_compile_definitions(
+        BOOST_ASIO_DISABLE_LOCAL_SOCKETS
+        BOOST_ASIO_USE_NULL_SIGNAL_BLOCKER
+        BOOST_ASIO_DISABLE_THREAD_KEYWORD_EXTENSION
+        BOOST_NO_CXX11_THREAD_LOCAL
+    )
 elseif (PLATFORM_PS4)
     add_compile_definitions(BOOST_ASIO_DISABLE_KQUEUE)
 endif ()

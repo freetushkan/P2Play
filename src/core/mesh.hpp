@@ -84,11 +84,8 @@ namespace p2p {
         static constexpr size_t kMaxMetaItems = 256;
         static constexpr size_t kMaxMetaAnnotationBytes = 2048;
 
-        void load(const std::string &dataDir, std::function<void(const std::string &)> log,
-                  bool cacheRecordsInMemory = true);
-        // Keep only list cards and signed file descriptors in memory. Records remain on disk
-        // and are read when searched or requested; changing this at runtime is supported.
-        void setRecordCache(bool enabled);
+        // Keep only signed list cards and file descriptors in memory; records are disk-backed.
+        void load(const std::string &dataDir, std::function<void(const std::string &)> log);
         std::vector<MeshList> lists() const;
         bool list(const std::string &pubkey, MeshList &out) const;
         std::vector<std::string> tags() const;
@@ -141,15 +138,12 @@ namespace p2p {
                          std::function<void(const MeshRecord &)> recordVisitor = {}) const;
         std::string publish(const std::string &pubkey, bool snapshot, int64_t &seq,
                             const std::string *replacement = nullptr, int *inputRecords = nullptr);
-        void rebuild();
         void prune(const std::string &pubkey, const Loaded &version, const MeshPolicy &policy);
         std::string m_dir;
         std::function<void(const std::string &)> m_log;
         mutable std::mutex m_mutex;
         mutable std::mutex m_writeMutex; // serialize disk transactions, never held by network code
         std::map<std::string, Loaded> m_lists;
-        std::map<std::string, MeshRecord> m_index;
-        bool m_cacheRecordsInMemory = true;
     };
     std::string meshFold(const std::string &s);
 }

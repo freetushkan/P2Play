@@ -7,12 +7,15 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace p2p {
 
@@ -71,13 +74,15 @@ namespace p2p {
     public:
         using Handler = std::function<void(const HttpRequest &, HttpResponse &)>;
         using BodyLimit = std::function<size_t(const HttpRequest &)>;
+        using ErrorHandler = std::function<void(const std::string &)>;
         static constexpr size_t kDefaultMaxRequestBodyBytes = 16u * 1024u * 1024u;
 
         ~HttpServer();
 
         // port 0: any free one (port() tells which). The optional policy can raise
         // the body limit for a narrowly matched, authenticated upload route.
-        bool start(uint16_t port, Handler handler, bool loopbackOnly = false, BodyLimit bodyLimit = {});
+        bool start(uint16_t port, Handler handler, bool loopbackOnly = false,
+                   BodyLimit bodyLimit = {}, ErrorHandler errorHandler = {});
 
         // Stop the listener without terminating already accepted connections.
         void stopAccepting();
@@ -94,20 +99,31 @@ namespace p2p {
         static std::string urlEncode(const std::string &s);
 
     private:
+        struct ClientWorker {
+            std::thread thread;
+            std::atomic<bool> done{false};
+        };
+
         void acceptLoop();
+        void reapWorkers(bool all = false);
 
         void serve(int fd, std::string peer);
         void closeClient(int fd);
+        void reportException(const char *where, const std::exception &error) noexcept;
+        void reportFailure(const char *where) noexcept;
 
         int m_fd = -1;
         uint16_t m_port = 0;
         Handler m_handler;
         BodyLimit m_bodyLimit;
+        ErrorHandler m_errorHandler;
         std::thread m_thread;
         std::atomic<bool> m_running{false};
         std::atomic<int> m_connections{0};
         std::mutex m_clientsMutex;
         std::set<int> m_clients;
+        std::mutex m_workersMutex;
+        std::vector<std::unique_ptr<ClientWorker>> m_workers;
     };
 
     const char *httpReason(int status);

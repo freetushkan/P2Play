@@ -127,6 +127,7 @@ def parser():
         elif action == "publish":
             cmd.add_argument("--server", default=os.getenv("P2PLAY_SERVER", "http://127.0.0.1:8660"))
             cmd.add_argument("--username", default=os.getenv("P2PLAY_USER", "owner"))
+            cmd.add_argument("--description", help="описание нового списка; существующий список изменить нельзя")
     return cli
 
 
@@ -528,7 +529,7 @@ class Api(p.P2PlayApi):
         return super().request(method, path, *args, **kwargs)
 
 
-def publish(sid, folder, api):
+def publish(sid, folder, api, description=None):
     meta = load(folder / 'ready.json')
     catalog = folder / 'catalog.ndjson'
     if catalog.stat().st_size > p.MAX_IMPORT_BYTES:
@@ -553,6 +554,8 @@ def publish(sid, folder, api):
         if len(matches) > 1:
             raise ValueError('Несколько списков с таким именем; выбери ключ вручную в list.json.')
         key = matches[0] if matches else None
+    if key and description is not None:
+        raise ValueError('Description можно задать только при создании списка; API публикации не умеет менять описание существующего списка.')
     status = api.status(key) if key else None
     if status and status.get('pending'):
         raise ValueError('В списке уже есть staged-записи. Разберись с ними перед полным замещением.')
@@ -567,7 +570,8 @@ def publish(sid, folder, api):
             print('  Пропущено.')
             return
     if not key:
-        key = api.create_list(NAMES[sid], f'Каталог {NAMES[sid]}')
+        list_description = description if description is not None else f'Каталог {NAMES[sid]}'
+        key = api.create_list(NAMES[sid], list_description)
     if not re.fullmatch(r'[0-9a-f]{64}', key):
         raise ValueError('Узел вернул некорректный ключ списка.')
     save(keyfile, {'server': api.base_url, 'pubkey': key})
@@ -630,7 +634,7 @@ def main():
                 else:
                     if not (folder / "ready.json").is_file():
                         raise ValueError("Нет готового файла. Сначала запусти prepare для этого источника.")
-                    publish(sid, folder, api)
+                    publish(sid, folder, api, args.description)
             except (ValueError, KeyError, OSError, TypeError, p.PublisherError, g.GrabberError) as exc:
                 print(f"  Не получилось: {exc}", file=sys.stderr, flush=True)
                 if args.action == "publish":

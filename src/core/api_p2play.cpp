@@ -559,7 +559,7 @@ namespace p2p {
             json next = settingsJson();
             bool restartRequired = false;
             static const std::set<std::string> booleanKeys = {
-                "UseDisk", "DiskCacheEnabled", "CacheListsInMemory", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
+                "UseDisk", "DiskCacheEnabled", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
                 "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP"
             };
             static const std::set<std::string> integerKeys = {
@@ -825,8 +825,27 @@ namespace p2p {
                 return apiError(res, 400, "wait must be between 0 and 120 seconds");
             }
             TemporaryLease operationLease;
-            auto ensureMetadata = [&](size_t defaultSeconds) {
+            auto ensureMetadata = [&](size_t defaultSeconds, bool requireActive = false) {
+                // Stored file metadata is immutable for a torrent infohash. Read-only
+                // library routes must not activate libtorrent again merely to return it.
+                if (!owns(torrent, user.id)) {
+                    apiError(res, 404, "torrent preview has expired");
+                    return false;
+                }
+                bool filesCached = false;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    filesCached = !torrent->rec.files.empty();
+                }
+                if (filesCached && !requireActive) return true;
+
                 if (!operationLease) {
+                    // Record the exact API route when it turns an idle torrent into a
+                    // temporary libtorrent session. This makes recurring wakeups traceable.
+                    log("[API] temporary torrent activation: %s %s (%s, cached_files=%d)",
+                        req.method.c_str(), req.path.c_str(),
+                        requireActive ? "active operation" : "file metadata unavailable",
+                        filesCached ? 1 : 0);
                     std::string addError;
                     operationLease = addTemporary(hash, addError);
                     if (!operationLease) {
@@ -834,8 +853,8 @@ namespace p2p {
                         return false;
                     }
                 }
-                // A volatile preview grant may expire while this HTTP request is being
-                // dispatched. Revalidate it after acquiring the scoped server reference.
+                // Revalidate after acquiring the scoped reference: a volatile preview
+                // grant may expire while this HTTP request is being dispatched.
                 if (!owns(torrent, user.id)) {
                     apiError(res, 404, "torrent preview has expired");
                     return false;
@@ -952,7 +971,7 @@ namespace p2p {
             }
 
             if (count == 5 && at(4) == "wake" && method == "POST") {
-                if (!ensureMetadata(kNativeInfoTimeout.count())) return true;
+                if (!ensureMetadata(kNativeInfoTimeout.count(), true)) return true;
                 return apiOk(res, 200, {{"status", "active"}, {"torrent", item(torrent)}});
             }
 
@@ -1145,10 +1164,17 @@ namespace p2p {
                 json media;
                 bool hasCover = false;
                 if (method == "POST") {
+                    // An explicit refresh probes the torrent file itself; it must hold an
+                    // active session even when the file table is already cached on disk.
+                    if (!ensureMetadata(kNativeInfoTimeout.count(), true)) return true;
                     fileMediaForget(hash, index);
                 } else if (get && fileMediaRead(hash, index, media, &hasCover)) {
                     return fileMediaResponse(index, selected, media, hasCover);
-                } else if (!get) {
+                } else if (get) {
+                    // The cached result is absent, so the server-side probe needs the
+                    // torrent stream. A cache hit above never wakes an idle torrent.
+                    if (!ensureMetadata(kNativeInfoTimeout.count(), true)) return true;
+                } else {
                     return apiError(res, 405, "method not allowed");
                 }
                 std::string probeError;
@@ -1233,7 +1259,7 @@ namespace p2p {
             if (count == 7 && at(4) == "files" && at(6) == "stream" && get) {
                 int index = -1;
                 if (!parseFileIndex(at(5), index)) return apiError(res, 400, "file index is invalid");
-                if (!ensureMetadata(kNativeInfoTimeout.count())) return true;
+                if (!ensureMetadata(kNativeInfoTimeout.count(), true)) return true;
                 FileInfo selected;
                 if (!fileAt(index, selected)) return apiError(res, 404, "file not found");
                 stream(torrent, selected.legacyId, req, res);
