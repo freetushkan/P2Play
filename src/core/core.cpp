@@ -819,6 +819,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         m_activeForceEncrypt = m_settings.forceEncrypt;
         m_activeAllowPrivateDhtNodes = m_settings.allowPrivateDhtNodes;
         m_activeDisablePex = m_settings.disablePex;
+        m_activeDisablePex = m_settings.disablePex;
 
         lt::settings_pack sp;
         const std::string port = std::to_string(m_settings.listenPort);
@@ -850,7 +851,6 @@ return "P2Play/" P2P_NATIVE_VERSION;
         // nodes do not weaken routing/search address validation.
         sp.set_bool(lt::settings_pack::enable_dht, !m_settings.disableDht);
         sp.set_str(lt::settings_pack::dht_bootstrap_nodes, m_sessionDhtBootstrap);
-        sp.set_bool(lt::settings_pack::outgoing_tcp_port, true);
         sp.set_int(lt::settings_pack::out_enc_policy,
                    m_activeForceEncrypt ? lt::settings_pack::pe_forced : lt::settings_pack::pe_enabled);
         sp.set_int(lt::settings_pack::in_enc_policy,
@@ -1048,20 +1048,23 @@ return "P2Play/" P2P_NATIVE_VERSION;
         m_session->apply_settings(sp);
         // The active, already-resolved bootstrap list is fixed until restart.
         // Never feed a newly edited hostname to libtorrent's local resolver.
-        size_t pos = 0;
-        while (pos < m_sessionDhtBootstrap.size()) {
-            const size_t end = m_sessionDhtBootstrap.find(',', pos);
-            const std::string node = m_sessionDhtBootstrap.substr(
-                pos, end == std::string::npos ? std::string::npos : end - pos);
-            const size_t colon = node.rfind(':');
-            if (colon != std::string::npos) {
-                std::string host = node.substr(0, colon);
-                if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
-                    host = host.substr(1, host.size() - 2);
+        if (!m_settings.disableDht && !m_dhtBootstrapAdded) {
+            size_t pos = 0;
+            while (pos < m_sessionDhtBootstrap.size()) {
+                const size_t end = m_sessionDhtBootstrap.find(',', pos);
+                const std::string node = m_sessionDhtBootstrap.substr(
+                    pos, end == std::string::npos ? std::string::npos : end - pos);
+                const size_t colon = node.rfind(':');
+                if (colon != std::string::npos) {
+                    std::string host = node.substr(0, colon);
+                    if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
+                        host = host.substr(1, host.size() - 2);
+                    }
+                    m_session->add_dht_node({host, std::atoi(node.c_str() + colon + 1)});
                 }
-                m_session->add_dht_node({host, std::atoi(node.c_str() + colon + 1)});
+                pos = end == std::string::npos ? m_sessionDhtBootstrap.size() : end + 1;
             }
-            pos = end == std::string::npos ? m_sessionDhtBootstrap.size() : end + 1;
+            m_dhtBootstrapAdded = true;
         }
     }
 

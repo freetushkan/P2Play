@@ -349,6 +349,8 @@ namespace p2p {
         std::string m_sessionDhtBootstrap; // resolved once before session startup, through SOCKS when enabled
         bool m_activeForceEncrypt = false;
         bool m_activeAllowPrivateDhtNodes = false;
+        bool m_activeDisablePex = false;
+        bool m_dhtBootstrapAdded = false;
         std::unique_ptr<lt::session> m_session;
         HttpServer m_http;
 
