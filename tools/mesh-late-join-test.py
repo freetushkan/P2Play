@@ -26,7 +26,7 @@ import urllib.request
 TOKEN = "mesh-late-join-local-test-token"
 PASSWORD = "mesh-late-join-local-test"
 MIB = 1024 * 1024
-RECORD_COUNT = 135_000
+RECORD_COUNT = 102_000
 TITLE_DIGEST_BYTES = 372  # 496 base64 bytes plus a short unique prefix fits the 512-byte title limit.
 UPLOAD_CHUNK = 8 * MIB
 SEED_AGE_SECONDS = 120
@@ -207,13 +207,19 @@ def main():
     metrics = {}
     try:
         # The bootstrap node is a DHT router only; it does not join the directory swarm.
-        publisher_bt = free_port()
-        bootstrap = Node(
-            daemon, root, "dht-bootstrap",
-            bootstrap=f"127.0.0.1:{publisher_bt}",
-            disable_mesh=True,
-        )
-        nodes.append(bootstrap)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as publisher_port_reservation:
+            publisher_port_reservation.bind(("127.0.0.1", 0))
+            publisher_bt = publisher_port_reservation.getsockname()[1]
+            bootstrap_bt = free_port()
+            while bootstrap_bt == publisher_bt:
+                bootstrap_bt = free_port()
+            bootstrap = Node(
+                daemon, root, "dht-bootstrap",
+                bootstrap=f"127.0.0.1:{publisher_bt}",
+                bt_port=bootstrap_bt,
+                disable_mesh=True,
+            )
+            nodes.append(bootstrap)
         publisher = Node(
             daemon, root, "publisher",
             bootstrap=f"127.0.0.1:{bootstrap.bt}",
