@@ -434,6 +434,7 @@ jobs:
       # Cache the Gradle wrapper and resolved dependencies. Allow trusted branch
       # builds to seed their own cache; keep fork PR caches read-only.
       - uses: gradle/actions/setup-gradle@v6
+        continue-on-error: true
         with:
           cache-provider: basic
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
