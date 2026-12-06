@@ -66,7 +66,7 @@ select{
 .library-row .torrent-title{display:inline-block;max-width:100%;margin:0 0 7px;border-bottom:1px dashed transparent;cursor:text;overflow-wrap:anywhere}
 .library-row .torrent-title:hover{border-bottom-color:var(--muted)}
 .library-row .title-editor{width:100%;min-height:35px;margin:0 0 7px;padding:6px 8px;font-size:14px;font-weight:700}
-.library-row .category-editor{width:min(190px,100%);min-height:31px;margin-top:8px;padding:5px 8px;font-size:11px}
+.library-row .mark-editor{width:min(190px,100%);min-height:31px;margin-top:8px;padding:5px 8px;font-size:11px}
 .library-actions{grid-column:1/-1;justify-content:flex-start;gap:8px;padding-top:0;border-top:0}
 .library-actions button{flex:0 0 auto;min-width:96px;min-height:35px;padding:7px 12px;font-size:11px}
 .library-actions button.danger{margin-right:0}
@@ -100,7 +100,7 @@ select{
  .library-row>.cover-thumb,.library-row>.cover-placeholder{width:70px;height:100px}
  .library-actions{grid-column:1/-1;gap:7px}
  .library-actions button{min-width:0;flex:0 0 auto;padding:6px 9px}
- .library-row .category-editor{width:100%}
+ .library-row .mark-editor{width:100%}
  #dialog-modal.modal-backdrop{align-items:center;padding:18px}
  #dialog-modal .modal-card{width:min(480px,100%);max-height:82vh;border-radius:20px;padding:20px}
 }
@@ -138,7 +138,7 @@ select{
 
 .torrent-active-dot{display:inline-block;width:7px;height:7px;margin:0 7px 0 1px;border-radius:50%;background:var(--success);box-shadow:0 0 0 1px var(--surface);vertical-align:middle}
 
-/* Provider-scoped IDs are visually distinct from ordinary category tags. */
+/* Provider-scoped IDs are visually distinct from ordinary catalog tags. */
 .catalog-identifiers{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px;min-width:0}
 .catalog-identifier{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 8px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;background:var(--accent-soft);color:var(--text);font-size:11px;line-height:1.45;overflow-wrap:anywhere}
 .catalog-identifier strong{color:var(--accent);font-weight:750}

@@ -60,7 +60,7 @@
       <h2 id="search-heading" class="icon-heading"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 5 5"></path></svg>Search catalogs</h2>
       <form id="search-form" class="search-form">
         <label>Title<input id="query" type="search" maxlength="512" placeholder="Film, series or release name"></label>
-        <label class="tag-input-label">Category<input id="tag" maxlength="128" placeholder="Any category" autocomplete="off" aria-controls="tag-suggestions"><div id="tag-suggestions" class="tag-suggestions" role="listbox" hidden></div></label>
+        <label class="tag-input-label">Tag<input id="tag" maxlength="128" placeholder="Any tag" autocomplete="off" aria-controls="tag-suggestions"><div id="tag-suggestions" class="tag-suggestions" role="listbox" hidden></div></label>
         <button type="submit"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>Search</button>
       </form>
       <div id="results" class="rows" aria-live="polite"></div>
@@ -80,7 +80,7 @@
         <h3>Filter and sort</h3>
         <form id="library-filter-form" class="library-filter">
           <label>Search<input id="library-query" type="search" maxlength="512" placeholder="Title, infohash or tag"></label>
-          <label>Tag<select id="library-category"><option value="">All tags</option><option value="none">Untagged</option></select></label>
+          <label>Tag<select id="library-mark"><option value="">All tags</option><option value="none">Untagged</option></select></label>
           <label>Sort by<select id="library-sort"><option value="date">Date added</option><option value="title">Title</option><option value="size">Size</option></select></label>
           <label>Order<select id="library-order"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
           <button type="submit">Apply</button>
@@ -145,7 +145,7 @@
           <label class="wide">Or choose a .torrent file<input id="library-file" name="file" type="file" accept=".torrent,application/x-bittorrent"></label>
           <div class="form-divider wide"><span>Details (optional)</span></div>
           <label>Display title<input id="library-title" type="text" maxlength="512"></label>
-          <label>Tag<input id="library-new-category" type="text" maxlength="128"></label>
+          <label>Tag<input id="library-new-mark" type="text" maxlength="128"></label>
           <div class="form-divider wide"><span>Provider metadata (optional)</span></div>
           <label class="wide">Original title<input id="library-original-title" type="text" maxlength="256" placeholder="Original film or series title"></label>
           <div class="identifier-search-row wide">
@@ -172,7 +172,7 @@
         <div class="modal-header search-modal-heading"><div><p class="eyebrow">CATALOG SEARCH</p><h3>Find a release</h3></div><button id="add-search-close" type="button" class="secondary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 6-6 6 6 6m-6-6h16"></path></svg>Back to add</button></div>
         <form id="add-search-form" class="search-form compact-search">
           <label>Title<input id="add-query" type="search" maxlength="512" placeholder="Film, series or release name"></label>
-          <label class="tag-input-label">Category<input id="add-tag" maxlength="128" placeholder="Any category" autocomplete="off" aria-controls="add-tag-suggestions"><div id="add-tag-suggestions" class="tag-suggestions" role="listbox" hidden></div></label>
+          <label class="tag-input-label">Tag<input id="add-tag" maxlength="128" placeholder="Any tag" autocomplete="off" aria-controls="add-tag-suggestions"><div id="add-tag-suggestions" class="tag-suggestions" role="listbox" hidden></div></label>
           <button type="submit" class="primary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>Search</button>
         </form>
         <div id="add-search-results" class="rows" aria-live="polite"></div>

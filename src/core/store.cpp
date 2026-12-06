@@ -146,7 +146,7 @@ namespace p2p {
                 r.title = str(item, "title");
                 r.originalTitle = str(item, "original_title");
                 r.poster = str(item, "poster");
-                r.category = str(item, "category");
+                r.marks = item.contains("marks") ? str(item, "marks") : str(item, "category");
                 r.imdbRating = item.value("imdb_rating", 0.0);
                 r.imdbVotes = num(item, "imdb_votes");
                 r.kinopoiskRating = item.value("kinopoisk_rating", 0.0);
@@ -392,7 +392,7 @@ namespace p2p {
             }
             t.push_back({{"hash", r.hash}, {"link", r.link}, {"title", r.title},
                          {"original_title", r.originalTitle}, {"poster", r.poster},
-                         {"category", r.category}, {"tags", r.tags},
+                         {"marks", r.marks}, {"tags", r.tags},
                          {"imdb_rating", r.imdbRating}, {"imdb_votes", r.imdbVotes},
                          {"kinopoisk_rating", r.kinopoiskRating}, {"kinopoisk_votes", r.kinopoiskVotes},
                          {"metadata_updated", r.metadataUpdated},

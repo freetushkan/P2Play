@@ -28,8 +28,8 @@ namespace p2p {
         std::string title;
         std::string originalTitle;
         std::string poster;
-        std::string category;
-        std::vector<std::string> tags; // category and typed provider IDs, persisted with the library record
+        std::string marks; // user-assigned torrent tags; kept separate from catalog tags
+        std::vector<std::string> tags; // catalog tags and typed provider IDs, persisted with the library record
         double imdbRating = 0.0;
         int64_t imdbVotes = 0;
         double kinopoiskRating = 0.0;

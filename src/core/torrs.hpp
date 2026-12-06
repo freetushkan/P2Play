@@ -3,7 +3,7 @@
 // torrs:// links, TorrServer's TorrsHash (Silo internal/torrshash, TorrServe's TorrsHash.kt):
 // base62 of zlib(the 20 bytes of the v1 infohash, then fields: a tag byte; strings with a
 // little-endian uint16 length, the size as a little-endian int64). Tags: 0 title, 1 poster,
-// 2 tracker (repeated), 3 category, 4 size. Self-contained (an own inflate and deflate): zlib
+// 2 tracker (repeated), 3 legacy user mark, 4 size. Self-contained (an own inflate and deflate): zlib
 // is not on every target.
 
 #include <cstdint>
@@ -16,7 +16,7 @@ namespace p2p {
         std::string hash;   // hex, lower case
         std::string title;
         std::string poster;
-        std::string category;
+        std::string marks;
         std::vector<std::string> trackers;
         int64_t size = 0;
     };

@@ -36,7 +36,7 @@
         return { provider: provider, value: value, label: labels[provider] || provider.toUpperCase() };
     }
     function split(tags) {
-        var categories = [], identifiers = [], seenCategories = Object.create(null),
+        var tags = [], identifiers = [], seenTags = Object.create(null),
             seenIdentifiers = Object.create(null);
         (Array.isArray(tags) ? tags : []).forEach(function (tag) {
             if (typeof tag !== "string" || !tag.trim()) return;
@@ -45,11 +45,11 @@
                 var key = identifier.provider + ":" + identifier.value;
                 if (!seenIdentifiers[key]) { seenIdentifiers[key] = true; identifiers.push(identifier); }
             } else {
-                var categoryKey = tag.trim().toLocaleLowerCase();
-                if (!seenCategories[categoryKey]) { seenCategories[categoryKey] = true; categories.push(tag.trim()); }
+                var tagKey = tag.trim().toLocaleLowerCase();
+                if (!seenTags[tagKey]) { seenTags[tagKey] = true; tags.push(tag.trim()); }
             }
         });
-        return { categories: categories, identifiers: identifiers };
+        return { tags: tags, identifiers: identifiers };
     }
     return { parse: parse, split: split };
 }));
@@ -62,7 +62,7 @@ function appPath(path){return appPrefix+path;}
 var locale={},language="en",theme="light",userKey="",authEpoch=0,selectedCatalogTags=[];
 var $=function(id){return document.getElementById(id);};
 function tr(value){return typeof value==="string"&&locale[value]?locale[value]:value;}
-function catalogCategoryLabel(value){
+function catalogTagLabel(value){
  var key=String(value||"").trim().toLocaleLowerCase();
  var names={
   anime:"Anime",other:"Other",movie:"Movies",movies:"Movies",movieuhd:"Movies UHD","movies-uhd":"Movies UHD",
@@ -106,7 +106,7 @@ var host=SILO?{
  tags:function(){return core("/catalog/tags");},
  lists:function(){return core("/lists");},discover:function(){return core("/lists/discover");},
  subscribe:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),{});},
- add:function(r){var link=r.torrs||(r.hash.length===64?"magnet:?xt=urn:btmh:1220"+r.hash:"magnet:?xt=urn:btih:"+r.hash);return native("/torrents",{link:link,title:r.title,category:(window.MediaMeshIdentifierTags.split(r.tags||[]).categories[0]||""),tags:r.tags||[]},"POST");}
+ add:function(r){var link=r.torrs||(r.hash.length===64?"magnet:?xt=urn:btmh:1220"+r.hash:"magnet:?xt=urn:btih:"+r.hash);return native("/torrents",{link:link,title:r.title,marks:"",tags:r.tags||[]},"POST");}
 };
 function showLogin(){
  if(libraryRefreshTimer!==null){clearInterval(libraryRefreshTimer);libraryRefreshTimer=null;}
@@ -170,7 +170,7 @@ function renderTagSuggestions(field){
  matches.forEach(function(value){
   var option=document.createElement("button");
   option.type="button";option.className="tag-suggestion";
-  option.setAttribute("role","option");option.textContent=catalogCategoryLabel(value);
+  option.setAttribute("role","option");option.textContent=catalogTagLabel(value);
   option.addEventListener("pointerdown",function(e){e.preventDefault();});
   option.addEventListener("click",function(){
    field.value=value;field.dispatchEvent(new Event("input",{bubbles:true}));
@@ -249,7 +249,7 @@ function renderResults(results,targetId,onPick,names){
   var meta=bytes(r.size),files=Number(r.files);
   if(Number.isSafeInteger(files)&&files>0)meta+=" · "+tr("Files: ")+files;
   details.append(el("p",meta,"catalog-meta"));
-  if(splitTags.categories.length)details.append(el("p",splitTags.categories.map(catalogCategoryLabel).join(", "),"catalog-tag-line"));
+  if(splitTags.tags.length)details.append(el("p",splitTags.tags.map(catalogTagLabel).join(", "),"catalog-tag-line"));
   if(splitTags.identifiers.length){
    var idLine=el("div",undefined,"catalog-identifiers");
    splitTags.identifiers.forEach(function(identifier){
@@ -308,7 +308,7 @@ function showView(view){
 }
 document.querySelectorAll("[data-view]").forEach(function(b){b.addEventListener("click",function(){run(async function(){if(!session)return;var v=b.dataset.view;showView(v);if(v==="lists")await loadLists();else if(v==="library")await loadLibrary();else if(v==="continue")await loadContinue();else if(v==="server")await loadServer();else if(v==="users")await loadUsers();else if(v==="settings")await loadConnection();});});});
 async function loadConnection(){var cfg=await host.settings();$("daemon-url").value=cfg.url;$("daemon-token").value="";$("clear-token").checked=false;$("token-state").textContent=tr(cfg.token_configured?"Token configured.":"No token configured.");}
-function categoryOptions(values){var s=$("library-category"),old=s.value;s.replaceChildren();var safe=Array.isArray(values)?values.filter(function(x){return typeof x==="string"&&x.length>0;}):[];[["","All tags"],["none","Untagged"]].concat(safe.map(function(x){return[x,catalogCategoryLabel(x)];})).forEach(function(x){var o=el("option",x[1]);o.value=x[0];s.append(o);});if(Array.from(s.options).some(function(o){return o.value===old;}))s.value=old;}
+function markOptions(values){var s=$("library-mark"),old=s.value;s.replaceChildren();var safe=Array.isArray(values)?values.filter(function(x){return typeof x==="string"&&x.length>0;}):[];[["","All tags"],["none","Untagged"]].concat(safe.map(function(x){return[x,x];})).forEach(function(x){var o=el("option",x[1]);o.value=x[0];s.append(o);});if(Array.from(s.options).some(function(o){return o.value===old;}))s.value=old;}
 function coverUrl(hash){return appPath("/api/v1/torrents/"+encodeURIComponent(hash)+"/cover");}
 function coverThumb(item){var src=item.poster&&item.poster.indexOf(appPath("/api/v1/torrents/"))===0?item.poster:(item.cover?coverUrl(item.hash):"");if(!src)return el("div",undefined,"cover-placeholder");var img=el("img",undefined,"cover-thumb");img.src=src;img.alt="";img.loading="lazy";return img;}
 function saveLibraryField(item,key,value,restore){
@@ -365,11 +365,11 @@ function renderLibrary(items){
   meta.append(document.createTextNode(bytes(item.size)+" · "+tr("Files: ")+Number(item.file_count||0)));
   var rating=ratingSummary(item);if(rating)meta.append(document.createTextNode(" · "+rating));
   copy.append(title,meta);
-  var category=el("input",undefined,"category-editor");category.type="text";category.maxLength=128;category.dataset.rawValue=item.category||"";category.value=catalogCategoryLabel(item.category||"");category.placeholder=tr("Tag");category.title=catalogCategoryLabel(item.category||"");category.setAttribute("aria-label",tr("Tag")+": "+catalogCategoryLabel(item.category||""));
-  category.addEventListener("focus",function(){category.value=category.dataset.rawValue||"";});
-  category.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();category.blur();}});
-  category.addEventListener("blur",function(){saveLibraryField(item,"category",category.value,function(value){category.dataset.rawValue=value;category.value=catalogCategoryLabel(value);category.title=catalogCategoryLabel(value);category.setAttribute("aria-label",tr("Category")+": "+catalogCategoryLabel(value));});});
-  copy.append(category);row.append(copy);
+  var mark=el("input",undefined,"mark-editor");mark.type="text";mark.maxLength=128;mark.dataset.rawValue=item.marks||"";mark.value=item.marks||"";mark.placeholder=tr("Tag");mark.title=item.marks||"";mark.setAttribute("aria-label",tr("Tag")+": "+(item.marks||""));
+  mark.addEventListener("focus",function(){mark.value=mark.dataset.rawValue||"";});
+  mark.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();mark.blur();}});
+  mark.addEventListener("blur",function(){saveLibraryField(item,"marks",mark.value,function(value){mark.dataset.rawValue=value;mark.value=value;mark.title=value;mark.setAttribute("aria-label",tr("Tag")+": "+value);});});
+  copy.append(mark);row.append(copy);
   var actions=el("div",undefined,"library-actions");
   actions.append(button("Remove",async function(){
    if(!await showDialog({kind:"confirm",title:"Remove torrent?",message:"Remove this torrent from the library?",acceptLabel:"Remove"}))return;
@@ -380,9 +380,9 @@ function renderLibrary(items){
 }
 async function loadLibrary(){
  
- var d=await native("/library/torrents?q="+encodeURIComponent($("library-query").value)+"&category="+encodeURIComponent($("library-category").value)+"&sort="+$("library-sort").value+"&order="+$("library-order").value+"&offset="+pageOffset+"&limit="+pageLimit);
+ var d=await native("/library/torrents?q="+encodeURIComponent($("library-query").value)+"&mark="+encodeURIComponent($("library-mark").value)+"&sort="+$("library-sort").value+"&order="+$("library-order").value+"&offset="+pageOffset+"&limit="+pageLimit);
  if(!d||typeof d!=="object")throw new Error("P2Play returned an invalid library response.");
- categoryOptions(d.categories);var items=Array.isArray(d.items)?d.items:[];renderLibrary(items);
+ markOptions(d.marks||d.categories);var items=Array.isArray(d.items)?d.items:[];renderLibrary(items);
  var filtered=Number.isFinite(Number(d.total))?Math.max(0,Number(d.total)):items.length;
  var overall=Number.isFinite(Number(d.total_all))?Math.max(filtered,Number(d.total_all)):filtered;
  $("library-filter-count").textContent="("+filtered+"/"+overall+")";
@@ -699,7 +699,7 @@ async function loadUsers(){
   row.append(copy,actions);t.append(row);
  });
 }$("user-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var d=await native("/users",{username:$("new-user-name").value.trim(),password:$("new-user-password").value,rank:Number($("new-user-rank").value)},"POST");$("user-add-form").reset();status(tr("Created user ")+d.username+".");await loadUsers();});});
-$("library-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var link=$("library-link").value.trim(),file=$("library-file").files[0],posterUrl=$("library-poster-url").value.trim(),posterFile=$("library-poster-file").files[0],imdb=$("library-imdb-id").value.trim(),kp=$("library-kinopoisk-id").value.trim();if(!!link===!!file)throw new Error("Choose exactly one magnet/link or one .torrent file.");if(file&&!file.size)throw new Error("The selected file is empty.");if(posterUrl&&posterFile)throw new Error("Choose either a poster URL or an image file.");if(posterFile&&!posterFile.size)throw new Error("The selected poster file is empty.");var tags=selectedCatalogTags.filter(function(tag){var id=window.MediaMeshIdentifierTags.parse(tag);return !id||(id.provider!=="imdb"&&id.provider!=="kinopoisk");});if(imdb){if(!/^tt[0-9]+$/i.test(imdb))throw new Error("IMDb ID must start with tt and contain digits only.");tags.push("id:imdb:"+imdb.toLowerCase());}if(kp){if(!/^[0-9]{1,12}$/.test(kp)||Number(kp)<=0)throw new Error("Kinopoisk ID must be a positive number.");tags.push("id:kinopoisk:"+String(Number(kp)));}tags=Array.from(new Set(tags));var form=new FormData();if(file)form.append("file",file,file.name);else form.append("link",link);form.append("title",$("library-title").value.trim());form.append("original_title",$("library-original-title").value.trim());form.append("category",$("library-new-category").value.trim());if(tags.length)form.append("tags",JSON.stringify(tags));if(posterFile)form.append("poster_file",posterFile,posterFile.name);else if(posterUrl)form.append("poster_url",posterUrl);await native("/torrents",form,"POST");selectedCatalogTags=[];$("library-add-form").reset();closeModal("add-modal");await loadLibrary();status("Torrent added; provider metadata will be updated in the background.");});});
+$("library-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var link=$("library-link").value.trim(),file=$("library-file").files[0],posterUrl=$("library-poster-url").value.trim(),posterFile=$("library-poster-file").files[0],imdb=$("library-imdb-id").value.trim(),kp=$("library-kinopoisk-id").value.trim();if(!!link===!!file)throw new Error("Choose exactly one magnet/link or one .torrent file.");if(file&&!file.size)throw new Error("The selected file is empty.");if(posterUrl&&posterFile)throw new Error("Choose either a poster URL or an image file.");if(posterFile&&!posterFile.size)throw new Error("The selected poster file is empty.");var tags=selectedCatalogTags.filter(function(tag){var id=window.MediaMeshIdentifierTags.parse(tag);return !id||(id.provider!=="imdb"&&id.provider!=="kinopoisk");});if(imdb){if(!/^tt[0-9]+$/i.test(imdb))throw new Error("IMDb ID must start with tt and contain digits only.");tags.push("id:imdb:"+imdb.toLowerCase());}if(kp){if(!/^[0-9]{1,12}$/.test(kp)||Number(kp)<=0)throw new Error("Kinopoisk ID must be a positive number.");tags.push("id:kinopoisk:"+String(Number(kp)));}tags=Array.from(new Set(tags));var form=new FormData();if(file)form.append("file",file,file.name);else form.append("link",link);form.append("title",$("library-title").value.trim());form.append("original_title",$("library-original-title").value.trim());form.append("marks",$("library-new-mark").value.trim());if(tags.length)form.append("tags",JSON.stringify(tags));if(posterFile)form.append("poster_file",posterFile,posterFile.name);else if(posterUrl)form.append("poster_url",posterUrl);await native("/torrents",form,"POST");selectedCatalogTags=[];$("library-add-form").reset();closeModal("add-modal");await loadLibrary();status("Torrent added; provider metadata will be updated in the background.");});});
 $("library-import-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var f=$("library-import-file").files[0];if(!f)throw new Error("Choose a .torrs file.");var form=new FormData();form.append("file",f,f.name);var d=await native("/library/import",form,"POST");$("library-import-form").reset();await loadLibrary();status(tr("Import complete: ")+d.added+tr(" added, ")+d.skipped+tr(" already present, ")+d.rejected+tr(" rejected."));});});
 $("library-filter-form").addEventListener("submit",function(e){e.preventDefault();pageOffset=0;run(loadLibrary);});$("library-refresh-interval").addEventListener("change",configureLibraryRefresh);$("library-prev").addEventListener("click",function(){pageOffset=Math.max(0,pageOffset-pageLimit);run(loadLibrary);});$("library-next").addEventListener("click",function(){pageOffset+=pageLimit;run(loadLibrary);});
 $("detail-cover-refresh").addEventListener("click",function(){refreshDetailCover();});
@@ -846,8 +846,8 @@ function selectCatalogResult(record){
  var displayTitle=catalogDisplayTitle(record.title);$("library-title").value=displayTitle;$("add-modal-title").textContent=displayTitle||tr("Add a torrent");
  var tags=Array.isArray(record.tags)?record.tags.filter(function(x){return typeof x==="string";}):[];
  selectedCatalogTags=tags.slice();
- var split=window.MediaMeshIdentifierTags.split(tags),categories=split.categories;
- $("library-new-category").value=categories.length?categories[0]:"";
+ var split=window.MediaMeshIdentifierTags.split(tags),catalogTags=split.tags;
+ $("library-new-mark").value=catalogTags.length?catalogTags[0]:"";
  $("library-imdb-id").value="";$("library-kinopoisk-id").value="";
  split.identifiers.forEach(function(id){if(id.provider==="imdb")$("library-imdb-id").value=id.value;else if(id.provider==="kinopoisk")$("library-kinopoisk-id").value=id.value;});
  $("add-search-panel").hidden=true;

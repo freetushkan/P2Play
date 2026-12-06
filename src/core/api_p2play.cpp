@@ -125,7 +125,8 @@ namespace p2p {
                 {"metadata_updated", record.metadataUpdated},
                 {"cover", hasCover},
                 {"cover_source", hasCover ? coverSource : std::string()},
-                {"category", record.category},
+                {"marks", record.marks},
+                {"category", record.marks},
                 {"tags", record.tags},
                 {"size", record.size},
                 {"timestamp", record.timestamp},
@@ -155,24 +156,25 @@ namespace p2p {
             return apiOk(res, 200, {{"results", results}});
         }
 
-        // GET /api/v1/library/categories
-        if (get && count == 4 && at(2) == "library" && at(3) == "categories") {
-            std::map<std::string, std::string> categories;
+        // GET /api/v1/library/marks (with the old categories route retained as an API alias)
+        if (get && count == 4 && at(2) == "library" &&
+            (at(3) == "marks" || at(3) == "categories")) {
+            std::map<std::string, std::string> marks;
             for (const TorrentPtr &torrent : listOf(user.id, false)) {
-                std::string category;
+                std::string mark;
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
-                    category = torrent->rec.category;
+                    mark = torrent->rec.marks;
                 }
-                if (!category.empty()) categories.emplace(meshFold(category), category);
+                if (!mark.empty()) marks.emplace(meshFold(mark), mark);
             }
             json values = json::array();
-            for (const auto &category : categories) values.push_back(category.second);
-            return apiOk(res, 200, {{"categories", values}});
+            for (const auto &mark : marks) values.push_back(mark.second);
+            return apiOk(res, 200, {{"marks", values}, {"categories", values}});
         }
 
         // GET /api/v1/library/torrents
-        // Search, category filtering and sorting happen over the complete library before paging.
+        // Search, mark filtering and sorting happen over the complete library before paging.
         if (get && count == 4 && at(2) == "library" && at(3) == "torrents") {
             struct Entry {
                 TorrentPtr torrent;
@@ -180,7 +182,7 @@ namespace p2p {
                 int64_t addedAt = 0;
             };
             std::vector<Entry> all;
-            std::map<std::string, std::string> categoryMap;
+            std::map<std::string, std::string> marksMap;
             for (const TorrentPtr &torrent : listOf(user.id, false)) {
                 Entry entry;
                 entry.torrent = torrent;
@@ -190,31 +192,31 @@ namespace p2p {
                     auto added = entry.record.users.find(user.id);
                     if (added != entry.record.users.end()) entry.addedAt = added->second;
                 }
-                if (!entry.record.category.empty()) {
-                    categoryMap.emplace(meshFold(entry.record.category), entry.record.category);
+                if (!entry.record.marks.empty()) {
+                    marksMap.emplace(meshFold(entry.record.marks), entry.record.marks);
                 }
                 all.push_back(std::move(entry));
             }
 
-            json categories = json::array();
-            for (const auto &category : categoryMap) categories.push_back(category.second);
+            json marks = json::array();
+            for (const auto &mark : marksMap) marks.push_back(mark.second);
 
             const std::vector<std::string> terms = apiWords(meshFold(req.param("q")));
-            const std::string categoryFilter = meshFold(apiTrim(req.param("category")));
+            const std::string markFilter = meshFold(apiTrim(req.param("mark").empty() ? req.param("category") : req.param("mark")));
             std::vector<Entry> filtered;
             filtered.reserve(all.size());
             for (Entry &entry : all) {
                 const std::string title = meshFold(entry.record.title);
                 const std::string hash = meshFold(entry.record.hash);
-                const std::string category = meshFold(entry.record.category);
-                if (!categoryFilter.empty()) {
-                    if (categoryFilter == "none") {
-                        if (!entry.record.category.empty()) continue;
-                    } else if (category != categoryFilter) {
+                const std::string mark = meshFold(entry.record.marks);
+                if (!markFilter.empty()) {
+                    if (markFilter == "none") {
+                        if (!entry.record.marks.empty()) continue;
+                    } else if (mark != markFilter) {
                         continue;
                     }
                 }
-                const std::string haystack = title + " " + hash + " " + category;
+                const std::string haystack = title + " " + hash + " " + mark;
                 bool matches = true;
                 for (const std::string &term : terms) {
                     if (haystack.find(term) == std::string::npos) {
@@ -270,12 +272,13 @@ namespace p2p {
                 {"total_all", all.size()},
                 {"offset", offset},
                 {"limit", limit},
-                {"categories", categories}
+                {"marks", marks},
+                {"categories", marks}
             });
         }
 
-        // POST /api/v1/torrents — JSON {link,title,category,poster_url} or multipart
-        // {file,title,category,poster_url,poster_file}. The chosen image is stored on this node.
+        // POST /api/v1/torrents — JSON {link,title,marks,poster_url} or multipart
+        // {file,title,marks,poster_url,poster_file}. The chosen image is stored on this node.
         if (count == 4 && at(2) == "torrents" && at(3) == "preview" && method == "POST") {
             const json body = json::parse(req.body, nullptr, false);
             if (!body.is_object()) return apiError(res, 400, "JSON object required");
@@ -306,11 +309,11 @@ namespace p2p {
                 if (!persistentRecord) {
                     const std::string title = body.value("title", std::string());
                     const std::string poster = body.value("poster", std::string());
-                    const std::string category = body.value("category", std::string());
+                    const std::string marks = body.value("marks", body.value("category", std::string()));
                     const std::string data = body.value("data", std::string());
                     if (torrent->rec.title.empty() && !title.empty()) torrent->rec.title = title;
                     if (torrent->rec.poster.empty() && !poster.empty()) torrent->rec.poster = poster;
-                    if (torrent->rec.category.empty() && !category.empty()) torrent->rec.category = category;
+                    if (torrent->rec.marks.empty() && !marks.empty()) torrent->rec.marks = marks;
                     if (torrent->rec.data.empty() && !data.empty()) torrent->rec.data = data;
                     if (!previewTags.empty()) tagsMerged = TorrentTags::merge(torrent->rec.tags, previewTags, &error);
                 }
@@ -329,7 +332,7 @@ namespace p2p {
             return apiOk(res, 200, {{"torrent", item(torrent)}, {"preview", true}});
         }
         if (count == 3 && at(2) == "torrents" && method == "POST") {
-            std::string link, title, originalTitle, category, poster, posterUrl, torrentFile, posterBytes, posterType, error;
+            std::string link, title, originalTitle, marks, poster, posterUrl, torrentFile, posterBytes, posterType, error;
             bool hasFile = false, hasPosterFile = false, hasTags = false;
             json tagValue;
             std::vector<std::string> requestedTags;
@@ -343,7 +346,7 @@ namespace p2p {
                 link = apiTrim(field("link"));
                 title = apiTrim(field("title"));
                 originalTitle = apiTrim(field("original_title"));
-                category = apiTrim(field("category"));
+                marks = apiTrim(fields.count("marks") ? field("marks") : field("category"));
                 poster = apiTrim(field("poster"));
                 posterUrl = apiTrim(field("poster_url"));
                 const auto rawTags = fields.find("tags");
@@ -370,7 +373,7 @@ namespace p2p {
                 link = apiTrim(apiString(body, "link"));
                 title = apiTrim(apiString(body, "title"));
                 originalTitle = apiTrim(apiString(body, "original_title"));
-                category = apiTrim(apiString(body, "category"));
+                marks = apiTrim(apiString(body, body.contains("marks") ? "marks" : "category"));
                 poster = apiTrim(apiString(body, "poster"));
                 posterUrl = apiTrim(apiString(body, "poster_url"));
                 if (body.contains("tags")) {
@@ -382,7 +385,8 @@ namespace p2p {
             if (hasTags && !TorrentTags::fromJson(tagValue, requestedTags, &error)) {
                 return apiError(res, 400, error);
             }
-            if (category.empty() && hasTags) category = TorrentTags::firstCategory(requestedTags);
+            // A catalog tag is a convenient default only when the user has not supplied a mark.
+            if (marks.empty() && hasTags) marks = TorrentTags::firstCategory(requestedTags);
 
             if (hasFile && !link.empty()) return apiError(res, 400, "provide either a torrent file or a link, not both");
             if (hasFile && torrentFile.empty()) return apiError(res, 400, "torrent file is empty");
@@ -396,9 +400,9 @@ namespace p2p {
             if (!hasFile && (!apiSafeText(link, 16384) || link.find_first_of("\r\n") != std::string::npos)) {
                 return apiError(res, 400, "link is invalid or too long");
             }
-            if (!apiSafeText(title, 512) || !apiSafeText(originalTitle, 256) || !apiSafeText(category, 128) ||
+            if (!apiSafeText(title, 512) || !apiSafeText(originalTitle, 256) || !apiSafeText(marks, 128) ||
                 !apiSafeText(poster, 2048) || !apiSafeText(posterUrl, 2048)) {
-                return apiError(res, 400, "title, category or poster is too long or contains control characters");
+                return apiError(res, 400, "title, marks or poster is too long or contains control characters");
             }
             if ((!posterUrl.empty() && hasPosterFile) || (!poster.empty() && (!posterUrl.empty() || hasPosterFile))) {
                 return apiError(res, 400, "choose one poster source: legacy poster, URL or uploaded image");
@@ -417,8 +421,8 @@ namespace p2p {
             // The non-empty seed prevents the cover worker from inspecting the torrent while
             // this request stores the user's image.
             TorrentPtr torrent = hasFile
-                ? addMetadata(torrentFile, title, posterSeed, category, "", user.id, error)
-                : add(link, title, posterSeed, category, "", user.id, error);
+                ? addMetadata(torrentFile, title, posterSeed, marks, "", user.id, error)
+                : add(link, title, posterSeed, marks, "", user.id, error);
             if (!torrent) return apiError(res, 400, error.empty() ? "torrent could not be added" : error);
 
             if (hasTags || !originalTitle.empty()) {
@@ -728,23 +732,24 @@ namespace p2p {
                 const json body = apiBody(req);
                 if (body.is_null()) return apiError(res, 400, "a JSON object is expected");
                 const bool hasTitle = body.contains("title");
-                const bool hasCategory = body.contains("category");
+                const bool hasMarks = body.contains("marks") || body.contains("category");
                 const bool hasPoster = body.contains("poster");
                 const bool hasOriginalTitle = body.contains("original_title");
                 const bool hasTags = body.contains("tags");
-                if (!hasTitle && !hasCategory && !hasPoster && !hasOriginalTitle && !hasTags) {
-                    return apiError(res, 400, "title, category, poster, original_title or tags is required");
+                if (!hasTitle && !hasMarks && !hasPoster && !hasOriginalTitle && !hasTags) {
+                    return apiError(res, 400, "title, marks, poster, original_title or tags is required");
                 }
-                if ((hasTitle && !body["title"].is_string()) || (hasCategory && !body["category"].is_string()) ||
+                const char *marksField = body.contains("marks") ? "marks" : "category";
+                if ((hasTitle && !body["title"].is_string()) || (hasMarks && !body[marksField].is_string()) ||
                     (hasPoster && !body["poster"].is_string()) ||
                     (hasOriginalTitle && !body["original_title"].is_string())) {
-                    return apiError(res, 400, "title, category, poster and original_title must be strings");
+                    return apiError(res, 400, "title, marks, poster and original_title must be strings");
                 }
                 const std::string title = hasTitle ? apiTrim(body["title"].get<std::string>()) : "";
-                const std::string category = hasCategory ? apiTrim(body["category"].get<std::string>()) : "";
+                const std::string marks = hasMarks ? apiTrim(body[marksField].get<std::string>()) : "";
                 const std::string poster = hasPoster ? apiTrim(body["poster"].get<std::string>()) : "";
                 const std::string originalTitle = hasOriginalTitle ? apiTrim(body["original_title"].get<std::string>()) : "";
-                if ((hasTitle && !apiSafeText(title, 512)) || (hasCategory && !apiSafeText(category, 128)) ||
+                if ((hasTitle && !apiSafeText(title, 512)) || (hasMarks && !apiSafeText(marks, 128)) ||
                     (hasPoster && !apiSafeText(poster, 2048)) ||
                     (hasOriginalTitle && !apiSafeText(originalTitle, 256))) {
                     return apiError(res, 400, "torrent metadata is too long or contains control characters");
@@ -776,7 +781,7 @@ namespace p2p {
                         torrent->rec.tags = requestedTags;
                     }
                     if (hasTitle) torrent->rec.title = title;
-                    if (hasCategory) torrent->rec.category = category;
+                    if (hasMarks) torrent->rec.marks = marks;
                     if (hasPoster) torrent->rec.poster = poster;
                     if (hasOriginalTitle) torrent->rec.originalTitle = originalTitle;
                     if (providerIdsChanged) {
