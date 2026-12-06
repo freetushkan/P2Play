@@ -25,9 +25,8 @@ import urllib.request
 
 TOKEN = "mesh-late-join-local-test-token"
 PASSWORD = "mesh-late-join-local-test"
-MIB = 1024 * 1024
 RECORD_COUNT = 5
-TITLE_DIGEST_BYTES = 24  # 496 base64 bytes plus a short unique prefix fits the 512-byte title limit.
+TITLE_DIGEST_BYTES = 24  # Compact unique titles keep this smoke-test catalog small.
 UPLOAD_CHUNK = 64 * 1024
 SEED_AGE_SECONDS = 5
 DISCOVERY_TIMEOUT = 30
