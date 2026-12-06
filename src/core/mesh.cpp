@@ -336,7 +336,7 @@ namespace p2p {
             const auto category = std::find_if(tags.begin(), tags.end(), [](const std::string &tag) {
                 return !p2p::MeshIdentifierTag::isIdentifierTag(tag);
             });
-            t.category = category == tags.end() ? "" : *category;
+            t.marks = category == tags.end() ? "" : *category;
             t.size = size; t.trackers = trackers;
             j["torrs"] = torrsPack(t);
         }
