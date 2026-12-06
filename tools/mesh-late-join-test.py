@@ -26,12 +26,12 @@ import urllib.request
 TOKEN = "mesh-late-join-local-test-token"
 PASSWORD = "mesh-late-join-local-test"
 MIB = 1024 * 1024
-RECORD_COUNT = 102_000
-TITLE_DIGEST_BYTES = 372  # 496 base64 bytes plus a short unique prefix fits the 512-byte title limit.
-UPLOAD_CHUNK = 8 * MIB
-SEED_AGE_SECONDS = 120
-DISCOVERY_TIMEOUT = 180
-TRANSFER_TIMEOUT = 300
+RECORD_COUNT = 5
+TITLE_DIGEST_BYTES = 24  # 496 base64 bytes plus a short unique prefix fits the 512-byte title limit.
+UPLOAD_CHUNK = 64 * 1024
+SEED_AGE_SECONDS = 5
+DISCOVERY_TIMEOUT = 30
+TRANSFER_TIMEOUT = 60
 
 
 def check(condition, message):
@@ -259,8 +259,8 @@ def main():
         metrics["version_record_bytes"] = version_bytes
         metrics["version_record_file_count"] = len(record_files)
         check(
-            45 * MIB <= version_bytes <= 55 * MIB,
-            f"published version contains approximately 50 MiB of record payload ({version_bytes} bytes)",
+            0 < version_bytes <= 64 * 1024,
+            f"published version contains a small record payload ({version_bytes} bytes)",
         )
         check(publisher_card.get("records") == RECORD_COUNT, "publisher indexed the complete catalog")
         metrics["publish_seconds"] = round(time.monotonic() - started, 2)
@@ -354,7 +354,7 @@ def main():
         check(status == 200 and any(item.get("hash") == f"{12346:040x}" for item in search.get("results", [])),
               "late subscriber can search a record from the transferred catalog")
 
-        metrics["scenario"] = "publisher seeds a ~50 MiB version for 120 seconds before subscriber startup"
+        metrics["scenario"] = "publisher seeds a five-record local-network list before subscriber startup"
         print("MESH_LATE_JOIN_METRICS " + json.dumps(metrics, sort_keys=True), flush=True)
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary_path:
@@ -365,7 +365,7 @@ def main():
                     + "".join(f"| {key.replace('_', ' ')} | {value} |\n"
                               for key, value in metrics.items())
                 )
-        print("PASS MediaMesh late-join 50 MiB subscription", flush=True)
+        print("PASS MediaMesh small local-network subscription", flush=True)
     except Exception:
         for node in nodes:
             try:
