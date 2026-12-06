@@ -567,7 +567,7 @@ namespace p2p {
             static const std::set<std::string> booleanKeys = {
                 "UseDisk", "DiskCacheEnabled", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
                 "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP", "DisablePEX",
-                "EnableLPD", "ForceEncrypt", "AllowPrivateDhtNodes"
+                "EnableLPD", "EnableIPv6", "LPDIPv6", "ForceEncrypt", "AllowPrivateDhtNodes"
             };
             static const std::set<std::string> integerKeys = {
                 "CacheSize", "CacheTtlDays", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
@@ -581,7 +581,7 @@ namespace p2p {
                 if (booleanKeys.count(key)) {
                     if (!it.value().is_boolean()) return apiError(res, 400, key + " must be boolean");
                     next[key] = it.value();
-                    if ((key == "UseDisk" || key == "DisableMeshDirectory" || key == "ForceEncrypt" ||
+                    if ((key == "UseDisk" || key == "EnableIPv6" || key == "DisableMeshDirectory" || key == "ForceEncrypt" ||
                          key == "AllowPrivateDhtNodes" || key == "DisablePEX") && changed) restartRequired = true;
                 } else if (integerKeys.count(key)) {
                     if (!it.value().is_number_integer()) return apiError(res, 400, key + " must be an integer");

@@ -63,7 +63,9 @@ namespace p2p {
         bool disableUtp = false;
         bool disableDht = false;
         bool disablePex = false;
+        bool enableIpv6 = true;       // peer and DHT IPv6 listener; console default is off
         bool enableLsd = true;
+        bool enableLsdIpv6 = false;  // independent IPv6 multicast discovery switch
         bool forceEncrypt = false;
         bool allowPrivateDhtNodes = false;
         bool disableMeshDirectory = false; // startup-only: do not join the public MediaMesh rendezvous swarm

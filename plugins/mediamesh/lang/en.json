@@ -444,5 +444,8 @@
   "When enabled, the server fails closed if the proxy is unavailable; BitTorrent traffic does not fall back to a direct connection. Bootstrap hostname DNS queries are sent through SOCKS5. The proxy endpoint itself must be a numeric IPv4 address. Local peer discovery and UPnP/NAT-PMP are disabled while the proxy is active.": "When enabled, the server fails closed if the proxy is unavailable; BitTorrent traffic does not fall back to a direct connection. Bootstrap hostname DNS queries are sent through SOCKS5. The proxy endpoint itself must be a numeric IPv4 address. Local peer discovery and UPnP/NAT-PMP are disabled while the proxy is active.",
   "Enter both proxy username and password, or leave both empty.": "Enter both proxy username and password, or leave both empty.",
   "Clear credentials or enter a new pair, not both.": "Clear credentials or enter a new pair, not both.",
-  "Restart required for network transport changes.": "Restart required for network transport changes."
+  "Restart required for network transport changes.": "Restart required for network transport changes.",
+  "Enable IPv6 peer connections (restart required)": "Enable IPv6 peer connections (restart required)",
+  "Enable IPv6 local peer discovery (LPD IPv6)": "Enable IPv6 local peer discovery (LPD IPv6)",
+  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes."
 }

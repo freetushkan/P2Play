@@ -444,5 +444,8 @@
   "When enabled, the server fails closed if the proxy is unavailable; BitTorrent traffic does not fall back to a direct connection. Bootstrap hostname DNS queries are sent through SOCKS5. The proxy endpoint itself must be a numeric IPv4 address. Local peer discovery and UPnP/NAT-PMP are disabled while the proxy is active.": "Если прокси недоступен, BitTorrent-трафик не переключается на прямое соединение. DNS-запросы для bootstrap-имён отправляются через SOCKS5. Сам адрес прокси должен быть числовым IPv4. Пока прокси активен, локальное обнаружение и UPnP/NAT-PMP отключены.",
   "Enter both proxy username and password, or leave both empty.": "Введите и имя пользователя, и пароль прокси либо оставьте оба поля пустыми.",
   "Clear credentials or enter a new pair, not both.": "Выберите удаление учётных данных или ввод новой пары, но не оба действия сразу.",
-  "Restart required for network transport changes.": "Для применения сетевых параметров требуется перезапуск сервера."
+  "Restart required for network transport changes.": "Для применения сетевых параметров требуется перезапуск сервера.",
+  "Enable IPv6 peer connections (restart required)": "Включить IPv6-подключения пиров (требуется перезапуск)",
+  "Enable IPv6 local peer discovery (LPD IPv6)": "Включить локальное обнаружение пиров по IPv6 (LPD IPv6)",
+  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Настройки сохранены. Для применения IPv6 listener, хранилища, порта или bootstrap-узлов перезапустите сервер."
 }

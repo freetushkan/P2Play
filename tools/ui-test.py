@@ -398,6 +398,28 @@ def native_library():
           restored_storage["settings"]["DiskCacheEnabled"] == original_disk_cache and
           restored_storage["settings"]["DiskCacheSize"] == original_disk_limit,
           "storage settings test restores the original streaming disk-cache settings")
+    original_ipv6 = before_settings["settings"]["EnableIPv6"]
+    status, staged_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                 {"settings": {"EnableIPv6": not original_ipv6}})
+    check(status == 200 and staged_ipv6["restart_required"] and
+          staged_ipv6["settings"]["EnableIPv6"] == (not original_ipv6),
+          "changing the IPv6 peer listener requires a restart")
+    status, restored_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                   {"settings": {"EnableIPv6": original_ipv6}})
+    check(status == 200 and restored_ipv6["restart_required"] and
+          restored_ipv6["settings"]["EnableIPv6"] == original_ipv6,
+          "the original IPv6 listener setting is restored")
+    original_lsd_ipv6 = before_settings["settings"]["LPDIPv6"]
+    status, lsd_ipv6 = api_v1("PUT", "/api/v1/settings",
+                              {"settings": {"LPDIPv6": not original_lsd_ipv6}})
+    check(status == 200 and not lsd_ipv6["restart_required"] and
+          lsd_ipv6["settings"]["LPDIPv6"] == (not original_lsd_ipv6),
+          "IPv6 local peer discovery can be toggled independently at runtime")
+    status, restored_lsd_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                       {"settings": {"LPDIPv6": original_lsd_ipv6}})
+    check(status == 200 and not restored_lsd_ipv6["restart_required"] and
+          restored_lsd_ipv6["settings"]["LPDIPv6"] == original_lsd_ipv6,
+          "the original IPv6 local peer discovery setting is restored")
     original_mesh_directory = before_settings["settings"]["DisableMeshDirectory"]
     status, mesh_disabled = api_v1("PUT", "/api/v1/settings",
                                    {"settings": {"DisableMeshDirectory": not original_mesh_directory}})

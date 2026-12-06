@@ -274,9 +274,11 @@
           <label class="checkbox"><input id="setting-no-pex" type="checkbox">Disable peer exchange (PEX, restart required)</label>
           <label class="checkbox"><input id="setting-no-dht" type="checkbox">Disable public DHT</label>
           <label class="checkbox"><input id="setting-lsd" type="checkbox">Enable local peer discovery (LAN / LSD)</label>
+          <label class="checkbox"><input id="setting-ipv6" type="checkbox">Enable IPv6 peer connections (restart required)</label>
+          <label class="checkbox"><input id="setting-lsd-ipv6" type="checkbox">Enable IPv6 local peer discovery (LPD IPv6)</label>
           <label class="checkbox"><input id="setting-force-encrypt" type="checkbox">Force BitTorrent protocol encryption (MSE/PE, restart required)</label>
           <label class="checkbox"><input id="setting-no-upnp" type="checkbox">Disable UPnP / NAT-PMP</label>
-          <p class="hint wide">Local peer discovery sends LAN multicast announcements. It is available on consoles too. SOCKS5 proxy mode disables LAN discovery and automatic port mapping to prevent traffic bypassing the proxy.</p>
+          <p class="hint wide">Local peer discovery sends LAN multicast announcements. IPv6 peer connections and IPv6 LPD are independent: the IPv6 listener requires a restart, while the IPv6 LPD switch is applied immediately. IPv6 LPD is off by default. SOCKS5 proxy mode disables local discovery and automatic port mapping to prevent traffic bypassing the proxy.</p>
         </fieldset>
         <fieldset class="wide">
           <legend>Advanced DHT</legend>
@@ -296,7 +298,7 @@
         </fieldset>
         <button type="submit">Save server settings</button>
       </form>
-      <p id="server-restart-note" class="hint" hidden>Settings saved. Restart the server to apply storage, port or bootstrap changes.</p>
+      <p id="server-restart-note" class="hint" hidden>Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.</p>
     </section>
 
     <section id="logs-view" class="core-only" hidden aria-labelledby="logs-heading">

@@ -860,7 +860,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         }
 
         const PublisherProxy proxy = m_store.publisherProxy();
-        if (!resolveDhtBootstrapNodes(m_settings.dhtBootstrap, proxy, !m_config.console, m_sessionDhtBootstrap)) {
+        if (!resolveDhtBootstrapNodes(m_settings.dhtBootstrap, proxy, m_settings.enableIpv6, m_sessionDhtBootstrap)) {
             log("[Core] could not resolve DHT bootstrap nodes through the configured SOCKS5 proxy; network startup refused");
             return false;
         }
@@ -870,8 +870,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
 
         lt::settings_pack sp;
         const std::string port = std::to_string(m_settings.listenPort);
-        sp.set_str(lt::settings_pack::listen_interfaces,
-                   m_config.console ? "0.0.0.0:" + port : "0.0.0.0:" + port + ",[::]:" + port);
+        std::string listenInterfaces = "0.0.0.0:" + port;
+        if (m_settings.enableIpv6) listenInterfaces += ",[::]:" + port;
+        sp.set_str(lt::settings_pack::listen_interfaces, listenInterfaces);
         sp.set_int(lt::settings_pack::alert_mask, lt::alert_category::status | lt::alert_category::error |
                                                   lt::alert_category::storage | lt::alert_category::dht |
                                                   lt::alert_category::peer | lt::alert_category::ip_block);
@@ -880,6 +881,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         sp.set_bool(lt::settings_pack::enable_outgoing_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_incoming_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_lsd, m_settings.enableLsd);
+        sp.set_bool(lt::settings_pack::enable_lsd_ipv6, m_settings.enableLsdIpv6);
         sp.set_bool(lt::settings_pack::enable_upnp, !m_config.console && !m_settings.disableUpnp);
         sp.set_bool(lt::settings_pack::enable_natpmp, !m_config.console && !m_settings.disableUpnp);
         // only the readers' windows are wanted: a torrent is "finished" between them and its
@@ -1001,6 +1003,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         if (s.is_object() && s.erase("CacheListsInMemory") != 0) m_store.setSettings(s);
         auto i = [&](const char *k, int &v) { if (s.contains(k) && s[k].is_number()) v = s[k].get<int>(); };
         auto b = [&](const char *k, bool &v) { if (s.contains(k) && s[k].is_boolean()) v = s[k].get<bool>(); };
+        m_settings.enableIpv6 = !m_config.console;
         if (s.contains("CacheSize") && s["CacheSize"].is_number()) {
             m_settings.cacheSize = std::max<int64_t>(16LL << 20, s["CacheSize"].get<int64_t>());
         }
@@ -1037,6 +1040,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
         b("EnableLPD", m_settings.enableLsd);
         b("ForceEncrypt", m_settings.forceEncrypt);
         b("DisablePEX", m_settings.disablePex);
+        b("EnableIPv6", m_settings.enableIpv6);
+        b("LPDIPv6", m_settings.enableLsdIpv6);
         b("AllowPrivateDhtNodes", m_settings.allowPrivateDhtNodes);
         if (s.contains("P2PDhtBootstrap") && s["P2PDhtBootstrap"].is_string()) {
             m_settings.dhtBootstrap = s["P2PDhtBootstrap"].get<std::string>();
@@ -1079,6 +1084,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         sp.set_bool(lt::settings_pack::enable_incoming_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_dht, !m_settings.disableDht);
         sp.set_bool(lt::settings_pack::enable_lsd, m_settings.enableLsd);
+        sp.set_bool(lt::settings_pack::enable_lsd_ipv6, m_settings.enableLsdIpv6);
         // Private/loopback routing is an explicit advanced opt-in. A custom list
         // of public bootstrap nodes alone never relaxes libtorrent's defaults.
         if (m_activeAllowPrivateDhtNodes) {
@@ -1142,12 +1148,13 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 {"EnableDLNA", false},
                 {"FriendlyName", ""},
                 {"EnableRutorSearch", false},
-                {"EnableIPv6", !m_config.console},
+                {"EnableIPv6", m_settings.enableIpv6},
                 {"DisableTCP", m_settings.disableTcp},
                 {"DisableUTP", m_settings.disableUtp},
                 {"DisableUPNP", m_settings.disableUpnp},
                 {"DisableDHT", m_settings.disableDht},
                 {"EnableLPD", m_settings.enableLsd},
+                {"LPDIPv6", m_settings.enableLsdIpv6},
                 {"AllowPrivateDhtNodes", m_settings.allowPrivateDhtNodes},
                 {"DisableMeshDirectory", m_settings.disableMeshDirectory},
                 {"DisablePEX", m_settings.disablePex},
@@ -1169,7 +1176,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 "CoverFiles", "CoverEmbedded", "CoverProbe", "CoverMode",
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
                 "DisableUpload", "DisableTCP", "DisableUTP", "DisableDHT", "DisableMeshDirectory",
-                "DisableUPNP", "DisablePEX", "EnableLPD", "ForceEncrypt", "AllowPrivateDhtNodes",
+                "DisableUPNP", "DisablePEX", "EnableLPD", "EnableIPv6", "LPDIPv6", "ForceEncrypt", "AllowPrivateDhtNodes",
                 "PeersListenPort"};
         json stored = m_store.publicSettings();
         for (auto it = stored.begin(); it != stored.end(); ++it) {
