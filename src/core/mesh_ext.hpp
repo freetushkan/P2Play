@@ -33,7 +33,8 @@ namespace p2p {
             // the lists this node holds: pubkey (32 bytes), seq
             virtual std::vector<std::pair<std::string, int64_t>> held() = 0;
             // a node's lists (peer: its peer id)
-            virtual void received(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists) = 0;
+            virtual void received(const std::string &peer, const std::string &endpoint,
+                                  const std::vector<std::pair<std::string, int64_t>> &lists) = 0;
             // All hooks run on libtorrent's thread: snapshots/queues only, never session
             // calls, disk I/O or downloading. Requests are (key bytes, minimum known seq).
             virtual std::vector<std::pair<std::string, int64_t>> requests() = 0;

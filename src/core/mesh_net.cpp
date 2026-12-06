@@ -306,6 +306,11 @@ namespace p2p {
             auto &n = m_meshNet[pk]; n.seeding = added; n.versionIh = ti->info_hashes().v2;
             n.fetchIh = n.versionIh; n.fetchSeq = card.seq; n.fetchDir = dir;
             n.accepted = true; n.prioritiesSet = false; n.netError.clear(); peers = n.peers;
+            const auto hints = n.holderPeers.find(card.seq);
+            if (hints != n.holderPeers.end()) {
+                for (const auto &peer : hints->second)
+                    if (std::find(peers.begin(), peers.end(), peer) == peers.end()) peers.push_back(peer);
+            }
         }
         for (const auto &peer : peers) { lt::tcp::endpoint endpoint; if (peerEndpoint(peer, endpoint)) added.connect_peer(endpoint); }
         meshPut(pk);
@@ -518,8 +523,12 @@ namespace p2p {
             n.pointer = raw;
             n.requested = false;
             n.pendingGet = false;
-            if (!peer.empty() && n.peers.size() < 128 && std::find(n.peers.begin(), n.peers.end(), peer) == n.peers.end()) {
-                n.peers.push_back(peer);
+            if (!peer.empty()) {
+                auto &hints = n.holderPeers[item.seq];
+                if (hints.size() < 128 && std::find(hints.begin(), hints.end(), peer) == hints.end()) {
+                    hints.push_back(peer);
+                }
+                while (n.holderPeers.size() > 8) n.holderPeers.erase(n.holderPeers.begin());
             }
             if (m_discovered.size() < 4096 || m_discovered.count(pk) != 0) {
                 Discovered &d = m_discovered[pk];
@@ -817,7 +826,15 @@ namespace p2p {
             if (n.fetchSeq > seq) return;
             if (n.fetchSeq == seq) {
                 existing = n.fetching.is_valid() ? n.fetching : n.seeding;
-                if (existing.is_valid()) existingPeers = n.peers;
+                if (existing.is_valid()) {
+                    existingPeers = n.peers;
+                    const auto hints = n.holderPeers.find(seq);
+                    if (hints != n.holderPeers.end()) {
+                        for (const auto &peer : hints->second)
+                            if (std::find(existingPeers.begin(), existingPeers.end(), peer) == existingPeers.end())
+                                existingPeers.push_back(peer);
+                    }
+                }
             }
         }
         // The DHT pointer may arrive before the BEP 10 directory item. In that case
@@ -882,6 +899,11 @@ namespace p2p {
             auto &n = m_meshNet[pk]; n.fetching = h; n.fetchIh = ih; n.fetchSeq = seq;
             n.fetchPointer = pointer; n.fetchDir = staging; n.transferStarted = std::chrono::steady_clock::now();
             peers = n.peers;
+            const auto hints = n.holderPeers.find(seq);
+            if (hints != n.holderPeers.end()) {
+                for (const auto &peer : hints->second)
+                    if (std::find(peers.begin(), peers.end(), peer) == peers.end()) peers.push_back(peer);
+            }
         }
         for (const auto &p : peers) { lt::tcp::endpoint endpoint; if (peerEndpoint(p, endpoint)) h.connect_peer(endpoint); }
         log("[Mesh] list %s: fetching manifest for version %lld", pk.substr(0,16).c_str(), static_cast<long long>(seq));
@@ -1044,8 +1066,9 @@ namespace p2p {
                 m_core->meshPeerReceived(raw, peer, source);
             }
 
-            void received(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists) override {
-                m_core->meshDiscovered(peer, lists);
+            void received(const std::string &peer, const std::string &endpoint,
+                          const std::vector<std::pair<std::string, int64_t>> &lists) override {
+                m_core->meshDiscovered(peer, endpoint, lists);
             }
 
         private:
@@ -1113,24 +1136,51 @@ namespace p2p {
     }
 
     // HAVE lists are actual copies held by a peer. These alone contribute to holders.
-    void Core::meshDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists) {
+    // The DHT pointer can arrive before this directory snapshot. Keep the endpoint by
+    // signed sequence and attach it to an in-flight fetch instead of losing the late hint.
+    void Core::meshDiscovered(const std::string &peer, const std::string &endpoint,
+                              const std::vector<std::pair<std::string, int64_t>> &lists) {
         for (const auto &l : lists) {
             if (l.first.size() != 32 || l.second < 0) continue;
             const std::string pk = hexOf(l.first.data(), l.first.size());
             MeshList held;
             const bool have = m_mesh.list(pk, held);
-            std::lock_guard<std::mutex> lock(m_meshMutex);
-            if (m_discovered.size() >= 4096 && m_discovered.count(pk) == 0) continue;
-            Discovered &d = m_discovered[pk];
-            d.seq = std::max(d.seq, l.second);
-            if (!peer.empty() && d.holders.size() < 256) d.holders.insert(peer);
-            if (!peer.empty() && d.knowers.size() < 256) d.knowers.insert(peer);
-            MeshNet &n = m_meshNet[pk];
-            if (!have) n.discoveryOnly = true;
-            if ((!have || held.seq < l.second) && n.pointerSeq < l.second &&
-                !n.requested && !n.fetching.is_valid()) {
-                n.requested = true;
-                n.pendingGet = true;
+            lt::torrent_handle fetching;
+            bool storedEndpoint = false;
+            {
+                std::lock_guard<std::mutex> lock(m_meshMutex);
+                if (m_discovered.size() >= 4096 && m_discovered.count(pk) == 0) continue;
+                Discovered &d = m_discovered[pk];
+                d.seq = std::max(d.seq, l.second);
+                if (!peer.empty() && d.holders.size() < 256) d.holders.insert(peer);
+                if (!peer.empty() && d.knowers.size() < 256) d.knowers.insert(peer);
+                MeshNet &n = m_meshNet[pk];
+                if (!have) n.discoveryOnly = true;
+                if (!endpoint.empty() && (n.pointerSeq < 0 || l.second >= n.pointerSeq)) {
+                    auto &hints = n.holderPeers[l.second];
+                    if (hints.size() < 128 &&
+                        std::find(hints.begin(), hints.end(), endpoint) == hints.end()) {
+                        hints.push_back(endpoint);
+                        storedEndpoint = true;
+                    }
+                    while (n.holderPeers.size() > 8) n.holderPeers.erase(n.holderPeers.begin());
+                    if (n.fetching.is_valid() && n.fetchSeq == l.second) fetching = n.fetching;
+                }
+                if ((!have || held.seq < l.second) && n.pointerSeq < l.second &&
+                    !n.requested && !n.fetching.is_valid()) {
+                    n.requested = true;
+                    n.pendingGet = true;
+                }
+            }
+            if (fetching.is_valid()) {
+                lt::tcp::endpoint address;
+                if (peerEndpoint(endpoint, address)) {
+                    fetching.connect_peer(address);
+                    if (storedEndpoint) {
+                        log("[Mesh] list %s: connected late directory holder for version %lld",
+                            pk.substr(0, 16).c_str(), static_cast<long long>(l.second));
+                    }
+                }
             }
         }
     }

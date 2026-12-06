@@ -166,7 +166,8 @@ namespace p2p {
             bool wanted = false;             // subscribed directly or through a meta-list
             bool directWanted = false;       // explicit user subscription, survives meta edits
             std::set<std::string> metaParents; // signed meta-lists which reference this list
-            std::vector<std::string> peers;  // hints: ip:port of nodes holding it
+            std::vector<std::string> peers;  // explicit subscription hints: ip:port
+            std::map<int64_t, std::vector<std::string>> holderPeers; // directory HAVE endpoints by signed version
             bool importing = false;          // finished version queued on the joined worker
             lt::torrent_handle fetching;
             lt::sha256_hash fetchIh;
@@ -205,7 +206,8 @@ namespace p2p {
         lt::info_hash_t meshDirectoryHash();
         std::vector<std::pair<std::string, int64_t>> meshHeld();
         std::vector<std::pair<std::string, int64_t>> meshKnown();
-        void meshDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists);
+        void meshDiscovered(const std::string &peer, const std::string &endpoint,
+                            const std::vector<std::pair<std::string, int64_t>> &lists);
         void meshKnownDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists);
         std::vector<std::pair<std::string, int64_t>> meshRequests();
         bool meshPeerItem(const std::string &key, std::string &raw);
