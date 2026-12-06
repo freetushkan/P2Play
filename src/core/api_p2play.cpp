@@ -580,7 +580,7 @@ namespace p2p {
                     if (!it.value().is_boolean()) return apiError(res, 400, key + " must be boolean");
                     next[key] = it.value();
                     if ((key == "UseDisk" || key == "DisableMeshDirectory" || key == "ForceEncrypt" ||
-                         key == "AllowPrivateDhtNodes") && changed) restartRequired = true;
+                         key == "AllowPrivateDhtNodes" || key == "DisablePEX") && changed) restartRequired = true;
                 } else if (integerKeys.count(key)) {
                     if (!it.value().is_number_integer()) return apiError(res, 400, key + " must be an integer");
                     const int64_t value = it.value().get<int64_t>();
@@ -607,6 +607,9 @@ namespace p2p {
                     }
                     next[key] = value;
                     if (changed && (key == "TorrentsSavePath" || key == "P2PDhtBootstrap")) restartRequired = true;
+                } else if (key == "PublisherProxy") {
+                    if (!it.value().is_object()) return apiError(res, 400, "PublisherProxy must be an object");
+                    next[key] = it.value();
                 } else {
                     return apiError(res, 400, "setting is read-only or unknown: " + key);
                 }

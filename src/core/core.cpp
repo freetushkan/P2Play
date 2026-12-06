@@ -860,14 +860,12 @@ return "P2Play/" P2P_NATIVE_VERSION;
         }
 
         const PublisherProxy proxy = m_store.publisherProxy();
-        std::string bootstrapError;
         if (!resolveDhtBootstrapNodes(m_settings.dhtBootstrap, proxy, !m_config.console, m_sessionDhtBootstrap)) {
             log("[Core] could not resolve DHT bootstrap nodes through the configured SOCKS5 proxy; network startup refused");
             return false;
         }
         m_activeForceEncrypt = m_settings.forceEncrypt;
         m_activeAllowPrivateDhtNodes = m_settings.allowPrivateDhtNodes;
-        m_activeDisablePex = m_settings.disablePex;
         m_activeDisablePex = m_settings.disablePex;
 
         lt::settings_pack sp;
@@ -1158,6 +1156,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 {"UploadRateLimit", m_settings.uploadRateLimit},
                 {"ConnectionsLimit", m_settings.connectionsLimit},
                 {"PeersListenPort", m_settings.listenPort},
+                {"P2PDhtBootstrap", m_settings.dhtBootstrap},
+                {"PublisherProxy", {{"Enabled", false}, {"Host", ""}, {"Port", 1080}, {"CredentialsSet", false}}},
                 {"ResponsiveMode", false},
                 {"StoreSettingsInJson", true},
                 {"StoreViewedInJson", true},
@@ -1170,7 +1170,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
                 "DisableUpload", "DisableTCP", "DisableUTP", "DisableDHT", "DisableMeshDirectory",
                 "DisableUPNP", "DisablePEX", "EnableLPD", "ForceEncrypt", "AllowPrivateDhtNodes",
-                "P2PDhtBootstrap", "PeersListenPort"};
+                "PeersListenPort"};
         json stored = m_store.publicSettings();
         for (auto it = stored.begin(); it != stored.end(); ++it) {
             if (!used.count(it.key())) {

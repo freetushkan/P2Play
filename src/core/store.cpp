@@ -131,6 +131,7 @@ namespace p2p {
         }
 
         bool sameProxy(const PublisherProxy &a, const PublisherProxy &b) {
+            if (!a.enabled && !b.enabled) return true;
             return std::tie(a.enabled, a.host, a.port, a.username, a.password) ==
                    std::tie(b.enabled, b.host, b.port, b.username, b.password);
         }
