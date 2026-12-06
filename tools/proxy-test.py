@@ -150,6 +150,7 @@ class SocksProxy:
         self.reject_auth = reject_auth
         self.events = []
         self.udp_packets = []
+        self.dns_queries = []
         self.handshakes = 0
         self.authenticated = 0
         self.closed = threading.Event()
@@ -157,6 +158,8 @@ class SocksProxy:
         self.relay_ports = set()
         self.allowed = {"127.0.0.1", "127.0.0.2", local_ip()}
         self.aliases = {"tracker.proxy-test.invalid": local_ip()}
+        self.dns_aliases = {"dht.proxy-test.invalid": local_ip(),
+                            "magnet-dht.proxy-test.invalid": local_ip()}
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -224,16 +227,55 @@ class SocksProxy:
                     continue
             relay.close()
         elif command == 1:
-            upstream = socket.create_connection((self.target(host), port), timeout=3)
-            self.sockets.append(upstream)
-            sock.sendall(b"\5\0\0\1" + socket.inet_aton("127.0.0.1") + b"\0\0")
-            while not self.closed.is_set():
-                ready, _, _ = select.select([sock, upstream], [], [], 0.2)
-                for source in ready:
-                    block = source.recv(65536)
-                    if not block:
+            if host == "1.1.1.1" and port == 53:
+                # The daemon sends DNS-over-TCP through SOCKS5 CONNECT. Resolve only
+                # fixture names here; the test runner's system resolver is not used.
+                sock.sendall(b"\5\0\0\1" + socket.inet_aton("127.0.0.1") + b"\0\0")
+                while not self.closed.is_set():
+                    try:
+                        length = struct.unpack("!H", exact(sock, 2))[0]
+                    except (EOFError, OSError):
                         return
-                    (upstream if source is sock else sock).sendall(block)
+                    if length < 12 or length > 4096:
+                        raise ValueError("invalid DNS-over-TCP query length")
+                    query = exact(sock, length)
+                    pos = 12
+                    labels = []
+                    while pos < len(query) and query[pos]:
+                        label_length = query[pos]
+                        pos += 1
+                        if label_length > len(query) - pos:
+                            raise ValueError("invalid DNS label")
+                        labels.append(query[pos:pos + label_length].decode("ascii"))
+                        pos += label_length
+                    if pos + 5 > len(query):
+                        raise ValueError("truncated DNS question")
+                    pos += 1
+                    query_type = struct.unpack("!H", query[pos:pos + 2])[0]
+                    hostname = ".".join(labels).lower()
+                    self.dns_queries.append(hostname)
+                    address = self.dns_aliases.get(hostname)
+                    answer = b""
+                    answer_count = 0
+                    if query_type == 1 and address:
+                        answer = (b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4)
+                                  + socket.inet_aton(address))
+                        answer_count = 1
+                    response = (query[:2] + b"\x81\x80" + query[4:6] +
+                                struct.pack("!HHH", answer_count, 0, 0) +
+                                query[12:pos + 4] + answer)
+                    sock.sendall(struct.pack("!H", len(response)) + response)
+            else:
+                upstream = socket.create_connection((self.target(host), port), timeout=3)
+                self.sockets.append(upstream)
+                sock.sendall(b"\5\0\0\1" + socket.inet_aton("127.0.0.1") + b"\0\0")
+                while not self.closed.is_set():
+                    ready, _, _ = select.select([sock, upstream], [], [], 0.2)
+                    for source in ready:
+                        block = source.recv(65536)
+                        if not block:
+                            return
+                        (upstream if source is sock else sock).sendall(block)
         else:
             sock.sendall(b"\5\7\0\1" + b"\0" * 6)
 
@@ -430,13 +472,17 @@ class Publisher:
 
 
 def config(proxy=None, dht=None):
-    out = {"DisableUPNP": True, "PeersListenPort": free_port(), "P2PDhtBootstrap": ""}
+    out = {"DisableUPNP": True, "PeersListenPort": free_port(),
+           "P2PDhtBootstrap": "", "AllowPrivateDhtNodes": True,
+           "EnableLPD": False, "DisableDHT": dht is None}
     if proxy is not None:
         out["PublisherProxy"] = {"Enabled": True, "Host": "127.0.0.1", "Port": proxy.port}
         if proxy.auth:
             out["PublisherProxy"].update({"Username": USER, "Password": PASSWORD})
     if dht is not None:
-        out["P2PDhtBootstrap"] = f"{local_ip()}:{dht.port}"
+        out["P2PDhtBootstrap"] = (
+            f"dht.proxy-test.invalid:{dht.port}" if proxy is not None
+            else f"{local_ip()}:{dht.port}")
     return out
 
 
@@ -455,7 +501,7 @@ def invalid_startup(args, root):
                {"PublisherProxy": dict(valid, Password=True)},
                {"PublisherProxy": dict(valid, Host="127.0.0.1\0ignored")},
                {"PublisherProxy": dict(valid, Udp=False)},
-               {"PublisherProxy": valid, "P2PDhtBootstrap": "dht.proxy-test.invalid:6881"},
+               {"PublisherProxy": valid, "P2PDhtBootstrap": "bad host:6881"},
                {"PublisherProxy": valid, "P2PDhtBootstrap": "127.0.0.1:6881,"}]
     for value in invalid:
         node = Publisher(args, root, value, invalid=True)
@@ -469,6 +515,10 @@ def healthy(args, root, auth):
     try:
         settings = config(proxy, dht)
         node = Publisher(args, root, settings)
+        check(wait(lambda: "dht.proxy-test.invalid" in proxy.dns_queries),
+              "DHT bootstrap hostname resolved through SOCKS5 remote DNS")
+        check(any(e[0] == 1 and e[1] == "1.1.1.1" and e[2] == 53 for e in proxy.events),
+              "remote DNS used a SOCKS5 CONNECT tunnel")
         check(wait(lambda: any(e[0] == 3 for e in proxy.events)), "SOCKS5 UDP ASSOCIATE requested")
         check(wait(lambda: any(p[1] == dht.port and b"1:q" in p[2] for p in proxy.udp_packets)),
               "DHT query carried in SOCKS5 UDP envelope")
@@ -490,22 +540,27 @@ def healthy(args, root, auth):
         check(not auth or persisted["PublisherProxy"]["Password"] == PASSWORD,
               "redacted read/modify/write preserves credentials")
         before = open(node.path + "/settings.json", "rb").read()
-        for update in ({"PublisherProxy": {"Enabled": False}},
-                       {"PublisherProxy": dict(public["PublisherProxy"], Port=free_port())},
-                       {"PublisherProxy": dict(public["PublisherProxy"], Password="different")},
-                       {"P2PDhtBootstrap": "dht.proxy-test.invalid:6881"}):
-            check(node.call("/settings", {"action": "set", "sets": update})[0] >= 400,
-                  "unsafe live reconfiguration rejected")
-            check(open(node.path + "/settings.json", "rb").read() == before,
-                  "rejected configuration is not persisted")
+        changed_proxy = dict(public["PublisherProxy"], Port=free_port())
+        status, staged = node.call("/settings", {"action": "set", "sets": {"PublisherProxy": changed_proxy}})
+        check(status == 200 and staged["restart_required"],
+              "SOCKS5 endpoint changes are staged and require restart")
+        persisted = json.load(open(node.path + "/settings.json"))
+        check(persisted["PublisherProxy"]["Port"] == changed_proxy["Port"] and
+              (not auth or persisted["PublisherProxy"]["Password"] == PASSWORD),
+              "proxy changes persist without exposing or erasing saved credentials")
+        status, staged = node.call("/settings", {"action": "set", "sets": {
+            "P2PDhtBootstrap": "dht.proxy-test.invalid:6881"}})
+        check(status == 200 and staged["restart_required"],
+              "public bootstrap hostname changes are staged for restart")
         check(node.call("/settings", {"action": "def"})[0] >= 400,
               "reset cannot silently disable an active proxy")
         check(open(node.path + "/settings.json", "rb").read() == before, "rejected reset keeps settings")
         check(node.call("/torrents", {"action": "add", "link": "http://fetch.proxy-test.invalid/a.torrent"})[0] >= 400,
               "standalone HTTP fetch blocked before DNS")
-        bad = "magnet:?xt=urn:btih:" + "b" * 40 + "&dht=bootstrap.proxy-test.invalid:6881"
-        check(node.call("/torrents", {"action": "add", "link": bad})[0] >= 400,
-              "magnet hostname DHT bootstrap rejected")
+        magnet = "magnet:?xt=urn:btih:" + "d" * 40 + f"&dht=magnet-dht.proxy-test.invalid:{dht.port}"
+        status, _ = node.call("/torrents", {"action": "add", "link": magnet})
+        check(status == 200 and wait(lambda: "magnet-dht.proxy-test.invalid" in proxy.dns_queries),
+              "magnet DHT hostname resolved through SOCKS5 remote DNS")
         # UDP tracker hostname must be passed to SOCKS, not getaddrinfo locally.
         tracker = DhtTrap()
         try:

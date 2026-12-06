@@ -60,6 +60,7 @@ def start(daemon, root, node):
     with open(os.path.join(data, "settings.json"), "w") as f:
         # Directory discovery and list transfer always use the disk-backed record index.
         json.dump({"PeersListenPort": bt, "P2PDhtBootstrap": others,
+                   "AllowPrivateDhtNodes": True, "EnableLPD": False,
                    "P2PCatalogOnly": node == "c"}, f)
     with open(os.path.join(data, "auth.json"), "w") as f:
         json.dump({"users": [{"username": "owner", "password": ct.OWNER_PASSWORD, "api_token": ct.OWNER_TOKEN}]}, f)
