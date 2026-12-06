@@ -300,6 +300,18 @@ def main():
         check(found.get("holders", 0) >= 1, "discovery reports at least one actual holder")
         check(not found.get("subscribed"), "discovery alone does not subscribe or import the list")
 
+        # This process has no explicit peer hints in its config or API calls. The
+        # only way for this count to rise is a signed pointer received from a
+        # connected directory peer (DHT pointer callbacks have no peer endpoint).
+        peer_hint_state = wait_for(
+            lambda: (lambda net: net if net.get("peer_hints", 0) >= 1 else None)(
+                mesh_state(subscriber, pubkey)
+            ),
+            seconds=45,
+            label="late subscriber receives a directory peer endpoint hint",
+        )
+        metrics["directory_peer_hints_before_subscribe"] = peer_hint_state["peer_hints"]
+
         # Deliberately omit the peers array: endpoint discovery must come from DHT /
         # the BEP 10 MediaMesh directory extension, not a manually supplied hint.
         status, response = subscriber.call(f"/api/v1/lists/{pubkey}", {})
