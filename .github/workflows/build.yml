@@ -42,6 +42,7 @@ jobs:
       - name: Restore Boost headers cache
         id: boost-headers-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ env.BOOST_HEADERS }}
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
@@ -162,6 +163,7 @@ jobs:
       - name: Restore Boost headers cache
         id: boost-headers-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ env.BOOST_HEADERS }}
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
@@ -239,6 +241,7 @@ jobs:
       - name: Restore Boost headers cache
         id: boost-headers-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ env.BOOST_HEADERS }}
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
@@ -312,6 +315,7 @@ jobs:
       - name: Restore Boost headers cache
         id: boost-headers-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ env.BOOST_HEADERS }}
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
@@ -444,6 +448,7 @@ jobs:
       - name: Restore Boost headers cache
         id: boost-headers-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ env.BOOST_HEADERS }}
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
