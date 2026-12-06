@@ -35,10 +35,10 @@
         } else if (!/^[A-Za-z0-9._~+-]{1,96}$/.test(value)) return null;
         return { provider: provider, value: value, label: labels[provider] || provider.toUpperCase() };
     }
-    function split(tags) {
+    function split(inputTags) {
         var tags = [], identifiers = [], seenTags = Object.create(null),
             seenIdentifiers = Object.create(null);
-        (Array.isArray(tags) ? tags : []).forEach(function (tag) {
+        (Array.isArray(inputTags) ? inputTags : []).forEach(function (tag) {
             if (typeof tag !== "string" || !tag.trim()) return;
             var identifier = parse(tag);
             if (identifier) {
