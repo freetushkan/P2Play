@@ -1904,7 +1904,7 @@ def browser():
               "selecting a catalog result returns to the parent add dialog")
         page.fill("#library-link", "magnet:?xt=urn:btih:" + "e" * 40)
         page.fill("#library-title", "Browser Library Entry")
-        page.fill(#library-new-mark, "Browser")
+        page.fill("#library-new-mark", "Browser")
         page.set_input_files("#library-poster-file", {
             "name": "browser-poster.png", "mimeType": "image/png", "buffer": png_bytes(24, 16)
         })
