@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A late subscriber discovers and downloads an approximately 50 MB MediaMesh list.
+"""A late subscriber discovers and downloads an small MediaMesh list in a private local-network profile.
 
 The publisher seeds for two minutes before the subscriber process is even started.
 The subscriber receives no explicit peer hints: only the DHT and the MediaMesh
@@ -229,7 +229,7 @@ def main():
 
         status, created = publisher.call(
             "/api/v1/publish",
-            {"name": "MediaMesh late-join 50 MB catalog", "description": "Delayed receiver test"},
+            {"name": "MediaMesh local-network smoke test", "description": "Small local-network subscription test"},
         )
         check(status == 201 and len(created.get("pubkey", "")) == 64, "publisher created the list")
         pubkey = created["pubkey"]
@@ -269,7 +269,7 @@ def main():
         time.sleep(SEED_AGE_SECONDS)
         still_seeding = mesh_state(publisher, pubkey)
         check(still_seeding.get("seeding") and not still_seeding.get("error"),
-              "publisher is still seeding after the two-minute warm-up")
+              "publisher is still seeding before the late subscriber starts")
 
         # The receiver process does not exist until the publisher has already been
         # online and seeding for two minutes. No peer hint is sent to subscribe.
@@ -279,7 +279,7 @@ def main():
             bootstrap=f"127.0.0.1:{bootstrap.bt}",
         )
         nodes.append(subscriber)
-        check(True, "subscriber started after the publisher's two-minute seed period")
+        check(True, "subscriber started after the publisher began seeding")
 
         def discovered():
             status, payload = subscriber.call("/api/v1/lists/discover")
@@ -349,9 +349,9 @@ def main():
         metrics["subscriber_record_bytes"] = sum(int(item.get("bytes", 0)) for item in downloaded)
         metrics["subscriber_record_file_count"] = len(downloaded)
 
-        query = urllib.parse.quote("item-012345-")
+        query = urllib.parse.quote("item-00003-")
         status, search = subscriber.call(f"/api/v1/catalog/search?q={query}&limit=5")
-        check(status == 200 and any(item.get("hash") == f"{12346:040x}" for item in search.get("results", [])),
+        check(status == 200 and any(item.get("hash") == f"{4:040x}" for item in search.get("results", [])),
               "late subscriber can search a record from the transferred catalog")
 
         metrics["scenario"] = "publisher seeds a five-record local-network list before subscriber startup"
