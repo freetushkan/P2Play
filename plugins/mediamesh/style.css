@@ -260,3 +260,12 @@ input[type=checkbox]{display:inline-block;flex:none;width:18px;height:18px;min-w
 }
 
 .imdb-match-field[hidden]{display:none!important}
+
+.log-heading{align-items:flex-start;margin-bottom:12px}
+.log-heading h2{margin-bottom:5px}
+.log-heading .hint{margin:0;max-width:min(70vw,900px);overflow-wrap:anywhere}
+.log-heading code{font-size:11px;user-select:text}
+.log-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:12px 0}
+.log-toolbar .refresh-choice{margin:0}
+.log-view{min-height:320px;max-height:calc(84vh - 230px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:4}
+@media(max-width:620px){.log-toolbar{align-items:flex-start;flex-direction:column}.log-view{min-height:240px;max-height:calc(94dvh - 300px);font-size:10px}.log-heading .hint{max-width:100%}}

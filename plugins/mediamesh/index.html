@@ -187,6 +187,7 @@
         <button type="button" data-settings-view="preferences" class="active">General</button>
         <button type="button" data-settings-view="lists">Lists</button>
         <button type="button" data-settings-view="server" id="server-tab" class="core-only" hidden>Server</button>
+        <button type="button" data-settings-view="logs" id="logs-tab" class="core-only" hidden>Logs</button>
         <button type="button" data-settings-view="users" id="users-tab" class="core-only" hidden>Users</button>
         <button type="button" data-settings-view="settings" class="silo-only" hidden>Connection</button>
       </nav>
@@ -296,6 +297,31 @@
         <button type="submit">Save server settings</button>
       </form>
       <p id="server-restart-note" class="hint" hidden>Settings saved. Restart the server to apply storage, port or bootstrap changes.</p>
+    </section>
+
+    <section id="logs-view" class="core-only" hidden aria-labelledby="logs-heading">
+      <div class="section-heading log-heading">
+        <div>
+          <h2 id="logs-heading">Log viewer</h2>
+          <p class="hint"><code id="logs-file-path">Log file path is not available</code></p>
+        </div>
+        <button id="logs-refresh" type="button" class="secondary">Refresh</button>
+      </div>
+      <div class="log-toolbar">
+        <label class="refresh-choice">Auto refresh
+          <select id="logs-refresh-interval">
+            <option value="0">Off</option>
+            <option value="1">1 sec</option>
+            <option value="2">2 sec</option>
+            <option value="5" selected>5 sec</option>
+            <option value="10">10 sec</option>
+            <option value="30">30 sec</option>
+            <option value="60">60 sec</option>
+          </select>
+        </label>
+        <span id="logs-refresh-state" class="hint" role="status">Auto refresh every 5 seconds</span>
+      </div>
+      <pre id="logs-content" class="log-view data-view" aria-live="polite">No log loaded.</pre>
     </section>
 
     <section id="users-view" class="core-only" hidden aria-labelledby="users-heading">
