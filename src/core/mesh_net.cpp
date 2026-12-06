@@ -19,6 +19,7 @@
 #include <libtorrent/kademlia/ed25519.hpp>
 #include <libtorrent/kademlia/item.hpp>
 #include <libtorrent/hasher.hpp>
+#include <libtorrent/peer_info.hpp>
 
 #include "core_torrent.hpp"
 #include "mesh_ext.hpp"
@@ -581,8 +582,9 @@ namespace p2p {
             lt::tcp::endpoint endpoint;
             if (fetching.is_valid() && peerEndpoint(hint.endpoint, endpoint)) {
                 fetching.connect_peer(endpoint);
-                log("[Mesh] list %s: connected late directory holder for version %lld",
-                    hint.pk.substr(0, 16).c_str(), static_cast<long long>(hint.seq));
+                log("[Mesh] list %s: requested late directory holder %s for version %lld (connect_peer called)",
+                    hint.pk.substr(0, 16).c_str(), hint.endpoint.c_str(),
+                    static_cast<long long>(hint.seq));
             }
         }
         const auto now = std::chrono::steady_clock::now();
@@ -606,6 +608,46 @@ namespace p2p {
             auto ti = h.torrent_file();
             std::string failure; bool newlyAccepted = false;
             if (!ti) {
+                if (!n.accepted && now - n.transferStarted > std::chrono::seconds(5) &&
+                    (n.nextRetry == std::chrono::steady_clock::time_point{} || now >= n.nextRetry)) {
+                    // nextRetry is otherwise idle while a version torrent is fetching; use it
+                    // to rate-limit diagnostics without adding a timer or background thread.
+                    n.nextRetry = now + std::chrono::seconds(15);
+                    try {
+                        const auto status = h.status();
+                        std::vector<lt::peer_info> peerInfo;
+                        h.get_peer_info(peerInfo);
+                        std::vector<std::string> hints = n.peers;
+                        const auto holders = n.holderPeers.find(n.fetchSeq);
+                        if (holders != n.holderPeers.end()) {
+                            for (const auto &endpoint : holders->second) {
+                                if (std::find(hints.begin(), hints.end(), endpoint) == hints.end())
+                                    hints.push_back(endpoint);
+                            }
+                        }
+                        log("[Mesh] list %s: version metadata pending; peers=%d seeds=%d connections=%d candidates=%d received=%lld bytes; holder_hints=%zu peer_info=%zu",
+                            pk.substr(0, 16).c_str(), status.num_peers, status.num_seeds,
+                            status.num_connections, status.list_peers,
+                            static_cast<long long>(status.total_download), hints.size(), peerInfo.size());
+                        for (size_t i = 0; i < hints.size() && i < 16; ++i) {
+                            log("[Mesh] list %s: version holder hint %s",
+                                pk.substr(0, 16).c_str(), hints[i].c_str());
+                        }
+                        for (const auto &peer : peerInfo) {
+                            const auto address = peer.ip.address().to_string();
+                            const std::string endpoint = (peer.ip.address().is_v6()
+                                ? "[" + address + "]" : address) + ":" + std::to_string(peer.ip.port());
+                            const char *state = (peer.flags & lt::peer_info::connecting) ? "connecting"
+                                : (peer.flags & lt::peer_info::handshake) ? "handshake" : "connected";
+                            log("[Mesh] list %s: version peer %s state=%s progress=%.3f down=%d up=%d",
+                                pk.substr(0, 16).c_str(), endpoint.c_str(), state, peer.progress,
+                                peer.down_speed, peer.up_speed);
+                        }
+                    } catch (const std::exception &e) {
+                        log("[Mesh] list %s: version peer diagnostic failed: %s",
+                            pk.substr(0, 16).c_str(), e.what());
+                    }
+                }
                 if (!n.accepted && now - n.transferStarted > std::chrono::minutes(2)) failure = "metadata timeout";
             } else {
                 const auto &fs = ti->files();
@@ -924,7 +966,17 @@ namespace p2p {
                     if (std::find(peers.begin(), peers.end(), peer) == peers.end()) peers.push_back(peer);
             }
         }
-        for (const auto &p : peers) { lt::tcp::endpoint endpoint; if (peerEndpoint(p, endpoint)) h.connect_peer(endpoint); }
+        for (const auto &p : peers) {
+            lt::tcp::endpoint endpoint;
+            if (peerEndpoint(p, endpoint)) {
+                h.connect_peer(endpoint);
+                log("[Mesh] list %s: requested version peer %s for version %lld (connect_peer called)",
+                    pk.substr(0, 16).c_str(), p.c_str(), static_cast<long long>(seq));
+            } else {
+                log("[Mesh] list %s: rejected invalid version peer hint '%s'",
+                    pk.substr(0, 16).c_str(), p.c_str());
+            }
+        }
         log("[Mesh] list %s: fetching manifest for version %lld", pk.substr(0,16).c_str(), static_cast<long long>(seq));
     }
 
@@ -1046,17 +1098,49 @@ namespace p2p {
     }
 
     json Core::meshState(const std::string &pk) {
-        std::lock_guard<std::mutex> lock(m_meshMutex);
-        auto it = m_meshNet.find(pk);
-        if (it == m_meshNet.end()) {
-            return json{{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
+        lt::torrent_handle handle;
+        json j;
+        {
+            std::lock_guard<std::mutex> lock(m_meshMutex);
+            auto it = m_meshNet.find(pk);
+            if (it == m_meshNet.end()) {
+                return json{{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
+            }
+            const auto &net = it->second;
+            handle = net.fetching.is_valid() ? net.fetching : net.seeding;
+            j = {{"seeding", net.seeding.is_valid()}, {"fetching", net.fetching.is_valid()},
+                 {"wanted", net.wanted}, {"meta_child", !net.metaParents.empty()},
+                 {"selective", true}, {"records_ready", net.recordsReady},
+                 {"media_pending", net.mediaDeadlines.size()}, {"error", net.netError}};
+            if (!net.versionIh.is_all_zeros()) {
+                j["version_ih"] = hexOf(net.versionIh.data(), 32);
+            }
         }
-        json j = {{"seeding", it->second.seeding.is_valid()}, {"fetching", it->second.fetching.is_valid()},
-                  {"wanted", it->second.wanted}, {"meta_child", !it->second.metaParents.empty()},
-                  {"selective", true}, {"records_ready", it->second.recordsReady},
-                  {"media_pending", it->second.mediaDeadlines.size()}, {"error", it->second.netError}};
-        if (!it->second.versionIh.is_all_zeros()) {
-            j["version_ih"] = hexOf(it->second.versionIh.data(), 32);
+
+        // Keep the API diagnostic aggregate-only: peer IP addresses are written to the
+        // owner log, not exposed to every authenticated client reading list status.
+        if (handle.is_valid()) {
+            try {
+                const auto status = handle.status();
+                j["connected_peers"] = status.num_peers;
+                j["connected_seeders"] = status.num_seeds;
+                j["connections_in_progress"] = std::max(0, status.num_connections - status.num_peers);
+                j["peer_candidates"] = status.list_peers;
+                j["downloaded_bytes"] = status.total_download;
+
+                std::vector<lt::peer_info> peers;
+                handle.get_peer_info(peers);
+                size_t connecting = 0, handshaking = 0;
+                for (const auto &peer : peers) {
+                    if (peer.flags & lt::peer_info::connecting) ++connecting;
+                    else if (peer.flags & lt::peer_info::handshake) ++handshaking;
+                }
+                j["peer_info_entries"] = peers.size();
+                j["connecting_peers"] = connecting;
+                j["handshaking_peers"] = handshaking;
+            } catch (const std::exception &e) {
+                j["diagnostic_error"] = e.what();
+            }
         }
         return j;
     }

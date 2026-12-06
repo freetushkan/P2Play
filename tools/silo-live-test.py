@@ -657,13 +657,23 @@ def main():
         check(status == 202 and subscribed.get("status") == "subscribing",
               "Silo plugin subscribes through the native P2Play daemon")
 
-        wait_for(
-            "P2Play subscriber verifies and indexes the list",
-            lambda: next((item for item in subscriber.call("/api/v1/lists")[1]["lists"]
-                          if item.get("pubkey") == pubkey
-                          and item.get("net", {}).get("records_ready")), None),
-            90,
-        )
+        try:
+            wait_for(
+                "P2Play subscriber verifies and indexes the list",
+                lambda: next((item for item in subscriber.call("/api/v1/lists")[1]["lists"]
+                              if item.get("pubkey") == pubkey
+                              and item.get("net", {}).get("records_ready")), None),
+                90,
+            )
+        except TimeoutError:
+            try:
+                status, snapshot, _ = subscriber.call(f"/api/v1/lists/{pubkey}/status")
+                print("P2Play subscriber mesh status at live-test timeout:",
+                      status, json.dumps(snapshot.get("net", {}), sort_keys=True), flush=True)
+            except Exception as diagnostic_error:
+                print("P2Play subscriber mesh status unavailable at timeout:",
+                      diagnostic_error, flush=True)
+            raise
         status, lists, _ = silo.call("/plugins/mediamesh/api/lists")
         check(status == 200 and any(
             item.get("pubkey") == pubkey for item in lists.get("lists", [])
