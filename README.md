@@ -1,5 +1,7 @@
 # P2Play
 
+## Under construction
+
 All-in-one torrent streamer with a decentralized catalog (MediaMesh), for Linux, Android, Switch, PS4, PS5 and pPlay.
 
 Stage 4 development: the external pPlay client, account management and per-user playback progress
