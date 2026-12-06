@@ -771,7 +771,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 t = it->second;
                 if (t->rec.title.empty()) t->rec.title = th.title;
                 if (t->rec.poster.empty()) t->rec.poster = th.poster;
-                if (t->rec.category.empty()) t->rec.category = th.category;
+                if (t->rec.marks.empty()) t->rec.marks = th.marks;
             } else {
                 t = std::make_shared<Torrent>();
                 t->rec.hash = th.hash;
@@ -784,7 +784,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 }
                 t->rec.title = th.title;
                 t->rec.poster = th.poster;
-                t->rec.category = th.category;
+                t->rec.marks = th.marks;
                 t->rec.size = th.size;
                 t->rec.timestamp = static_cast<int64_t>(time(nullptr));
                 m_torrents[th.hash] = t;
@@ -805,7 +805,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         th.hash = rec.hash.substr(0, 40);
         th.title = rec.title == rec.name ? "" : rec.title;  // the name is in the metadata
         th.poster = rec.poster;
-        th.category = rec.category;
+        th.marks = rec.marks;
         th.size = rec.size;
         // the magnet's trackers
         size_t pos = 0;
@@ -962,7 +962,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
     }
 
     Core::TorrentPtr Core::add(const std::string &linkIn, const std::string &title, const std::string &poster,
-                               const std::string &category, const std::string &data, const std::string &saveFor,
+                               const std::string &marks, const std::string &data, const std::string &saveFor,
                                std::string &error, bool acquireTemporaryRef) {
         const bool save = !saveFor.empty();
         std::string link = linkIn;
@@ -979,7 +979,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             if (!fetchUrl(link, 16u * 1024u * 1024u, body, contentType, error)) {
                 return nullptr;
             }
-            return addMetadata(body, title, poster, category, data, saveFor, error, acquireTemporaryRef);
+            return addMetadata(body, title, poster, marks, data, saveFor, error, acquireTemporaryRef);
         }
         if (link.rfind("file://", 0) == 0 || (!link.empty() && link[0] == '/')) {
             std::string body;
@@ -987,10 +987,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 error = "cannot read " + link;
                 return nullptr;
             }
-            return addMetadata(body, title, poster, category, data, saveFor, error, acquireTemporaryRef);
+            return addMetadata(body, title, poster, marks, data, saveFor, error, acquireTemporaryRef);
         }
         // torrs://: the infohash, the trackers and the card's fields (those given win)
-        std::string title2 = title, poster2 = poster, category2 = category;
+        std::string title2 = title, poster2 = poster, marks2 = marks;
         if (link.rfind("torrs://", 0) == 0) {
             Torrs th;
             if (!torrsUnpack(link, th)) {
@@ -1006,7 +1006,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             }
             if (title2.empty()) title2 = th.title;
             if (poster2.empty()) poster2 = th.poster;
-            if (category2.empty()) category2 = th.category;
+            if (marks2.empty()) marks2 = th.marks;
         }
         std::string magnet = link;
         if (isHex40(link) || isBase32(link)) {
@@ -1042,17 +1042,17 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 m_torrents[hash] = t;
             }
             // A transient preview must not mutate a record already owned by a library.
-            // This also covers metadata carried inside torrs:// itself (title/poster/category),
+            // This also covers metadata carried inside torrs:// itself (title/poster/marks),
             // not just the explicit fields supplied by the caller.
             if (acquireTemporaryRef) ++t->temporaryRefs;
             if (save || !t->saved) {
                 const TorrentRecord before = t->rec;
                 if (!title2.empty() && (t->rec.title.empty() || t->rec.title == atp.name)) t->rec.title = title2;
                 if (!poster2.empty() && t->rec.poster.empty()) t->rec.poster = poster2;
-                if (!category2.empty() && t->rec.category.empty()) t->rec.category = category2;
+                if (!marks2.empty() && t->rec.marks.empty()) t->rec.marks = marks2;
                 if (!data.empty() && t->rec.data.empty()) t->rec.data = data;
                 filled = t->saved && (before.title != t->rec.title || before.poster != t->rec.poster ||
-                                      before.category != t->rec.category || before.data != t->rec.data);
+                                      before.marks != t->rec.marks || before.data != t->rec.data);
             }
             t->lastUse = Clock::now();
         }
@@ -1129,7 +1129,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
     }
 
     Core::TorrentPtr Core::addMetadata(const std::string &torrentFile, const std::string &title, const std::string &poster,
-                                       const std::string &category, const std::string &data,
+                                       const std::string &marks, const std::string &data,
                                        const std::string &saveFor, std::string &error, bool acquireTemporaryRef) {
         lt::error_code ec;
         auto ti = std::make_shared<lt::torrent_info>(torrentFile.data(), static_cast<int>(torrentFile.size()), ec);
@@ -1150,7 +1150,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
             }
         }
         std::string magnet = lt::make_magnet_uri(*ti);
-        return add(magnet, title.empty() ? ti->name() : title, poster, category, data,
+        return add(magnet, title.empty() ? ti->name() : title, poster, marks, data,
                    saveFor, error, acquireTemporaryRef);
     }
 
@@ -1470,7 +1470,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
         }
         json j = {
                 {"title", rec.title},
-                {"category", rec.category},
+                {"marks", rec.marks},
+                {"category", rec.marks},
                 {"poster", rec.poster},
                 {"data", data},
                 {"timestamp", rec.timestamp},

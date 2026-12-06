@@ -36,7 +36,7 @@
         return { provider: provider, value: value, label: labels[provider] || provider.toUpperCase() };
     }
     function split(tags) {
-        var categories = [], identifiers = [], seenCategories = Object.create(null),
+        var tags = [], identifiers = [], seenTags = Object.create(null),
             seenIdentifiers = Object.create(null);
         (Array.isArray(tags) ? tags : []).forEach(function (tag) {
             if (typeof tag !== "string" || !tag.trim()) return;
@@ -45,11 +45,11 @@
                 var key = identifier.provider + ":" + identifier.value;
                 if (!seenIdentifiers[key]) { seenIdentifiers[key] = true; identifiers.push(identifier); }
             } else {
-                var categoryKey = tag.trim().toLocaleLowerCase();
-                if (!seenCategories[categoryKey]) { seenCategories[categoryKey] = true; categories.push(tag.trim()); }
+                var tagKey = tag.trim().toLocaleLowerCase();
+                if (!seenTags[tagKey]) { seenTags[tagKey] = true; tags.push(tag.trim()); }
             }
         });
-        return { categories: categories, identifiers: identifiers };
+        return { tags: tags, identifiers: identifiers };
     }
     return { parse: parse, split: split };
 }));

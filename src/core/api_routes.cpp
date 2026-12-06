@@ -306,7 +306,8 @@ namespace p2p {
                                 {"torrent_hash", rec.hash},
                                 {"title", rec.title},
                                 {"poster", rec.poster},
-                                {"category", rec.category},
+                                {"marks", rec.marks},
+                                {"category", rec.marks},
                                 {"added_at", isoTime(rec.users.count(id) ? rec.users.at(id) : rec.timestamp)},
                                 {"viewed_files", viewed}});
             }

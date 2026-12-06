@@ -129,7 +129,7 @@ def multipart(fields, file_name, file_data):
     return b"".join(chunks), "multipart/form-data; boundary=" + boundary
 
 
-def make_torrs_link(infohash, title, poster="", category="", size=0, trackers=()):
+def make_torrs_link(infohash, title, poster="", marks="", size=0, trackers=()):
     """Build the public torrs:// card representation (base62 of zlib metadata)."""
     import struct
     import zlib
@@ -145,8 +145,8 @@ def make_torrs_link(infohash, title, poster="", category="", size=0, trackers=()
     field(0, title)
     if poster:
         field(1, poster)
-    if category:
-        field(3, category)
+    if marks:
+        field(3, marks)
     if size:
         payload.append(4)
         payload.extend(struct.pack("<Q", size))
@@ -177,10 +177,10 @@ def native_library():
     magnet_hash = "a" * 40
     magnet = "magnet:?xt=urn:btih:" + magnet_hash + "&dn=The%20Torrent"
     status, added = api_v1("POST", "/api/v1/torrents", {
-        "link": magnet, "title": "Ёжик", "category": "Animation"
+        "link": magnet, "title": "Ёжик", "marks": "Animation"
     })
-    check(status == 201 and added["torrent"]["hash"] == magnet_hash,
-          "native API adds a magnet to the current user's library")
+    check(status == 201 and added["torrent"]["hash"] == magnet_hash and added["torrent"]["marks"] == "Animation",
+          "native API adds a magnet and stores a separate manual mark")
     status, active_library = api_v1("GET", "/api/v1/library/torrents?q=%D1%91%D0%B6%D0%B8%D0%BA")
     active_items = [item for item in active_library.get("items", [])
                     if item.get("hash") == magnet_hash]
@@ -216,7 +216,7 @@ def native_library():
         "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only", "tags": preview_tags
     })
     check(status == 200 and preview["preview"] and preview["torrent"]["hash"] == preview_hash and
-          preview["torrent"].get("tags") == preview_tags,
+          preview["torrent"].get("tags") == preview_tags and preview["torrent"].get("marks", "") == "",
           "native preview route returns a transient torrent and keeps typed IDs in memory")
     status, preview_library = api_v1("GET", "/api/v1/library/torrents?q=Preview%20only")
     check(status == 200 and all(item["hash"] != preview_hash for item in preview_library["items"]),
@@ -225,9 +225,9 @@ def native_library():
     status, before_shared_preview = api_v1("GET", "/api/v1/torrents/" + magnet_hash)
     transient = {
         "link": make_torrs_link(magnet_hash, "Preview torrs title",
-                                "https://example.invalid/preview.png", "Preview category", 987654,
+                                "https://example.invalid/preview.png", "Preview mark", 987654,
                                 ["udp://127.0.0.1:1234/announce"]),
-        "title": "Preview must not overwrite this", "category": "Preview",
+        "title": "Preview must not overwrite this", "marks": "Preview",
         "poster": "https://example.invalid/preview.jpg", "tags": ["Preview", "id:tmdb:movie-99"]
     }
     preview_status, _ = api_v1("POST", "/api/v1/torrents/preview", transient)
@@ -236,37 +236,55 @@ def native_library():
     after_torrent = after_shared_preview.get("torrent", {})
     check(status == 200 and preview_status == 200 and
           all(after_torrent.get(key) == before_torrent.get(key)
-              for key in ("title", "category", "poster", "tags")),
+              for key in ("title", "marks", "category", "poster", "tags")),
           "a transient preview of an existing infohash cannot mutate its saved library metadata")
 
     status, added_second = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + second_hash,
-        "title": "Alpha", "category": "Drama"
+        "title": "Alpha", "marks": "Drama"
     })
-    check(status == 201 and added_second["torrent"]["category"] == "Drama",
-          "native API accepts a second magnet and its category")
+    check(status == 201 and added_second["torrent"]["marks"] == "Drama",
+          "native API accepts a second magnet and its user mark")
+    fallback_hash = "c" * 40
+    status, default_mark = api_v1("POST", "/api/v1/torrents", {
+        "link": "magnet:?xt=urn:btih:" + fallback_hash, "title": "Auto-mark",
+        "tags": ["Documentary"]
+    })
+    check(status == 201 and default_mark["torrent"]["marks"] == "Documentary",
+          "the first ordinary catalog tag fills an unset user mark")
+    explicit_hash = "d" * 40
+    status, explicit_mark = api_v1("POST", "/api/v1/torrents", {
+        "link": "magnet:?xt=urn:btih:" + explicit_hash, "title": "Explicit mark",
+        "marks": "Personal", "tags": ["Documentary"]
+    })
+    check(status == 201 and explicit_mark["torrent"]["marks"] == "Personal" and
+          explicit_mark["torrent"]["tags"] == ["Documentary"],
+          "an explicit user mark stays independent from catalog tags")
+    api_v1("DELETE", "/api/v1/torrents/" + fallback_hash)
+    api_v1("DELETE", "/api/v1/torrents/" + explicit_hash)
+
 
     piece = hashlib.sha1(b"x").digest()
     info = (b"d6:lengthi1e4:name7:one.bin" +
             b"12:piece lengthi16384e6:pieces20:" + piece + b"e")
     torrent_file = b"d4:info" + info + b"e"
     # A non-empty poster marker disables automatic cover extraction for this tiny fixture.
-    body, content_type = multipart({"title": "Uploaded", "category": "Files",
+    body, content_type = multipart({"title": "Uploaded", "marks": "Files",
                                     "poster": "fixture-poster"}, "uploaded.torrent", torrent_file)
     status, uploaded = api_v1("POST", "/api/v1/torrents", body, content_type=content_type)
     file_hash = uploaded["torrent"]["hash"] if uploaded and uploaded.get("torrent") else ""
-    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["category"] == "Files",
+    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["marks"] == "Files",
           "native API accepts a binary multipart .torrent upload")
 
     status, searched = api_v1("GET", "/api/v1/library/torrents?q=%D0%B5%D0%B6%D0%B8%D0%BA")
     check(status == 200 and [x["hash"] for x in searched["items"]] == [magnet_hash],
           "library search folds Russian case and ё/е")
-    status, category = api_v1("GET", "/api/v1/library/torrents?category=drama")
-    check(status == 200 and len(category["items"]) == 1 and category["items"][0]["hash"] == second_hash,
-          "library category filtering is case-insensitive")
-    status, uncategorized = api_v1("GET", "/api/v1/library/torrents?category=none")
+    status, mark_filtered = api_v1("GET", "/api/v1/library/torrents?mark=drama")
+    check(status == 200 and len(mark_filtered["items"]) == 1 and mark_filtered["items"][0]["hash"] == second_hash,
+          "library mark filtering is case-insensitive")
+    status, uncategorized = api_v1("GET", "/api/v1/library/torrents?mark=none")
     check(status == 200 and len(uncategorized["items"]) == 0,
-          "library supports the uncategorized filter")
+          "library supports the unmarked filter")
     status, ordered = api_v1("GET", "/api/v1/library/torrents?sort=title&order=asc")
     titles = [item["title"] for item in ordered["items"]]
     check(status == 200 and titles == sorted(titles, key=str.casefold),
@@ -276,10 +294,10 @@ def native_library():
           "library pagination is applied after sorting and reports the full total")
 
     status, changed = api_v1("PUT", "/api/v1/torrents/" + second_hash,
-                             {"title": "Updated Alpha", "category": "Series"})
+                             {"title": "Updated Alpha", "marks": "Series"})
     check(status == 200 and changed["torrent"]["title"] == "Updated Alpha" and
-          changed["torrent"]["category"] == "Series",
-          "library title and category can be updated via the native REST route")
+          changed["torrent"]["marks"] == "Series",
+          "library title and user mark can be updated via the native REST route")
     status, detail = api_v1("GET", "/api/v1/torrents/" + file_hash)
     check(status == 200 and "file_stats" in detail["details"],
           "native detailed torrent route exposes file metadata and per-user playback state")
@@ -438,9 +456,12 @@ def native_library():
     check(status == 200 and restored_prefs["preferences"] == {"language": "en", "theme": "light"},
           "native UI preferences can be restored to defaults")
 
-    status, categories = api_v1("GET", "/api/v1/library/categories")
-    check(status == 200 and set(categories["categories"]) == {"Animation", "Files", "Series"},
-          "library category endpoint returns the current user's distinct categories")
+    status, marks = api_v1("GET", "/api/v1/library/marks")
+    check(status == 200 and set(marks["marks"]) == {"Animation", "Files", "Series"},
+          "library marks endpoint returns the current user's distinct marks")
+    status_legacy, legacy_marks = api_v1("GET", "/api/v1/library/categories")
+    check(status_legacy == 200 and set(legacy_marks["categories"]) == set(marks["marks"]),
+          "the former categories route remains an alias for library marks")
 
     owner_user = call("/api/v1/users", {"username": "library-user", "password": "test-user", "rank": 10})
     user_token = owner_user["api_token"]
@@ -449,14 +470,14 @@ def native_library():
           "a second user starts with an isolated empty library")
     status, empty_page = api_v1(
         "GET", "/api/v1/library/torrents?offset=0&limit=1", token=user_token)
-    status2, empty_categories = api_v1(
-        "GET", "/api/v1/library/categories", token=user_token)
+    status2, empty_marks = api_v1(
+        "GET", "/api/v1/library/marks", token=user_token)
     check(status == 200 and empty_page["total"] == 0 and not empty_page["items"] and
           empty_page["offset"] == 0 and empty_page["limit"] == 1 and
-          status2 == 200 and not empty_categories["categories"],
-          "an empty library returns an empty first page and no categories")
+          status2 == 200 and not empty_marks["marks"],
+          "an empty library returns an empty first page and no marks")
     status, shared = api_v1("POST", "/api/v1/torrents", {
-        "link": magnet, "title": "Ignored duplicate title", "category": "Ignored"
+        "link": magnet, "title": "Ignored duplicate title", "marks": "Ignored"
     }, token=user_token)
     check(status == 201 and shared["torrent"]["hash"] == magnet_hash,
           "the same infohash can be saved by a second user")
@@ -492,7 +513,7 @@ def native_library():
         make_torrs_link(
             infohash,
             "Native duplicate title" if i in (123, 456) else "Native page record %04d" % i,
-            category="Bulk", size=i + 1)
+            marks="Bulk", size=i + 1)
         for i, infohash in enumerate(page_hashes)
     ]
     uncategorized_hash = "f" * 40
@@ -537,21 +558,21 @@ def native_library():
           "title sorting supports descending order after full-library sorting")
 
     status, filtered_tail = api_v1(
-        "GET", "/api/v1/library/torrents?category=bulk&sort=title&order=asc&offset=1000&limit=1000",
+        "GET", "/api/v1/library/torrents?mark=bulk&sort=title&order=asc&offset=1000&limit=1000",
         token=user_token)
     check(status == 200 and filtered_tail["total"] == 1005 and
           len(filtered_tail["items"]) == 5 and
-          all(item["category"] == "Bulk" for item in filtered_tail["items"]),
-          "category filtering runs before pagination and keeps the final partial page")
+          all(item["marks"] == "Bulk" for item in filtered_tail["items"]),
+          "mark filtering runs before pagination and keeps the final partial page")
     status, uncategorized_page = api_v1(
-        "GET", "/api/v1/library/torrents?category=none", token=user_token)
+        "GET", "/api/v1/library/torrents?mark=none", token=user_token)
     check(status == 200 and uncategorized_page["total"] == 1 and
           [item["hash"] for item in uncategorized_page["items"]] == [uncategorized_hash],
-          "the uncategorized filter returns only records without a category")
-    status, page_categories = api_v1(
-        "GET", "/api/v1/library/categories", token=user_token)
-    check(status == 200 and set(page_categories["categories"]) == {"Bulk"},
-          "library categories report the user's distinct non-empty categories")
+          "the unmarked filter returns only records without a mark")
+    status, page_marks = api_v1(
+        "GET", "/api/v1/library/marks", token=user_token)
+    check(status == 200 and set(page_marks["marks"]) == {"Bulk"},
+          "library marks report the user's distinct non-empty marks")
     status, matching_page = api_v1(
         "GET", "/api/v1/library/torrents?q=Native%20page%20record%200999",
         token=user_token)
@@ -720,7 +741,7 @@ def native_library():
 
     # A portable library file is catalogue data, not a request to activate every swarm.
     bulk_cards = [make_torrs_link(format(i, "040x"), "Bulk card %04d " % i + os.urandom(2048).hex(),
-                                 category="Bulk") for i in range(64)]
+                                 marks="Bulk") for i in range(64)]
     bulk_text = ("\n".join(bulk_cards) + "\n").encode()
     check(len(bulk_text) > 100 * 1024, "bulk .torrs fixture is substantially larger than a small list")
     stats_status, stats_before = api_v1("GET", "/api/v1/system/stats")
@@ -1596,12 +1617,12 @@ if (cases.some(([item, expected]) => isActiveTorrent(item) !== expected)) proces
     check('data-view="continue"' in page and '<circle cx="12" cy="12" r="9"></circle>' in page and
           "Playback history" in page and "/index.html" in manifest,
           "playback history navigation has an icon and the plugin manifest allows the canonical index route")
-    check("function catalogCategoryLabel" in app and
-          "categories.map(catalogCategoryLabel)" in app and
+    check("function catalogTagLabel" in app and
+          "tags.map(catalogTagLabel)" in app and
           ru.get("Movies") == "Фильмы" and ru.get("Cartoons") == "Мультфильмы" and
           ru.get("Documentaries") == "Документальные фильмы" and
           ru.get("Music") == "Музыка" and ru.get("Other") == "Прочее",
-          "grabber category names are localized in search results, category filters and library cards")
+          "catalog tag names are localized in search results, tag filters and library cards")
     check("populateProviderEditor" in app and "detail-provider-save" in page and
           "detail-imdb-suggestions" in page and "providerIdsChanged" in core_api and
           "metadataRequest(hash)" in core_api,
@@ -1727,7 +1748,7 @@ if (formatRate(1048576) !== "8.39 Mbit/s") process.exit(1);
 
 
 def catalog_tag_search():
-    """Exercise provider-ID filtering and category-first fallback through the HTTP API."""
+    """Exercise provider-ID filtering and tag-first fallback through the HTTP API."""
     pubkey = call("/api/v1/publish", {"name": "Typed ID search regression", "description": "API test"})["pubkey"]
     rows = [
         {
@@ -1738,12 +1759,12 @@ def catalog_tag_search():
         },
         {
             "ih": "f" * 40,
-            "title": "Literal IMDb-looking category",
+            "title": "Literal IMDb-looking tag",
             "tags": ["tt0099558"],
         },
         {
             "ih": "a" * 40,
-            "title": "Literal numeric category",
+            "title": "Literal numeric tag",
             "tags": ["7129031"],
         },
     ]
@@ -1770,13 +1791,13 @@ def catalog_tag_search():
                                     for row in found.get("results", [])),
               "catalog tag search finds the Kinopoisk release by " + tag)
 
-    # If an ordinary category with the same spelling exists, it wins over a
+    # If an ordinary tag with the same spelling exists, it wins over a
     # bare ID interpretation: the result set must not mix categories and IDs.
     for tag, category_hash in (("tt0099558", "f" * 40), ("7129031", "a" * 40)):
         status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
         hashes = {row.get("hash", row.get("ih")) for row in found.get("results", [])}
         check(status == 200 and hashes == {category_hash},
-              "catalog category search takes priority over an IMDb/Kinopoisk-looking value " + tag)
+              "catalog tag search takes priority over an IMDb/Kinopoisk-looking value " + tag)
 
     # A catalog record without provider identifiers must be a cheap read-only
     # metadata miss: no remote provider lookup, torrent activation or library write.
@@ -1883,7 +1904,7 @@ def browser():
               "selecting a catalog result returns to the parent add dialog")
         page.fill("#library-link", "magnet:?xt=urn:btih:" + "e" * 40)
         page.fill("#library-title", "Browser Library Entry")
-        page.fill("#library-new-category", "Browser")
+        page.fill(#library-new-mark, "Browser")
         page.set_input_files("#library-poster-file", {
             "name": "browser-poster.png", "mimeType": "image/png", "buffer": png_bytes(24, 16)
         })
@@ -1917,10 +1938,10 @@ def browser():
         with page.expect_response(lambda response: response.request.method == "PUT" and "/api/v1/torrents/" in response.url):
             title_editor.press("Enter")
         edited_row = page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry")
-        category_editor = edited_row.locator("input.category-editor")
-        category_editor.fill("Edited Category")
+        mark_editor = edited_row.locator("input.mark-editor")
+        mark_editor.fill("Edited mark")
         with page.expect_response(lambda response: response.request.method == "PUT" and "/api/v1/torrents/" in response.url):
-            category_editor.press("Tab")
+            mark_editor.press("Tab")
         check(wait_text(page, "#library-rows", "Edited Browser Entry"),
               "the title is saved with Enter from inline editing")
         edited_row = page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry")
@@ -1928,8 +1949,8 @@ def browser():
               edited_row.locator("button").nth(0).inner_text() == "Remove" and
               edited_row.locator("button").nth(1).inner_text() == "Details / files",
               "the compact torrent card keeps only Remove and Details actions")
-        check(edited_row.locator("input.category-editor").input_value() == "Edited Category",
-              "category is saved on blur or Enter without a save button")
+        check(edited_row.locator("input.mark-editor").input_value() == "Edited mark",
+              "user marks are saved on blur or Enter without a save button")
         page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry").locator("button").filter(has_text="Details / files").click()
         page.wait_for_selector("#torrent-detail:not([hidden])")
         page.wait_for_selector("#torrent-files")

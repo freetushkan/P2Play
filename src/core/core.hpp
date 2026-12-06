@@ -229,13 +229,13 @@ namespace p2p {
         // saveFor: the user whose library takes it (empty: none, the torrent is forgotten
         // once closed unless a library holds it)
         TorrentPtr add(const std::string &link, const std::string &title, const std::string &poster,
-                       const std::string &category, const std::string &data, const std::string &saveFor,
+                       const std::string &marks, const std::string &data, const std::string &saveFor,
                        std::string &error, bool acquireTemporaryRef = false);
         TemporaryLease addTemporary(const std::string &link, std::string &error);
         void releaseTemporary(const TorrentPtr &torrent);
         void expirePreviewLeases();
         TorrentPtr addMetadata(const std::string &torrentFile, const std::string &title, const std::string &poster,
-                               const std::string &category, const std::string &data, const std::string &saveFor,
+                               const std::string &marks, const std::string &data, const std::string &saveFor,
                                std::string &error, bool acquireTemporaryRef = false);
         // a torrs:// card into a user's library, not opened (external host's import); false: a bad link
         bool addCard(const std::string &link, const std::string &user);

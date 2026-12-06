@@ -424,7 +424,7 @@ namespace p2p {
             if (tag == 0) out.title = value;
             else if (tag == 1) out.poster = value;
             else if (tag == 2) out.trackers.push_back(value);
-            else if (tag == 3) out.category = value;
+            else if (tag == 3) out.marks = value;
         }
         return true;
     }
@@ -456,7 +456,7 @@ namespace p2p {
         // Silo's order
         field(0, t.title);
         field(1, t.poster);
-        field(3, t.category);
+        field(3, t.marks);
         if (t.size != 0) {
             data += static_cast<char>(4);
             uint64_t v = static_cast<uint64_t>(t.size);
