@@ -81,7 +81,7 @@ jobs:
           python3 -I tools/meshnet-test.py build/src/app/p2playd
           python3 -I tools/grabber-test.py
           python3 -I tools/identifier-tags-test.py
-      - name: MediaMesh stage 3 integration
+      - name: MediaMesh integration tests
         run: |
           exec > >(tee -a job.log) 2>&1
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/mesh-queue-test.cpp -o /tmp/mesh-queue-test
