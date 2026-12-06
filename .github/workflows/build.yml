@@ -46,11 +46,12 @@ jobs:
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
 
       - name: Boost headers
-        run: sudo -E ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
+        run: sudo -E bash ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
 
       - name: Build
         run: |
           exec > >(tee -a job.log) 2>&1
+          python3 -I tools/ci-shell-invocations-test.py
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOOST_INCLUDE_DIR="$BOOST_HEADERS"
           ! grep -q '^P2P_COMPAT_MATRIX:' < <(cmake -LA -N build)
           cmake --build build --target p2play_release p2play_https_test p2play_fetch_test p2play_http_bind_test -j$(nproc)
@@ -156,7 +157,7 @@ jobs:
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
 
       - name: Boost headers
-        run: ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
+        run: bash ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
 
       - name: Build
         run: |
@@ -224,7 +225,7 @@ jobs:
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
 
       - name: Boost headers
-        run: sudo -E ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
+        run: sudo -E bash ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
 
       - name: Build
         run: |
@@ -234,7 +235,7 @@ jobs:
             -DBOOST_INCLUDE_DIR="$BOOST_HEADERS"
           set -o pipefail
           cmake --build build --target p2play_release -j$(nproc) -- -k 2>&1 | tee build.log
-          ci/ps4-check-sections.sh build/src/app/p2play
+          bash ci/ps4-check-sections.sh build/src/app/p2play
 
       - name: Upload build log
         if: always()
@@ -288,7 +289,7 @@ jobs:
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
 
       - name: Boost headers
-        run: sudo -E ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
+        run: sudo -E bash ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
 
       - name: Build
         run: |
@@ -361,7 +362,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DP2PLAY_ELF="$PWD/ps5-input/p2play/p2play.elf"
           cmake --build build-ps5pkg --verbose
-          ci/ps4-check-sections.sh build-ps5pkg/p2play_launcher
+          bash ci/ps4-check-sections.sh build-ps5pkg/p2play_launcher
           mkdir -p release
           cp build-ps5pkg/*.pkg release/
           ls -lh release
@@ -411,7 +412,7 @@ jobs:
           key: boost-headers-${{ env.BOOST_VERSION }}-${{ hashFiles('patches/boost/**', 'ci/boost-headers.sh') }}
 
       - name: Boost headers
-        run: sudo -E ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
+        run: sudo -E bash ci/boost-headers.sh "$BOOST_VERSION" "$BOOST_HEADERS"
 
       # the signing key of pPlay if its secrets are set, else the runner's debug key
       - name: Signing key
@@ -433,7 +434,7 @@ jobs:
           exec > >(tee -a job.log) 2>&1
           echo "NDK: $ANDROID_NDK_HOME"
           set -o pipefail
-          ci/android-apk.sh "$BOOST_HEADERS" 2>&1 | tee build.log
+          bash ci/android-apk.sh "$BOOST_HEADERS" 2>&1 | tee build.log
 
       - name: Upload build log
         if: always()
