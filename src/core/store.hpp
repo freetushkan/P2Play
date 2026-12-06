@@ -111,6 +111,7 @@ namespace p2p {
         // omitted credentials during a read/modify/write of this representation.
         nlohmann::json publicSettings() const;
         PublisherProxy publisherProxy() const;
+        bool publisherProxyNeedsRestart() const;
 
         // Throws without persisting on invalid settings or a transport-policy change.
         void setSettings(const nlohmann::json &settings);

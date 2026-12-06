@@ -564,7 +564,8 @@ namespace p2p {
             bool restartRequired = false;
             static const std::set<std::string> booleanKeys = {
                 "UseDisk", "DiskCacheEnabled", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
-                "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP"
+                "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP", "DisablePEX",
+                "EnableLPD", "ForceEncrypt", "AllowPrivateDhtNodes"
             };
             static const std::set<std::string> integerKeys = {
                 "CacheSize", "CacheTtlDays", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
@@ -578,7 +579,8 @@ namespace p2p {
                 if (booleanKeys.count(key)) {
                     if (!it.value().is_boolean()) return apiError(res, 400, key + " must be boolean");
                     next[key] = it.value();
-                    if ((key == "UseDisk" || key == "DisableMeshDirectory") && changed) restartRequired = true;
+                    if ((key == "UseDisk" || key == "DisableMeshDirectory" || key == "ForceEncrypt" ||
+                         key == "AllowPrivateDhtNodes") && changed) restartRequired = true;
                 } else if (integerKeys.count(key)) {
                     if (!it.value().is_number_integer()) return apiError(res, 400, key + " must be an integer");
                     const int64_t value = it.value().get<int64_t>();
@@ -615,6 +617,7 @@ namespace p2p {
                 m_store.setSettings(next);
                 loadSettings();
                 applySettings();
+                restartRequired = restartRequired || m_store.publisherProxyNeedsRestart();
             } catch (const std::exception &error) {
                 return apiError(res, 400, error.what());
             }

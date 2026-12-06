@@ -38,7 +38,7 @@ namespace p2p {
         uint16_t httpPort = 8660;   // P2Play's default HTTP port
         bool httpLoopbackOnly = false; // embedded hosts can keep the Web UI/API on localhost
         std::string httpPrefix;     // optional URL path prefix, e.g. /media/p2play
-        bool console = false;       // fewer connections, no LSD/UPnP/NAT-PMP, IPv4 only
+        bool console = false;       // fewer connections, UPnP/NAT-PMP disabled, IPv4 by default
         std::string platform;       // shown by /echo
         std::string ownerPassword;
         std::function<void(const std::string &)> log;
@@ -61,10 +61,14 @@ namespace p2p {
         bool disableTcp = false;
         bool disableUtp = false;
         bool disableDht = false;
+        bool disablePex = false;
+        bool enableLsd = true;
+        bool forceEncrypt = false;
+        bool allowPrivateDhtNodes = false;
         bool disableMeshDirectory = false; // startup-only: do not join the public MediaMesh rendezvous swarm
         bool disableUpnp = false;
         int listenPort = 0;          // BitTorrent, 0: any (restart)
-        std::string dhtBootstrap;    // P2PDhtBootstrap: "host:port,...", a DHT of our own
+        std::string dhtBootstrap;    // public Mainline DHT bootstrap nodes; private nodes require explicit opt-in
         bool catalogOnly = false;    // P2PCatalogOnly: lists and search, no streamer (restart)
         // a bounded cache on disk for the torrents whose pieces are kept whole; exclusive with
         // UseDisk, which is the old unlimited mode. Chosen when a torrent is activated.
@@ -342,6 +346,9 @@ namespace p2p {
         std::unique_ptr<RamCache> m_cache;   // null with useDisk
         // read by the hybrid disk storage: are the streaming torrents kept on disk?
         std::shared_ptr<std::atomic<bool>> m_diskTorrents = std::make_shared<std::atomic<bool>>(false);
+        std::string m_sessionDhtBootstrap; // resolved once before session startup, through SOCKS when enabled
+        bool m_activeForceEncrypt = false;
+        bool m_activeAllowPrivateDhtNodes = false;
         std::unique_ptr<lt::session> m_session;
         HttpServer m_http;
 
