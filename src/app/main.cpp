@@ -138,7 +138,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     makeDirs(dataDir);
-    g_log = std::fopen((dataDir + "/p2play.log").c_str(), P2P_CONSOLE ? "w" : "a");
+    const std::string logPath = dataDir + "/p2play.log";
+    g_log = std::fopen(logPath.c_str(), P2P_CONSOLE ? "w" : "a");
     std::set_terminate(onTerminate);
     const bool httpsReady = p2p::httpsInit(dataDir, httpsBridgePort, httpsBridgeToken, logLine);
     if (!httpsReady) {
@@ -157,6 +158,7 @@ int main(int argc, char **argv) {
     const std::string platform = p2p::platformName();
     config.platform = platform.c_str();
     config.log = logLine;
+    config.log_path = logPath.c_str();
     config.http_get = httpsReady ? p2p::httpsGet : nullptr;
     if (p2play_start(&config) != 0) {
         p2p::httpsShutdown();

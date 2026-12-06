@@ -423,6 +423,8 @@ def native_library():
     status, native_users = api_v1("GET", "/api/v1/users")
     check(status == 200 and any(x["id"] == native_user["id"] for x in native_users["users"]),
           "native user-management route lists accounts for an administrator")
+    status, denied_log = api_v1("GET", "/api/v1/system/log", token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot read the P2Play log")
     status, denied_settings = api_v1("GET", "/api/v1/settings", token=native_user["api_token"])
     check(status == 403, "ordinary users cannot read owner-only engine settings")
     status, denied_cover_mode = api_v1("PUT", "/api/v1/settings",
@@ -436,6 +438,12 @@ def native_library():
                                        token=native_user["api_token"])
     check(status == 403, "ordinary users cannot change the cover extraction policy")
 
+    status, log_tail = api_v1("GET", "/api/v1/system/log")
+    check(status == 200 and log_tail.get("path", "").endswith("/p2play.log") and
+          isinstance(log_tail.get("content"), str) and
+          log_tail.get("bytes") == len(log_tail.get("content", "").encode("utf-8")) and
+          log_tail.get("bytes", 0) <= 128 * 1024,
+          "owner can read a bounded tail of the active P2Play log file")
     status, prefs = api_v1("GET", "/api/v1/preferences")
     check(status == 200 and prefs["preferences"] == {"language": "en", "theme": "light"},
           "native UI preferences default to English and light theme")
