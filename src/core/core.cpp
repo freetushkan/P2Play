@@ -594,6 +594,47 @@ namespace p2p {
             return !addresses.empty();
         }
 
+        bool numericDhtNodes(const std::vector<std::pair<std::string, int>> &nodes) {
+            for (const auto &node : nodes) {
+                lt::error_code ec;
+                lt::make_address(node.first, ec);
+                if (ec || node.second < 1 || node.second > 65535) return false;
+            }
+            return true;
+        }
+
+        bool resolveDhtNodePairsThroughSocks5(
+            const std::vector<std::pair<std::string, int>> &nodes,
+            const PublisherProxy &proxy, bool allowIpv6,
+            std::vector<std::pair<std::string, int>> &resolved) {
+            resolved.clear();
+            for (const auto &node : nodes) {
+                in_addr v4{};
+                in6_addr v6{};
+                if (inet_pton(AF_INET, node.first.c_str(), &v4) == 1) {
+                    resolved.emplace_back(node.first, node.second);
+                    continue;
+                }
+                if (inet_pton(AF_INET6, node.first.c_str(), &v6) == 1) {
+                    if (allowIpv6) resolved.emplace_back(node.first, node.second);
+                    continue;
+                }
+                std::vector<std::string> addresses;
+                if (resolveDnsThroughSocks5(proxy, node.first, 1, addresses)) {
+                    for (const auto &address : addresses) resolved.emplace_back(address, node.second);
+                }
+                if (allowIpv6) {
+                    addresses.clear();
+                    if (resolveDnsThroughSocks5(proxy, node.first, 28, addresses)) {
+                        for (const auto &address : addresses) resolved.emplace_back(address, node.second);
+                    }
+                }
+            }
+            std::sort(resolved.begin(), resolved.end());
+            resolved.erase(std::unique(resolved.begin(), resolved.end()), resolved.end());
+            return nodes.empty() || !resolved.empty();
+        }
+
         bool parseDhtNode(const std::string &node, std::string &host, int &port) {
             host.clear();
             port = 0;
@@ -669,12 +710,20 @@ namespace p2p {
             return true;
         }
 
-        // libtorrent resolves non-compact HTTP tracker peer hostnames locally even
-        // with proxy_hostnames=true. In strict mode only UDP trackers are admitted.
-        // Metadata DHT bootstrap names are another local-resolver bypass.
-        bool proxyTorrent(lt::add_torrent_params &atp, std::string &error) {
-            if (!numericDhtNodes(atp.dht_nodes) || (atp.ti && !numericDhtNodes(atp.ti->nodes()))) {
-                error = "PublisherProxy requires numeric torrent DHT nodes (no local DNS)";
+        // libtorrent resolves torrent-info nodes locally. Resolve magnet/bootstrap
+        // hostnames through SOCKS and reject metadata nodes that cannot be rewritten.
+        // Non-compact HTTP tracker peer hostnames also bypass proxy_hostnames, so
+        // strict proxy mode retains only UDP trackers (whose hostnames travel in SOCKS UDP).
+        bool proxyTorrent(lt::add_torrent_params &atp, const PublisherProxy &proxy,
+                          bool allowIpv6, std::string &error) {
+            std::vector<std::pair<std::string, int>> resolvedNodes;
+            if (!resolveDhtNodePairsThroughSocks5(atp.dht_nodes, proxy, allowIpv6, resolvedNodes)) {
+                error = "torrent DHT bootstrap hostnames could not be resolved through SOCKS5";
+                return false;
+            }
+            atp.dht_nodes = std::move(resolvedNodes);
+            if (atp.ti && !numericDhtNodes(atp.ti->nodes())) {
+                error = "torrent metadata contains hostname DHT nodes that this libtorrent version cannot proxy-resolve safely";
                 return false;
             }
             std::vector<std::string> trackers;
@@ -1612,7 +1661,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 return false;
             }
         }
-        if (m_store.publisherProxy().enabled && !proxyTorrent(atp, error)) {
+        const PublisherProxy activeProxy = m_store.publisherProxy();
+        if (activeProxy.enabled && !proxyTorrent(atp, activeProxy, !m_config.console, error)) {
             return false;
         }
         if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
