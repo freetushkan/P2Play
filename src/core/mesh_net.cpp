@@ -297,6 +297,7 @@ namespace p2p {
         atp.file_priorities.assign(ti->num_files(), lt::dont_download);
         // NEVER seed_mode: even complete local files are checked, partial ones are legal.
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused | lt::torrent_flags::seed_mode);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         lt::error_code ec; auto added = m_session->add_torrent(std::move(atp), ec);
         if (ec || !added.is_valid()) { removeTree(dir); return; }
         std::vector<std::string> peers;
@@ -872,6 +873,7 @@ namespace p2p {
         atp.info_hashes = lt::info_hash_t(ih); atp.name = pk; atp.save_path = staging;
         atp.flags |= lt::torrent_flags::default_dont_download;
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused | lt::torrent_flags::seed_mode);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         lt::error_code ec; auto h = m_session->add_torrent(std::move(atp), ec);
         if (ec || !h.is_valid()) { removeTree(staging); return; }
         std::vector<std::string> peers;
@@ -1089,6 +1091,7 @@ namespace p2p {
         atp.save_path = dir + "/none";
         atp.file_priorities = {lt::dont_download};
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         m_directory = m_session->add_torrent(std::move(atp), m_meshError);
         log("[Mesh] directory swarm %s", hexOf(ti->info_hashes().v1.data(), 20).c_str());
     }
