@@ -335,7 +335,9 @@ namespace p2p {
         std::recursive_mutex m_meshLifecycle;
         uint64_t m_meshGeneration = 0;
         struct MeshMediaRequest { std::string pk, path; int64_t seq; };
+        struct MeshPeerHint { std::string pk, endpoint; int64_t seq; };
         std::vector<MeshMediaRequest> m_meshMediaQueue;
+        std::vector<MeshPeerHint> m_meshPeerHints;
         std::map<lt::torrent_handle, std::string> m_meshRetired;
         std::vector<std::string> m_meshGarbage;
         std::map<std::string, MeshNet> m_meshNet;

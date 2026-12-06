@@ -553,9 +553,11 @@ namespace p2p {
         std::vector<MeshIncomingQueue::Item> incoming;
         std::vector<std::string> lookups, keys, garbage;
         std::vector<MeshMediaRequest> media;
+        std::vector<MeshPeerHint> peerHints;
         {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             incoming = m_meshIncoming.take(); garbage.swap(m_meshGarbage); media.swap(m_meshMediaQueue);
+            peerHints.swap(m_meshPeerHints);
             for (auto &e : m_meshNet) {
                 keys.push_back(e.first);
                 if (e.second.pendingGet) { e.second.pendingGet = false; lookups.push_back(e.first); }
@@ -566,6 +568,23 @@ namespace p2p {
         for (const auto &dir : garbage) removeTree(dir);
         for (const auto &pk : lookups) meshGet(pk);
         for (const auto &item : fairIncoming) { if (m_stopping) return; meshReceivePointer(item.raw, item.peer); }
+        // Directory callbacks only enqueue hints. Connect from this worker thread, after
+        // processing pointer items from the same batch so an in-flight fetch is visible.
+        for (const auto &hint : peerHints) {
+            lt::torrent_handle fetching;
+            {
+                std::lock_guard<std::mutex> lock(m_meshMutex);
+                auto it = m_meshNet.find(hint.pk);
+                if (it != m_meshNet.end() && it->second.fetchSeq == hint.seq && it->second.fetching.is_valid())
+                    fetching = it->second.fetching;
+            }
+            lt::tcp::endpoint endpoint;
+            if (fetching.is_valid() && peerEndpoint(hint.endpoint, endpoint)) {
+                fetching.connect_peer(endpoint);
+                log("[Mesh] list %s: connected late directory holder for version %lld",
+                    hint.pk.substr(0, 16).c_str(), static_cast<long long>(hint.seq));
+            }
+        }
         const auto now = std::chrono::steady_clock::now();
         for (const auto &pk : keys) {
             if (m_stopping) return;
@@ -1145,8 +1164,6 @@ namespace p2p {
             const std::string pk = hexOf(l.first.data(), l.first.size());
             MeshList held;
             const bool have = m_mesh.list(pk, held);
-            lt::torrent_handle fetching;
-            bool storedEndpoint = false;
             {
                 std::lock_guard<std::mutex> lock(m_meshMutex);
                 if (m_discovered.size() >= 4096 && m_discovered.count(pk) == 0) continue;
@@ -1161,25 +1178,15 @@ namespace p2p {
                     if (hints.size() < 128 &&
                         std::find(hints.begin(), hints.end(), endpoint) == hints.end()) {
                         hints.push_back(endpoint);
-                        storedEndpoint = true;
+                        if (m_meshPeerHints.size() < 4096)
+                            m_meshPeerHints.push_back({pk, endpoint, l.second});
                     }
                     while (n.holderPeers.size() > 8) n.holderPeers.erase(n.holderPeers.begin());
-                    if (n.fetching.is_valid() && n.fetchSeq == l.second) fetching = n.fetching;
                 }
                 if ((!have || held.seq < l.second) && n.pointerSeq < l.second &&
                     !n.requested && !n.fetching.is_valid()) {
                     n.requested = true;
                     n.pendingGet = true;
-                }
-            }
-            if (fetching.is_valid()) {
-                lt::tcp::endpoint address;
-                if (peerEndpoint(endpoint, address)) {
-                    fetching.connect_peer(address);
-                    if (storedEndpoint) {
-                        log("[Mesh] list %s: connected late directory holder for version %lld",
-                            pk.substr(0, 16).c_str(), static_cast<long long>(l.second));
-                    }
                 }
             }
         }
