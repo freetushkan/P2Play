@@ -252,7 +252,8 @@ def native_library():
     })
     check(status == 201 and default_mark["torrent"]["marks"] == "Documentary",
           "the first ordinary catalog tag fills an unset user mark")
-    explicit_hash = "d" * 40
+    # Keep this fixture separate from preview_hash above: preview tags are merged per infohash.
+    explicit_hash = "9" * 40
     status, explicit_mark = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + explicit_hash, "title": "Explicit mark",
         "marks": "Personal", "tags": ["Documentary"]
