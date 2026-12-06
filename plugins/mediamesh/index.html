@@ -248,7 +248,8 @@
           <legend>Catalog</legend>
           <label class="checkbox"><input id="setting-no-mesh" type="checkbox">Disable public MediaMesh directory (restart required)</label>
         </fieldset>
-        <label class="wide">Private DHT bootstrap nodes<input id="setting-bootstrap" type="text" maxlength="4096" placeholder="host:port,host:port"></label>
+        <label class="wide">Additional public DHT bootstrap nodes<input id="setting-bootstrap" type="text" maxlength="4096" placeholder="host:port,host:port"></label>
+        <p class="hint wide">Additional entry points to the public BitTorrent DHT. Leave empty to restore the built-in public list. This does not create a private DHT.</p>
         <fieldset class="wide">
           <legend>Automatic posters</legend>
           <label class="wide">Temporary torrent activation
@@ -269,8 +270,28 @@
           <label class="checkbox"><input id="setting-no-upload" type="checkbox">Disable uploading</label>
           <label class="checkbox"><input id="setting-no-tcp" type="checkbox">Disable TCP</label>
           <label class="checkbox"><input id="setting-no-utp" type="checkbox">Disable uTP</label>
-          <label class="checkbox"><input id="setting-no-dht" type="checkbox">Disable DHT</label>
-          <label class="checkbox"><input id="setting-no-upnp" type="checkbox">Disable UPnP</label>
+          <label class="checkbox"><input id="setting-no-pex" type="checkbox">Disable peer exchange (PEX, restart required)</label>
+          <label class="checkbox"><input id="setting-no-dht" type="checkbox">Disable public DHT</label>
+          <label class="checkbox"><input id="setting-lsd" type="checkbox">Enable local peer discovery (LAN / LSD)</label>
+          <label class="checkbox"><input id="setting-force-encrypt" type="checkbox">Force BitTorrent protocol encryption (MSE/PE, restart required)</label>
+          <label class="checkbox"><input id="setting-no-upnp" type="checkbox">Disable UPnP / NAT-PMP</label>
+          <p class="hint wide">Local peer discovery sends LAN multicast announcements. It is available on consoles too. SOCKS5 proxy mode disables LAN discovery and automatic port mapping to prevent traffic bypassing the proxy.</p>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>Advanced DHT</legend>
+          <label class="checkbox"><input id="setting-private-dht" type="checkbox">Allow private / loopback DHT nodes (restart required)</label>
+          <p class="hint wide">Only for a deliberately isolated DHT or network testing. Not required for MediaMesh, a normal home LAN, or public DHT bootstrap nodes. Weakens libtorrent's private-address and node-ID restrictions.</p>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>SOCKS5 proxy</legend>
+          <label class="checkbox"><input id="setting-proxy-enabled" type="checkbox">Route BitTorrent peers, DHT and trackers through SOCKS5 (restart required)</label>
+          <label>Proxy IPv4 address<input id="setting-proxy-host" type="text" maxlength="64" inputmode="decimal" placeholder="192.0.2.10"></label>
+          <label>Proxy port<input id="setting-proxy-port" type="number" min="1" max="65535" step="1" value="1080" required></label>
+          <label>Username (optional)<input id="setting-proxy-username" type="text" maxlength="255" autocomplete="off"></label>
+          <label>Password (optional)<input id="setting-proxy-password" type="password" maxlength="255" autocomplete="new-password"></label>
+          <label class="checkbox"><input id="setting-proxy-clear-credentials" type="checkbox">Clear saved proxy credentials</label>
+          <p id="setting-proxy-credentials-note" class="hint wide">Proxy credentials are never sent back to the browser.</p>
+          <p class="hint wide">When enabled, the server fails closed if the proxy is unavailable; BitTorrent traffic does not fall back to a direct connection. Bootstrap hostname DNS queries are sent through SOCKS5. The proxy endpoint itself must be a numeric IPv4 address. Local peer discovery and UPnP/NAT-PMP are disabled while the proxy is active.</p>
         </fieldset>
         <button type="submit">Save server settings</button>
       </form>
