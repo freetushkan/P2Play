@@ -177,7 +177,7 @@ namespace p2p {
             bool prioritiesSet = false;
             std::set<std::string> installed, mediaWanted, reservedMedia;
             bool recordsReady = false;
-            std::chrono::steady_clock::time_point transferStarted, nextRetry;
+            std::chrono::steady_clock::time_point transferStarted, nextRetry, nextPeerDiagnostic;
             std::map<std::string, std::chrono::steady_clock::time_point> mediaDeadlines;
             std::string netError;
         };

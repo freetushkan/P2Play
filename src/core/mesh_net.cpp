@@ -609,10 +609,8 @@ namespace p2p {
             std::string failure; bool newlyAccepted = false;
             if (!ti) {
                 if (!n.accepted && now - n.transferStarted > std::chrono::seconds(5) &&
-                    (n.nextRetry == std::chrono::steady_clock::time_point{} || now >= n.nextRetry)) {
-                    // nextRetry is otherwise idle while a version torrent is fetching; use it
-                    // to rate-limit diagnostics without adding a timer or background thread.
-                    n.nextRetry = now + std::chrono::seconds(15);
+                    (n.nextPeerDiagnostic == std::chrono::steady_clock::time_point{} || now >= n.nextPeerDiagnostic)) {
+                    n.nextPeerDiagnostic = now + std::chrono::seconds(15);
                     try {
                         const auto status = h.status();
                         std::vector<lt::peer_info> peerInfo;
@@ -959,6 +957,7 @@ namespace p2p {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             auto &n = m_meshNet[pk]; n.fetching = h; n.fetchIh = ih; n.fetchSeq = seq;
             n.fetchPointer = pointer; n.fetchDir = staging; n.transferStarted = std::chrono::steady_clock::now();
+            n.nextPeerDiagnostic = n.transferStarted + std::chrono::seconds(5);
             peers = n.peers;
             const auto hints = n.holderPeers.find(seq);
             if (hints != n.holderPeers.end()) {
