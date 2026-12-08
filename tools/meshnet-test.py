@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""MediaMesh over the network: two nodes on this machine with a DHT of their own.
+"""MediaMesh propagation over a private three-node DHT and a late fourth node.
 
     tools/meshnet-test.py build-linux/src/app/p2playd
 
-Checks (a third node, C, only stores DHT items): node A publishes a list (its version seeded as a v2 torrent, its pointer put into the
-DHT); node B subscribes by the key alone: the pointer from the DHT, the version downloaded
-from A, checked and searched; a newer version reaches B; B seeds what it took; C, holding no
-list, learns of it and its holders in the directory swarm ("mediamesh" extension).
+A publishes a signed catalog; B subscribes, verifies it and seeds its version.
+C remains discovery-only. A then exits. D is started only after A is offline,
+bootstraps through B, subscribes without peer hints and must receive and verify
+the catalog contents from B, the only remaining version-torrent holder.
 """
 
 import base64
@@ -25,8 +25,14 @@ ct = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ct)
 check = ct.check
 
-# a, b and a third node c: an item put by a node is stored by the others, not by itself
-NODES = {"a": (8193, 6931), "b": (8194, 6932), "c": (8195, 6933)}
+# A publishes, B becomes the first independent holder, C is discovery-only,
+# and D is deliberately started only after A has gone offline.
+NODES = {
+    "a": (8193, 6931),
+    "b": (8194, 6932),
+    "c": (8195, 6933),
+    "d": (8196, 6934),
+}
 
 
 def local_ip():
@@ -52,9 +58,13 @@ def call(node, path, body=None, method=None, raw=None):
         return e.code, json.loads(e.read() or b"null")
 
 
-def start(daemon, root, node):
+def start(daemon, root, node, bootstrap_nodes=None):
     http, bt = NODES[node]
-    others = ",".join(f"{local_ip()}:{bt}" for n, (_, bt) in NODES.items() if n != node)
+    bootstrap_nodes = (
+        tuple(bootstrap_nodes) if bootstrap_nodes is not None
+        else tuple(n for n in NODES if n != node)
+    )
+    others = ",".join(f"{local_ip()}:{NODES[peer][1]}" for peer in bootstrap_nodes)
     data = os.path.join(root, node)
     os.makedirs(data, exist_ok=True)
     with open(os.path.join(data, "settings.json"), "w") as f:
@@ -91,7 +101,8 @@ def main():
     root = tempfile.mkdtemp(prefix="p2play-meshnet-")
     procs = []
     try:
-        procs.append(start(daemon, root, "a"))
+        publisher_proc = start(daemon, root, "a")
+        procs.append(publisher_proc)
         procs.append(start(daemon, root, "b"))
         procs.append(start(daemon, root, "c"))
         pk = call("a", "/api/v1/publish", {"name": "Net list"})[1]["pubkey"]
@@ -205,7 +216,81 @@ def main():
               "C: discovery-only lookup does not start a version-torrent fetch")
         check(call("c", "/api/v1/torrents")[0] == 404 and call("c", "/torrents", {"action": "list"})[0] == 404
               and call("c", "/api/v1/catalog/search?q=x")[0] == 200, "C, a catalog node: no streamer, the catalog")
-        print("PASS")
+
+        # Client 1 (B) must remain the only version-torrent holder after the
+        # publisher exits. Start client 2 (D) only now, and give it B as its
+        # sole bootstrap node. D receives no manually injected peer endpoints.
+        publisher_proc.terminate()
+        publisher_proc.wait(timeout=20)
+        check(publisher_proc.poll() is not None,
+              "A: publisher is fully offline before the late subscriber starts")
+
+        b_latest = wait(
+            "B remains the version-2 holder after A exits",
+            lambda: next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk and item.get("seq") == 2
+                          and item.get("net", {}).get("records_ready")
+                          and item.get("net", {}).get("seeding")), None),
+            20,
+        )
+        check(bool(b_latest), "B: first subscriber remains a verified seeding holder")
+
+        late_proc = start(daemon, root, "d", bootstrap_nodes=("b",))
+        procs.append(late_proc)
+        time.sleep(2)
+        status, _ = call("d", f"/api/v1/lists/{pk}", {})
+        check(status == 202, "D: late client subscribes after A is offline, without peer hints")
+
+        d_latest = wait(
+            "D receives and verifies version 2 from the remaining holder",
+            lambda: next((item for item in call("d", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk and item.get("seq") == 2
+                          and item.get("net", {}).get("records_ready")), None),
+            90,
+        )
+        if not d_latest:
+            try:
+                status, snapshot = call("d", f"/api/v1/lists/{pk}/status")
+                print("D late-subscriber status:", status, json.dumps(snapshot, ensure_ascii=False))
+            except Exception as diagnostic_error:
+                print("D late-subscriber status unavailable:", diagnostic_error)
+            log_path = os.path.join(root, "d", "p2play.log")
+            if os.path.exists(log_path):
+                with open(log_path, encoding="utf-8") as f:
+                    print("D late-subscriber p2play.log:", f.read()[-6000:])
+        check(bool(d_latest) and not d_latest.get("own"),
+              "D: receives the signed catalog as a non-owner after A has exited")
+        check(d_latest.get("net", {}).get("version_ih")
+              == b_latest.get("net", {}).get("version_ih"),
+              "D: receives the exact immutable version held by B")
+
+        d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
+        check([item["hash"] for item in d_second] == ["e" * 40],
+              "D: transferred catalog contents are searchable")
+        d_revised = call("d", "/api/v1/catalog/search?q=revised")[1]["results"]
+        check([item["hash"] for item in d_revised] == ["d" * 40],
+              "D: receives the complete latest record segment, not only the discovery pointer")
+        d_old = call("d", "/api/v1/catalog/search?q=network")[1]["results"]
+        check(d_old == [],
+              "D: old version contents are not mistaken for the current catalog")
+        d_tags = set(call("d", "/api/v1/catalog/tags")[1]["tags"])
+        check({"movie", "tt12"}.issubset(d_tags)
+              and "id:imdb:tt12" not in d_tags,
+              "D: tags and replacements survive the second holder-to-late-client transfer")
+
+        d_seeding = wait(
+            "D becomes the next version-torrent holder",
+            lambda: next((item for item in call("d", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk and item.get("seq") == 2
+                          and item.get("net", {}).get("seeding")), None),
+            20,
+        )
+        check(bool(d_seeding), "D: verified late subscriber becomes a new holder")
+        b_still_seeding = next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                                if item.get("pubkey") == pk and item.get("seq") == 2
+                                and item.get("net", {}).get("seeding")), None)
+        check(bool(b_still_seeding), "B: continues seeding after D has received the catalog")
+        print("PASS MediaMesh publisher-offline propagation: B -> late D")
     finally:
         for p in procs:
             p.terminate()
