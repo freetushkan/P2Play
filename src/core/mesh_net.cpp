@@ -1140,6 +1140,13 @@ namespace p2p {
             } catch (const std::exception &e) {
                 j["diagnostic_error"] = e.what();
             }
+        json j = {{"seeding", it->second.seeding.is_valid()}, {"fetching", it->second.fetching.is_valid()},
+                  {"wanted", it->second.wanted}, {"meta_child", !it->second.metaParents.empty()},
+                  {"selective", true}, {"records_ready", it->second.recordsReady},
+                  {"peer_hints", it->second.peers.size()},
+                  {"media_pending", it->second.mediaDeadlines.size()}, {"error", it->second.netError}};
+        if (!it->second.versionIh.is_all_zeros()) {
+            j["version_ih"] = hexOf(it->second.versionIh.data(), 32);
         }
         return j;
     }
