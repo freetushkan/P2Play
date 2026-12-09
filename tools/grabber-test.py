@@ -698,7 +698,7 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(by_hash["c" * 40]["size"], int(1.5 * 1024 ** 3))
         self.assertEqual(by_hash["c" * 40]["date"], 1704157445)
         self.assertEqual(len(by_hash["c" * 40]["trackers"]), 2)
-        self.assertEqual(by_hash["c" * 40]["tags"], ["movie"])
+        self.assertEqual(by_hash["c" * 40]["tags"], ["category:movie"])
         self.assertEqual(self.read_rows(self.delta), rows)
         self.assertEqual((self.dump / "rutor.txt").read_text(encoding="utf-8"), "Movies\n")
         self.assertTrue((self.root / "work" / "pending-run.json").is_file())
