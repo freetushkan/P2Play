@@ -254,12 +254,12 @@ class SocksProxy:
                     query_type = struct.unpack("!H", query[pos:pos + 2])[0]
                     hostname = ".".join(labels).lower()
                     self.dns_queries.append(hostname)
-                    address = self.dns_aliases.get(hostname)
+                    dns_address = self.dns_aliases.get(hostname)
                     answer = b""
                     answer_count = 0
-                    if query_type == 1 and address:
+                    if query_type == 1 and dns_address:
                         answer = (b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4)
-                                  + socket.inet_aton(address))
+                                  + socket.inet_aton(dns_address))
                         answer_count = 1
                     response = (query[:2] + b"\x81\x80" + query[4:6] +
                                 struct.pack("!HHH", answer_count, 0, 0) +
