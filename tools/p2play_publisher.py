@@ -474,7 +474,10 @@ def normalize_row(raw: Any, line: int, base_dir: Path, whitelist: set,
             row["size"] = _uint(raw["size"], "size", line)
         if "files" in raw:
             row["files"] = _uint(raw["files"], "files", line, (1 << 31) - 1)
-        tags = _strings(raw.get("tags", []), "tags", line)
+        raw_tags = raw.get("tags", [])
+        if not isinstance(raw_tags, list) or not all(isinstance(tag, str) for tag in raw_tags):
+            raise PublisherError(f"line {line}: tags must be an array of strings")
+        tags = list(raw_tags)
         tags.extend(_categories(raw.get("category"), category_map, line))
         try:
             row["tags"] = normalize_tags(tags, identifiers=raw.get("identifiers"))
