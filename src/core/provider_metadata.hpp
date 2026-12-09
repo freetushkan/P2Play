@@ -134,7 +134,7 @@ namespace p2p::ProviderMetadata {
         std::string imdbId, kpId;
         for (const std::string &tag : tags) {
             MeshIdentifierTag::Identifier identifier;
-            if (!MeshIdentifierTag::parseIdentifierTagOrLegacy(tag, &identifier)) continue;
+            if (!MeshIdentifierTag::parseIdentifierTag(tag, &identifier)) continue;
             if (identifier.provider == "imdb" && imdbId.empty()) imdbId = identifier.value;
             else if (identifier.provider == "kinopoisk" && kpId.empty()) kpId = identifier.value;
         }
