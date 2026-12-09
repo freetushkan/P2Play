@@ -429,6 +429,11 @@ def main():
     try:
         http_port = FIXTURE.free_port()
         peer_port = FIXTURE.free_port()
+        # The HTTP and BitTorrent listeners share the namespace interface;
+        # choose distinct TCP ports even though free_port() closes its probe
+        # socket before the daemon binds either one.
+        while peer_port == http_port:
+            peer_port = FIXTURE.free_port()
         proxy_port = FIXTURE.free_port()
         netns.setup(http_port, proxy_port)
         direct_probe(netns, netns.host_ip, peer.port, dht.port, dht)
