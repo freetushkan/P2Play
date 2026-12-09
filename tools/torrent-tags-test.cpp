@@ -20,7 +20,10 @@ int main() {
     assert(firstCategory(tags) == "Movie");
     assert(valid("category:Drama"));
     assert(!valid("Movie"));
+    assert(!valid("category:"));
+    assert(!valid("category: trailing "));
     assert(!valid("imdb:tt0133093"));
+    assert(!valid("id:imdb:bad value"));
     assert(valid("id:tmdb:movie-42"));
     assert(valid("id:imdb:tt12"));
     assert(!valid("id:tmdb:bad value"));
@@ -35,6 +38,8 @@ int main() {
     assert(!fromJson(nlohmann::json("not an array"), tags, &error));
     assert(!fromJson(nlohmann::json::array({1}), tags, &error));
     assert(!fromJson(nlohmann::json::array({"id:bad provider:1"}), tags, &error));
+    assert(!fromJson(nlohmann::json::array({"Movie"}), tags, &error));
+    assert(!fromJson(nlohmann::json::array({"imdb:tt0133093"}), tags, &error));
 
     std::vector<std::string> full;
     for (size_t i = 0; i < p2p::TorrentTags::kMaxTags; ++i) full.push_back("category:tag-" + std::to_string(i));
