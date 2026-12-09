@@ -489,13 +489,13 @@ namespace p2p {
             return apiOk(res, 200, {{"preferences", m_auth.preferences(user.id)}});
         }
 
-        // GET /api/v1/progress — per-user Continue Watching.
-        if (get && count == 3 && at(2) == "progress") {
+        // GET /api/v1/history — per-user viewing history, newest activity first.
+        if (get && count == 3 && at(2) == "history") {
             size_t since = 0;
             if (req.has("since") && !apiUnsigned(req.param("since"), since)) {
                 return apiError(res, 400, "since must be a non-negative Unix timestamp");
             }
-            return apiOk(res, 200, {{"progress", libraryProgress(user.id, static_cast<int64_t>(since))}});
+            return apiOk(res, 200, {{"history", libraryHistory(user.id, static_cast<int64_t>(since))}});
         }
 
         // Import/export portable .torrs library lists.

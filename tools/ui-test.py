@@ -356,10 +356,14 @@ def native_library():
                               {"position": 5.0, "duration": 120.0})
     check(status == 200 and progress["position"] == 5.0,
           "native API stores per-user file playback progress")
-    status, continued = api_v1("GET", "/api/v1/progress")
+    status, history = api_v1("GET", "/api/v1/history")
     check(status == 200 and any(x["hash"] == file_hash and x["file_index"] == file_index
-                                for x in continued["progress"]),
-          "native Continue Watching endpoint returns the current user's playback")
+                                for x in history["history"]),
+          "native history endpoint returns the current user's viewing activity")
+    check(api_v1("GET", "/api/v1/progress")[0] == 404,
+          "the old Continue Watching collection route is removed")
+    check(api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress")[0] == 200,
+          "per-file playback progress keeps its progress route")
     status, cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
     check(status == 200 and cache["hash"] == file_hash and "global_cache" in cache,
           "native cache diagnostics expose per-torrent and global cache information")
