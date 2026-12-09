@@ -129,7 +129,7 @@ def main():
             invalid_tags = root / "untyped-tags.ndjson"
             invalid_tags.write_text(json.dumps({
                 "ih": "c" * 40, "title": "Legacy category", "tags": ["Movie"]
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             rejected_tags = run_cli(["publish", "--import", str(invalid_tags), "--dry-run"])
             check(rejected_tags.returncode == 2 and "category:<label>" in rejected_tags.stderr,
                   "publisher rejects untyped legacy category tags")
