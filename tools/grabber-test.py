@@ -1443,8 +1443,8 @@ class GrabberTests(unittest.TestCase):
         state = g.State(self.root / "inventory-rutor-cross.sqlite3")
         ih = "c" * 40
         try:
-            rutor_record = {"ih": ih, "title": "Rutor source", "tags": ["Movie"]}
-            other_record = {"ih": ih, "title": "Other source", "tags": ["Series"]}
+            rutor_record = {"ih": ih, "title": "Rutor source", "tags": ["category:Movie"]}
+            other_record = {"ih": ih, "title": "Other source", "tags": ["category:Series"]}
             state.db.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,?,?)",
                 ("rutor", ih, 20, g._json(rutor_record), "[]", "rutor", "rutor",
                  g._json({"IMDBID": "tt12", "KPID": 77})))
@@ -1642,7 +1642,7 @@ class GrabberTests(unittest.TestCase):
         self.assertIsNone(conflict)
         self.assertEqual(merged["tags"].count("id:imdb:tt0099558"), 1)
         self.assertIn("id:kinopoisk:7129031", merged["tags"])
-        self.assertEqual([tag for tag in merged["tags"] if not tag.startswith("id:")], ["series"])
+        self.assertEqual([tag for tag in merged["tags"] if tag.startswith("category:")], ["category:series"])
 
     def test_rutor_identifier_index_enriches_independent_source_lists(self):
         rutor = {
@@ -1655,13 +1655,13 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(enriched["tags"], [
             "category:series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
         ])
-        self.assertEqual(other["tags"], ["series"])  # helper returns a copied row
+        self.assertEqual(other["tags"], ["category:series"])  # helper returns a copied row
         # No cross-hash bleed and duplicate IDs remain unique.
         untouched = publish_wrapper._enrich_with_rutor_ids(
             {"ih": "b" * 40, "tags": ["category:anime"]}, index)
-        self.assertEqual(untouched["tags"], ["anime"])
+        self.assertEqual(untouched["tags"], ["category:anime"])
         duplicate = publish_wrapper._enrich_with_rutor_ids(
-            {"ih": "a" * 40, "tags": ["series", "id:imdb:tt0099558"]}, index)
+            {"ih": "a" * 40, "tags": ["category:series", "id:imdb:tt0099558"]}, index)
         self.assertEqual(duplicate["tags"].count("id:imdb:tt0099558"), 1)
 
     def test_template_identifiers_are_first_class_tags(self):
