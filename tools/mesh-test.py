@@ -45,8 +45,8 @@ def rejected_from_headers(path, content_length, token=None):
 
 
 def large_replacement_body():
-    marker = "x" * 480
-    base = {"title": "Large upload probe", "tags": [marker] * 64, "trackers": [marker] * 64}
+    marker = "x" * 117
+    base = {"title": "Large upload probe", "tags": ["category:" + marker] * 64, "trackers": ["udp://" + "x" * 470] * 64}
     sample = json.dumps({"ih": "0" * 40, **base}, separators=(",", ":")).encode("utf-8")
     check(len(sample) < 64 * 1024, "large replacement fixture respects the per-record limit")
     count = (16 * 1024 * 1024 // (len(sample) + 1)) + 1
