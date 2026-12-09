@@ -155,9 +155,11 @@ def normalize_tags(tags: Any, identifiers: Any = None, raw_fields: Any = None,
     for value in tags:
         if not isinstance(value, str):
             raise ValueError("tag must be a string")
-        text = value.strip()
-        if not text:
+        if not value:
             continue
+        if value != value.strip():
+            raise ValueError("tag must not have leading or trailing whitespace")
+        text = value
         parsed = parse_identifier_tag(text)
         if parsed:
             canonical = canonical_identifier_tag(*parsed)
