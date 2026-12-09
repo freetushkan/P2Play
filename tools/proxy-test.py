@@ -401,7 +401,7 @@ class Publisher:
                     detail = f.read().decode(errors="replace")[-4000:]
             except OSError as error:
                 detail = "cannot read daemon log: " + str(error)
-            raise AssertionError("publisher did not start; inspect " + self.path + "\\n" + detail)
+            raise AssertionError("publisher did not start; inspect " + self.path + "\n" + detail)
 
     def ready(self):
         try:
