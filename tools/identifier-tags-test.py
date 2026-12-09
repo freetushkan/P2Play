@@ -7,8 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from identifier_tags import (
-    canonical_identifier_tag, identifier_tags_from_fields,
-    identifier_tags_from_mapping, normalize_tags, parse_identifier_tag,
+    canonical_identifier_tag, canonical_category_tag, identifier_tags_from_fields,
+    identifier_tags_from_mapping, normalize_tags, parse_category_tag, parse_identifier_tag,
     identifier_tags_from_text, without_identifier_tags,
 )
 
@@ -35,11 +35,20 @@ class IdentifierTagTests(unittest.TestCase):
             with self.subTest(provider=provider, value=value):
                 self.assertEqual(canonical_identifier_tag(provider, value), "")
 
-    def test_legacy_tags_are_readable_and_normalized(self):
-        self.assertEqual(parse_identifier_tag("imdb:tt0133093"), ("imdb", "tt0133093"))
-        self.assertEqual(parse_identifier_tag("kp:301"), ("kinopoisk", "301"))
-        self.assertEqual(normalize_tags(["Movie", "imdb:tt0133093", "kp:301"]),
-                         ["Movie", "id:imdb:tt0133093", "id:kinopoisk:301"])
+    def test_categories_have_an_explicit_namespace(self):
+        self.assertEqual(canonical_category_tag("Drama"), "category:Drama")
+        self.assertEqual(canonical_category_tag("category:Sci-Fi"), "category:Sci-Fi")
+        self.assertEqual(parse_category_tag("category:Drama"), "Drama")
+        self.assertIsNone(parse_category_tag("Drama"))
+        self.assertIsNone(parse_category_tag("category:"))
+        self.assertEqual(normalize_tags(["category:Movie", "id:imdb:tt0133093"]),
+                         ["category:Movie", "id:imdb:tt0133093"])
+
+    def test_legacy_and_untyped_tags_are_rejected(self):
+        for value in ("Movie", "imdb:tt0133093", "kp:301", "kinopoisk:301"):
+            self.assertIsNone(parse_identifier_tag(value))
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                normalize_tags([value])
 
     def test_source_field_and_template_identifier_maps(self):
         self.assertEqual(
@@ -60,10 +69,10 @@ class IdentifierTagTests(unittest.TestCase):
             identifiers={"kinopoisk": 301, "tmdb": "42"},
         )
         self.assertEqual(tags, [
-            "Drama", "Sci-Fi", "id:imdb:tt0133093",
+            "category:Drama", "category:Sci-Fi", "id:imdb:tt0133093",
             "id:kinopoisk:301", "id:tmdb:42",
         ])
-        self.assertEqual(without_identifier_tags(tags), ["Drama", "Sci-Fi"])
+        self.assertEqual(without_identifier_tags(tags), ["category:Drama", "category:Sci-Fi"])
 
     def test_description_regex_extracts_html_links_and_plain_tokens(self):
         description = (
@@ -84,7 +93,7 @@ class IdentifierTagTests(unittest.TestCase):
 
     def test_core_tag_limit_is_enforced_after_enrichment(self):
         with self.assertRaisesRegex(ValueError, "at most 64"):
-            normalize_tags(["tag-" + str(i) for i in range(63)],
+            normalize_tags(["category:tag-" + str(i) for i in range(63)],
                           identifiers={"imdb": "tt0133093", "kinopoisk": 301})
 
 
