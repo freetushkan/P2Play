@@ -190,12 +190,12 @@ def native_library():
           "the library card exposes an active torrent state for the Web-UI marker")
     status, provider_edit = api_v1("PUT", "/api/v1/torrents/" + magnet_hash, {
         "original_title": "Original title",
-        "tags": ["Animation", "id:imdb:tt12", "id:kinopoisk:301"]
+        "tags": ["category:Animation", "id:imdb:tt12", "id:kinopoisk:301"]
     })
     edited_torrent = provider_edit.get("torrent", {})
     check(status == 200 and edited_torrent.get("original_title") == "Original title" and
           set(edited_torrent.get("tags", [])) ==
-          {"Animation", "id:imdb:tt12", "id:kinopoisk:301"},
+          {"category:Animation", "id:imdb:tt12", "id:kinopoisk:301"},
           "library users can update original title and IMDb/Kinopoisk IDs on existing torrents")
     status, invalid_provider_ids = api_v1("PUT", "/api/v1/torrents/" + magnet_hash, {
         "tags": ["id:imdb:tt", "id:kinopoisk:30x1"]
@@ -211,7 +211,7 @@ def native_library():
 
     second_hash = "b" * 40
     preview_hash = "d" * 40
-    preview_tags = ["Series", "id:tmdb:movie-42"]
+    preview_tags = ["category:Series", "id:tmdb:movie-42"]
     status, preview = api_v1("POST", "/api/v1/torrents/preview", {
         "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only", "tags": preview_tags
     })
@@ -228,7 +228,7 @@ def native_library():
                                 "https://example.invalid/preview.png", "Preview mark", 987654,
                                 ["udp://127.0.0.1:1234/announce"]),
         "title": "Preview must not overwrite this", "marks": "Preview",
-        "poster": "https://example.invalid/preview.jpg", "tags": ["Preview", "id:tmdb:movie-99"]
+        "poster": "https://example.invalid/preview.jpg", "tags": ["category:Preview", "id:tmdb:movie-99"]
     }
     preview_status, _ = api_v1("POST", "/api/v1/torrents/preview", transient)
     status, after_shared_preview = api_v1("GET", "/api/v1/torrents/" + magnet_hash)
@@ -248,7 +248,7 @@ def native_library():
     fallback_hash = "c" * 40
     status, default_mark = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + fallback_hash, "title": "Auto-mark",
-        "tags": ["Documentary"]
+        "tags": ["category:Documentary"]
     })
     check(status == 201 and default_mark["torrent"]["marks"] == "Documentary",
           "the first ordinary catalog tag fills an unset user mark")
@@ -259,7 +259,7 @@ def native_library():
         "marks": "Personal", "tags": ["Documentary"]
     })
     check(status == 201 and explicit_mark["torrent"]["marks"] == "Personal" and
-          explicit_mark["torrent"]["tags"] == ["Documentary"],
+          explicit_mark["torrent"]["tags"] == ["category:Documentary"],
           "an explicit user mark stays independent from catalog tags")
     api_v1("DELETE", "/api/v1/torrents/" + fallback_hash)
     api_v1("DELETE", "/api/v1/torrents/" + explicit_hash)
@@ -1150,10 +1150,10 @@ def covers(workdir):
                   not mode_off["restart_required"],
                   "CoverMode=off applies immediately without restart")
             status, preview_only = api_v1("POST", "/api/v1/torrents/preview", {
-                "link": preview_link, "title": "Preview policy", "tags": ["Preview", preview_tag]
+                "link": preview_link, "title": "Preview policy", "tags": ["category:Preview", preview_tag]
             })
             check(status == 200 and preview_only.get("preview") and
-                  preview_only["torrent"].get("tags") == ["Preview", preview_tag],
+                  preview_only["torrent"].get("tags") == ["category:Preview", preview_tag],
                   "preview accepts provider IDs without creating a library entry")
             status, queued = api_v1("POST", "/api/v1/torrents/" + preview_policy_hash + "/metadata", {})
             check(status == 202, "known-ID metadata refresh can be requested for a transient preview")
@@ -1581,11 +1581,12 @@ def ui_assets():
           '"poster_url"' in metadata_route and '"imdb_rating"' in metadata_route,
           "catalog provider metadata is a read-only lookup over published tags with no torrent activation or file reads")
     check('inline bool lookup(const std::vector<std::string> &tags' in provider_metadata and
-          'MeshIdentifierTag::parseIdentifierTagOrLegacy(tag, &identifier)' in provider_metadata and
+          'MeshIdentifierTag::parseIdentifierTag(tag, &identifier)' in provider_metadata and
+          'parseIdentifierTagOrLegacy' not in provider_metadata and
           'safePosterUrl(suggestion.posterUrl)' in provider_metadata and
           'safePosterUrl(meta.posterUrl)' in provider_metadata and
           'url.rfind("https://", 0) != 0' in provider_metadata,
-          "provider lookup accepts typed/legacy IDs and only exposes safe HTTPS poster origins")
+          "provider lookup accepts only strict typed IDs and exposes safe HTTPS poster origins")
     check("function isActiveTorrent(item)" in app and "state>=1&&state<=3" in app and
           "torrent-active-dot" in app and ".torrent-active-dot" in css and
           en.get("Active torrent") == "Active torrent" and ru.get("Active torrent") == "Активный торрент",
@@ -1789,18 +1790,18 @@ def catalog_tag_search():
         {
             "ih": "d" * 40,
             "title": "Мультфильм Ёжик (1975)",
-            "tags": ["cartoon", "id:imdb:tt0099558", "id:imdb:tt12",
+            "tags": ["category:cartoon", "id:imdb:tt0099558", "id:imdb:tt12",
                      "id:kinopoisk:7129031", "id:kinopoisk:7129032"],
         },
         {
             "ih": "f" * 40,
             "title": "Literal IMDb-looking tag",
-            "tags": ["tt0099558"],
+            "tags": ["category:tt0099558"],
         },
         {
             "ih": "a" * 40,
             "title": "Literal numeric tag",
-            "tags": ["7129031"],
+            "tags": ["category:7129031"],
         },
     ]
     for row in rows:
@@ -1813,14 +1814,14 @@ def catalog_tag_search():
         urllib.request.urlopen(req, timeout=30).read()
     call(f"/api/v1/publish/{pubkey}/release", {})
 
-    # Typed and legacy spellings address their provider directly. Bare tt... and
-    # numeric values are ID fallbacks, including the deliberately short IMDb ID.
-    for tag in ("tt12", "id:imdb:tt0099558", "imdb:tt0099558"):
+    # Provider identifiers are stored only in their typed namespace. Bare values
+    # remain a deliberate search convenience, not an accepted stored tag format.
+    for tag in ("tt12", "id:imdb:tt0099558"):
         status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
         check(status == 200 and any(row.get("hash", row.get("ih")) == "d" * 40
                                     for row in found.get("results", [])),
               "catalog tag search finds the IMDb release by " + tag)
-    for tag in ("7129032", "id:kinopoisk:7129031", "kp:7129031"):
+    for tag in ("7129032", "id:kinopoisk:7129031"):
         status, found = api_v1("GET", "/api/v1/catalog/search?tag=" + urllib.parse.quote(tag))
         check(status == 200 and any(row.get("hash", row.get("ih")) == "d" * 40
                                     for row in found.get("results", [])),
@@ -1843,7 +1844,7 @@ def catalog_tag_search():
         data=json.dumps({
             "ih": plain_hash,
             "title": "Metadata-free catalog regression",
-            "tags": ["cartoon"],
+            "tags": ["category:cartoon"],
         }).encode(),
     )
     req.add_header("Authorization", "Bearer " + OWNER_TOKEN)
