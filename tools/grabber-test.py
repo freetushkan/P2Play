@@ -363,7 +363,7 @@ class GrabberTests(unittest.TestCase):
             _, record, categories, provenance = ga._rutracker_topic(
                 topic, state, "test", "rutracker", source)
             self.assertEqual(categories, ["Movie"])
-            self.assertEqual(record["tags"], ["Movie"])
+            self.assertEqual(record["tags"], ["category:Movie"])
             self.assertFalse({"old", "dup_hints", "content_text"} & provenance.keys())
             state.inventory_mode = True
             self.assertEqual(ga._rutracker_topic(topic, state, "test", "rutracker", source)[2], ["Movies"])
@@ -698,7 +698,7 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(by_hash["c" * 40]["size"], int(1.5 * 1024 ** 3))
         self.assertEqual(by_hash["c" * 40]["date"], 1704157445)
         self.assertEqual(len(by_hash["c" * 40]["trackers"]), 2)
-        self.assertEqual(by_hash["c" * 40]["tags"], ["movie"])
+        self.assertEqual(by_hash["c" * 40]["tags"], ["category:movie"])
         self.assertEqual(self.read_rows(self.delta), rows)
         self.assertEqual((self.dump / "rutor.txt").read_text(encoding="utf-8"), "Movies\n")
         self.assertTrue((self.root / "work" / "pending-run.json").is_file())
@@ -863,7 +863,7 @@ class GrabberTests(unittest.TestCase):
         second = self.run_once()
         rows = {row["ih"]: row for row in self.read_rows(self.full)}
         # Existing published shard stays stable, while category tags are re-mapped.
-        self.assertEqual(rows["c" * 40]["tags"], ["films"])
+        self.assertEqual(rows["c" * 40]["tags"], ["category:films"])
         self.assertEqual(rows["c" * 40]["shard"], "films")
         g.ack_run(self.state, second["run_id"], self.full, second["counts"]["delta"], "delta")
         state = g.State(self.state)
@@ -964,7 +964,7 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(row["date"], 1704276672)
         self.assertEqual(row["files"], 1)
         self.assertEqual(row["trackers"], ["http://bt2.t-ru.org/ann?magnet"])
-        self.assertEqual(row["tags"], ["movie"])
+        self.assertEqual(row["tags"], ["category:movie"])
         g.ack_run(self.state, second["run_id"], self.full, len(delta), "auto")
         state = g.State(self.state)
         try:
@@ -1142,7 +1142,7 @@ class GrabberTests(unittest.TestCase):
         rows = self.read_rows(self.full)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ih"], "e" * 40)
-        self.assertEqual(rows[0]["tags"], ["film"])
+        self.assertEqual(rows[0]["tags"], ["category:film"])
         self.assertEqual(rows[0]["shard"], "films")
         self.assertNotIn("unit-test-key", self.report.read_text(encoding="utf-8"))
         self.assertTrue(any(q.get("t") == ["caps"] for q in requests))
@@ -1312,7 +1312,7 @@ class GrabberTests(unittest.TestCase):
         subprocess.run(command + ["torrents-csv-data", "--keep", "tags", "--skip-zero-seeds"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")
-        self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["Music"]}])
+        self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["category:Music"]}])
         subprocess.run(command + ["rutor", "--drop", "trackers"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "rutor" / "catalog.ndjson")
@@ -1443,8 +1443,8 @@ class GrabberTests(unittest.TestCase):
         state = g.State(self.root / "inventory-rutor-cross.sqlite3")
         ih = "c" * 40
         try:
-            rutor_record = {"ih": ih, "title": "Rutor source", "tags": ["Movie"]}
-            other_record = {"ih": ih, "title": "Other source", "tags": ["Series"]}
+            rutor_record = {"ih": ih, "title": "Rutor source", "tags": ["category:Movie"]}
+            other_record = {"ih": ih, "title": "Other source", "tags": ["category:Series"]}
             state.db.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,?,?)",
                 ("rutor", ih, 20, g._json(rutor_record), "[]", "rutor", "rutor",
                  g._json({"IMDBID": "tt12", "KPID": 77})))
@@ -1584,11 +1584,11 @@ class GrabberTests(unittest.TestCase):
     def test_unique_identifiers_survive_category_mapping_and_merge(self):
         ih = "a" * 40
         record = g._canonical_source_record({
-            "ih": ih, "title": "Typed identifiers", "tags": ["Movie", "imdb:tt0133093"],
+            "ih": ih, "title": "Typed identifiers", "tags": ["category:Movie", "id:imdb:tt0133093"],
             "identifiers": {"kinopoisk": "301", "tmdb": "42"},
         }, {})
         self.assertEqual(record["tags"], [
-            "Movie", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
+            "category:Movie", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
         ])
 
         def row(priority, value):
@@ -1597,7 +1597,7 @@ class GrabberTests(unittest.TestCase):
         merged, conflict = g._merge_observations([row(10, record)], {"category_map": {"Movie": "movies"}})
         self.assertIsNone(conflict)
         self.assertEqual(merged["tags"], [
-            "movies", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
+            "category:movies", "id:imdb:tt0133093", "id:kinopoisk:301", "id:tmdb:42"
         ])
 
     def test_rutor_identifiers_enrich_matching_hash_across_sources(self):
@@ -1605,11 +1605,11 @@ class GrabberTests(unittest.TestCase):
         # The Rutor source exposes identifiers as dedicated columns. A higher
         # priority source for the same hash has only a category and must not erase them.
         rutor = g._canonical_source_record({
-            "ih": ih, "title": "Rutor title", "tags": ["Movie"],
+            "ih": ih, "title": "Rutor title", "tags": ["category:Movie"],
             "IMDBID": "tt0099558", "KPID": "7129031",
         }, {})
         preferred = g._canonical_source_record({
-            "ih": ih, "title": "Preferred title", "tags": ["Series"],
+            "ih": ih, "title": "Preferred title", "tags": ["category:Series"],
         }, {})
 
         def observation(priority, record, categories):
@@ -1626,12 +1626,12 @@ class GrabberTests(unittest.TestCase):
         self.assertIsNone(conflict)
         self.assertEqual(merged["title"], "Preferred title")
         self.assertEqual(merged["tags"], [
-            "series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
+            "category:series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
         ])
 
         # Duplicate IDs stay unique even when more than one source reports them.
         duplicate = g._canonical_source_record({
-            "ih": ih, "title": "Another source", "tags": ["Series"],
+            "ih": ih, "title": "Another source", "tags": ["category:Series"],
             "identifiers": {"imdb": "tt0099558"},
         }, {})
         merged, conflict = g._merge_observations([
@@ -1642,26 +1642,26 @@ class GrabberTests(unittest.TestCase):
         self.assertIsNone(conflict)
         self.assertEqual(merged["tags"].count("id:imdb:tt0099558"), 1)
         self.assertIn("id:kinopoisk:7129031", merged["tags"])
-        self.assertEqual([tag for tag in merged["tags"] if not tag.startswith("id:")], ["series"])
+        self.assertEqual([tag for tag in merged["tags"] if tag.startswith("category:")], ["category:series"])
 
     def test_rutor_identifier_index_enriches_independent_source_lists(self):
         rutor = {
             "ih": "a" * 40,
-            "tags": ["Movie", "id:imdb:tt0099558", "id:kinopoisk:7129031"],
+            "tags": ["category:Movie", "id:imdb:tt0099558", "id:kinopoisk:7129031"],
         }
-        other = {"ih": "a" * 40, "tags": ["series"]}
+        other = {"ih": "a" * 40, "tags": ["category:series"]}
         index = {rutor["ih"]: publish_wrapper._record_identifier_tags(rutor)}
         enriched = publish_wrapper._enrich_with_rutor_ids(dict(other), index)
         self.assertEqual(enriched["tags"], [
-            "series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
+            "category:series", "id:imdb:tt0099558", "id:kinopoisk:7129031",
         ])
-        self.assertEqual(other["tags"], ["series"])  # helper returns a copied row
+        self.assertEqual(other["tags"], ["category:series"])  # helper returns a copied row
         # No cross-hash bleed and duplicate IDs remain unique.
         untouched = publish_wrapper._enrich_with_rutor_ids(
-            {"ih": "b" * 40, "tags": ["anime"]}, index)
-        self.assertEqual(untouched["tags"], ["anime"])
+            {"ih": "b" * 40, "tags": ["category:anime"]}, index)
+        self.assertEqual(untouched["tags"], ["category:anime"])
         duplicate = publish_wrapper._enrich_with_rutor_ids(
-            {"ih": "a" * 40, "tags": ["series", "id:imdb:tt0099558"]}, index)
+            {"ih": "a" * 40, "tags": ["category:series", "id:imdb:tt0099558"]}, index)
         self.assertEqual(duplicate["tags"].count("id:imdb:tt0099558"), 1)
 
     def test_template_identifiers_are_first_class_tags(self):

@@ -166,7 +166,7 @@ def upload_records(publisher, pubkey):
             "size": 1_000_000_000 + index,
             "files": 1,
             "date": 1_760_000_000 - index,
-            "tags": ["late-join", "movie"],
+            "tags": ["category:late-join", "category:movie"],
         }
         line = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         if len(line) > UPLOAD_CHUNK:

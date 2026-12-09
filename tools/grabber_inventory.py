@@ -18,7 +18,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import grabber_lib as g
 import grabber_progress as gp
-from identifier_tags import canonical_identifier_tag, identifier_tags_from_fields, normalize_tags, parse_identifier_tag
+from identifier_tags import (canonical_identifier_tag, identifier_tags_from_fields,
+                              normalize_tags, parse_identifier_tag, parse_category_tag)
 
 
 SNAPSHOT_SOURCE_TYPES = {"csv", "torrents-csv-data", "rutor", "rutracker", "template"}
@@ -355,16 +356,15 @@ def _source_tag_summary(
         record_tags = record.get("tags", [])
         record_tags = record_tags if isinstance(record_tags, list) else []
         ordinary = [
-            tag for tag in record_tags
-            if isinstance(tag, str) and tag.strip()
-            and not tag.casefold().startswith("id:")
-            and parse_identifier_tag(tag) is None
+            label for tag in record_tags
+            if (label := parse_category_tag(tag)) is not None
         ]
 
         # CSV prepare substitutes publication categories for source-specific labels.
         categories = json.loads(row["categories_json"] or "[]")
         if source_type in {"csv", "torrents-csv-data"} and categories:
-            ordinary = g._tags_for(categories, publisher)
+            ordinary = [label for tag in g._tags_for(categories, publisher)
+                        if (label := parse_category_tag(tag)) is not None]
         for tag in sorted({str(value).strip() for value in ordinary
                            if isinstance(value, str) and str(value).strip()},
                           key=str.casefold):
@@ -445,9 +445,7 @@ def _publish_projection(
         raw_tags = raw_tags if isinstance(raw_tags, list) else []
         ordinary = [
             tag for tag in raw_tags
-            if isinstance(tag, str) and tag.strip()
-            and not tag.casefold().startswith("id:")
-            and parse_identifier_tag(tag) is None
+            if parse_category_tag(tag) is not None
         ]
         if source_type in {"csv", "torrents-csv-data"}:
             mapped = g._tags_for(categories, publisher) if categories else []

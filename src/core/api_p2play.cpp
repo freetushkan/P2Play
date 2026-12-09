@@ -800,7 +800,7 @@ namespace p2p {
                     std::vector<std::string> identifiers;
                     for (const std::string &tag : tags) {
                         MeshIdentifierTag::Identifier identifier;
-                        if (MeshIdentifierTag::parseIdentifierTagOrLegacy(tag, &identifier) &&
+                        if (MeshIdentifierTag::parseIdentifierTag(tag, &identifier) &&
                             (identifier.provider == "imdb" || identifier.provider == "kinopoisk")) {
                             identifiers.push_back(identifier.provider + ":" + identifier.value);
                         }

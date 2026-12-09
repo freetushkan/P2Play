@@ -1,5 +1,6 @@
 #include "mesh.hpp"
 #include "mesh_identifier_tag.hpp"
+#include "torrent_tags.hpp"
 #include "torrs.hpp"
 
 #include <algorithm>
@@ -191,9 +192,7 @@ namespace p2p {
                 for (const auto &v : j[key]) {
                     if (!v.is_string() || v.get<std::string>().size() > 512) return "bad tags or trackers";
                     const std::string tag = v.get<std::string>();
-                    // Tags are opaque protocol strings. Interpret the reserved ID
-                    // namespace for search/UI, but do not reject future providers or
-                    // values when receiving a signed list from another client.
+                    if (key[1] == 'a' && !TorrentTags::valid(tag)) return "bad typed tag";
                     (key[1] == 'a' ? r.tags : r.trackers).push_back(tag);
                 }
             }
@@ -333,10 +332,7 @@ namespace p2p {
         j["lists"] = std::vector<std::string>(lists.begin(), lists.end());
         if (ih.size() == 40) {
             Torrs t; t.hash = ih; t.title = title; t.poster = poster;
-            const auto category = std::find_if(tags.begin(), tags.end(), [](const std::string &tag) {
-                return !p2p::MeshIdentifierTag::isIdentifierTag(tag);
-            });
-            t.marks = category == tags.end() ? "" : *category;
+            t.marks = p2p::TorrentTags::firstCategory(tags);
             t.size = size; t.trackers = trackers;
             j["torrs"] = torrsPack(t);
         }
@@ -686,8 +682,9 @@ namespace p2p {
         auto matchesCategoryTag = [&](const MeshRecord &record) {
             return !tagFolded.empty() &&
                 std::any_of(record.tags.begin(), record.tags.end(), [&](const std::string &value) {
-                    return !MeshIdentifierTag::isIdentifierTag(value) &&
-                           meshFold(value) == tagFolded;
+                    std::string category;
+                    return MeshCategoryTag::parseCategoryTag(value, &category) &&
+                           meshFold(category) == tagFolded;
                 });
         };
         // Category values have priority over bare provider IDs. A query such as
@@ -704,8 +701,9 @@ namespace p2p {
             bool identifierMatch = false;
             if (!tagFolded.empty()) {
                 for (const std::string &value : record.tags) {
-                    if (!MeshIdentifierTag::isIdentifierTag(value) &&
-                        meshFold(value) == tagFolded) {
+                    std::string category;
+                    if (MeshCategoryTag::parseCategoryTag(value, &category) &&
+                        meshFold(category) == tagFolded) {
                         categoryMatch = true;
                     } else if (MeshIdentifierTag::isIdentifierTag(value) &&
                                MeshIdentifierTag::matchesTagQuery(value, tag)) {

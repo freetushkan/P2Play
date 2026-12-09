@@ -126,6 +126,14 @@ def main():
                   "dry-run normalizes rows and skips identical duplicate infohashes")
             check(not server.seen, "dry-run performs no HTTP requests")
 
+            invalid_tags = root / "untyped-tags.ndjson"
+            invalid_tags.write_text(json.dumps({
+                "ih": "c" * 40, "title": "Legacy category", "tags": ["Movie"]
+            }) + "\n", encoding="utf-8")
+            rejected_tags = run_cli(["publish", "--import", str(invalid_tags), "--dry-run"])
+            check(rejected_tags.returncode == 2 and "category:<label>" in rejected_tags.stderr,
+                  "publisher rejects untyped legacy category tags")
+
             example_profile = Path(__file__).resolve().parent / "publisher-profile.example.json"
             profiled = run_cli(["publish", "--import", str(ndjson), "--profile",
                                 str(example_profile), "--dry-run"])
@@ -161,7 +169,7 @@ def main():
             check(item["ih"] == "a" * 40 and item["title"] == "Тестовый фильм",
                   "name and uppercase infohash normalize to the MediaMesh record schema")
             check(item["date"] == 1704164645, "ISO-8601 date converts to Unix seconds")
-            check(item["tags"] == ["film", "video"], "category mapping produces tags")
+            check(item["tags"] == ["category:film", "category:video"], "category mapping produces tags")
             check(item["description_ref"]["type"] == "text/plain; charset=utf-8",
                   "description content uploads and is replaced by a signed media reference")
             check(item["poster_ref"]["type"] == "image/png",

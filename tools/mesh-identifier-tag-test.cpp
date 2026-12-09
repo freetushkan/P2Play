@@ -34,8 +34,9 @@ int main() {
     assert(!parseIdentifierTag("id:tmdb:" + std::string(97, 'x')));
 
     assert(isIdentifierTag("id:imdb:tt0133093"));
-    assert(isIdentifierTag("imdb:tt0133093"));
-    assert(isIdentifierTag("kp:301"));
+    assert(!isIdentifierTag("kinopoisk:301"));
+    assert(!isIdentifierTag("imdb:tt0133093"));
+    assert(!isIdentifierTag("kp:301"));
     assert(!isIdentifierTag("drama"));
     assert(isIdentifierTag("id:bad value:123"));
 
@@ -43,11 +44,11 @@ int main() {
     assert(matchesTagQuery("id:imdb:tt0099558", "tt0099558"));
     assert(matchesTagQuery("id:imdb:tt12", "tt12"));
     assert(matchesTagQuery("id:imdb:tt0099558", "TT0099558"));
-    assert(matchesTagQuery("id:imdb:tt0099558", "imdb:tt0099558"));
+    assert(!matchesTagQuery("id:imdb:tt0099558", "imdb:tt0099558"));
     assert(matchesTagQuery("id:imdb:tt0099558", "id:imdb:tt0099558"));
     assert(!matchesTagQuery("id:imdb:tt0099558", "tt0099559"));
     assert(matchesTagQuery("id:kinopoisk:7129031", "7129031"));
-    assert(matchesTagQuery("id:kinopoisk:7129031", "kp:7129031"));
+    assert(!matchesTagQuery("id:kinopoisk:7129031", "kp:7129031"));
     assert(!matchesTagQuery("drama", "tt0099558"));
     assert(!matchesTagQuery("id:kinopoisk:7129031", "tt0099558"));
 

@@ -26,7 +26,8 @@ import uuid
 import zlib
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import grabber_progress as gp
-from identifier_tags import normalize_tags, parse_identifier_tag, identifier_tags_from_fields
+from identifier_tags import (normalize_tags, parse_identifier_tag, parse_category_tag,
+                              canonical_category_tag, identifier_tags_from_fields)
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_LOCAL_CSV_BYTES = 16 * 1024 * 1024 * 1024
@@ -243,7 +244,10 @@ def _tags_for(categories: Sequence[str], publisher: Dict[str, Any]) -> List[str]
         mapped = mapping.get(category, category)
         values = mapped if isinstance(mapped, list) else [mapped]
         for value in values:
-            tag = _clean_text(value, "tag", 128)
+            label = _clean_text(value, "category tag", 128)
+            tag = canonical_category_tag(label)
+            if label and not tag:
+                raise GrabberError(f"invalid category label: {label!r}")
             if tag and tag not in tags:
                 tags.append(tag)
     return sorted(tags, key=lambda value: value.casefold())
@@ -271,9 +275,9 @@ def _canonical_source_record(raw: Dict[str, Any], publisher: Dict[str, Any]) -> 
     tags = raw.get("tags") or []
     if not isinstance(tags, list):
         raise ValueError("tags must be an array")
-    cleaned_tags = [_clean_text(tag, "tag", 128) for tag in tags if _clean_text(tag, "tag", 128)]
-    # IDs and categories share the wire-level tags field but have distinct semantics.
-    normalized_tags = normalize_tags(cleaned_tags, identifiers=raw.get("identifiers"), raw_fields=raw)
+    # Tags are a strict wire contract; unlike source category fields, do not
+    # trim or reinterpret caller-provided tag strings.
+    normalized_tags = normalize_tags(tags, identifiers=raw.get("identifiers"), raw_fields=raw)
     if normalized_tags:
         record["tags"] = normalized_tags
     trackers = raw.get("trackers") or []
@@ -312,8 +316,9 @@ def _shard_for(record: Dict[str, Any], publisher: Dict[str, Any], previous: Opti
     if not isinstance(routes, dict):
         raise GrabberError("publisher.shard_policy.category_map must be an object")
     for tag in record.get("tags", []):
-        if tag in routes:
-            return _valid_shard(routes[tag])
+        category = parse_category_tag(tag)
+        if category is not None and category in routes:
+            return _valid_shard(routes[category])
     return default
 
 
@@ -1089,12 +1094,12 @@ def _merge_observations(rows: Sequence[sqlite3.Row], publisher: Dict[str, Any]) 
             merged = {"ih": ih}
         for field in fields:
             if field == "tags":
-                # Ordinary category tags keep the existing source-priority policy.
+                # Explicit category tags keep the existing source-priority policy.
                 # Typed identifiers are merged separately below, by this infohash.
                 values = {}
                 for record in live:
                     ordinary = [tag for tag in record.get("tags", [])
-                                if not parse_identifier_tag(tag)]
+                                if parse_category_tag(tag) is not None]
                     if ordinary:
                         values[_json(ordinary)] = ordinary
             else:
@@ -1459,7 +1464,7 @@ def _validate_export_record(raw: Dict[str, Any], allow_delete: bool = True) -> D
         if not isinstance(raw["tags"], list):
             raise GrabberError("tags must be an array")
         try:
-            tags = normalize_tags([_clean_text(x, "tag", 128) for x in raw["tags"]], maximum=64)
+            tags = normalize_tags(raw["tags"], maximum=64)
         except ValueError as exc:
             raise GrabberError(str(exc)) from exc
         if tags:

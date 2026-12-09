@@ -339,6 +339,18 @@ infohash (`ih`) and title (`title`); optional metadata includes size, file count
 trackers, legacy poster URL and media references. A legacy poster URL is metadata only and
 MUST NOT be fetched automatically by a MediaMesh consumer.
 
+The `tags` array has at most 64 entries. Every entry MUST use exactly one of these
+namespaces:
+
+- `category:<label>` — a non-empty UTF-8 category label. The complete tag is at most
+  128 UTF-8 bytes and contains no control characters or leading/trailing whitespace.
+- `id:<provider>:<value>` — a provider identifier using the canonical identifier grammar.
+
+Bare category labels and untyped provider aliases such as `imdb:`, `kp:` or
+`kinopoisk:` are invalid. Publishers and consumers MUST reject them; there is no
+legacy-tag fallback or implicit category interpretation. Category labels are preserved
+after the prefix for display and category filtering.
+
 A deletion is a tombstone with `del` containing the removed infohash and `shard` containing
 the shard where the old record lived. A move between shards requires a tombstone in the old
 shard and a new record in the destination shard. There is no implicit cross-shard deletion.

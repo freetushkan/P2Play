@@ -1,8 +1,7 @@
-"""Canonical typed identifiers carried in MediaMesh record tags.
+"""Strict typed categories and provider identifiers carried in MediaMesh tags.
 
-Ordinary category tags remain free-form strings. Provider identifiers use the
-reserved id:<provider>:<value> namespace so future ID providers do not collide
-with categories and can be filtered/displayed independently.
+Every category uses category:<label>; every provider identifier uses
+id:<provider>:<value>. Untyped and legacy tag forms are rejected.
 """
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ MAX_RECORD_TAGS = 64
 MAX_TAG_BYTES = 128
 _PROVIDER_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}$")
 _VALUE_RE = re.compile(r"^[A-Za-z0-9._~+-]{1,96}$")
+_CATEGORY_PREFIX = "category:"
 _IMDB_RE = re.compile(r"^(?:tt)?([0-9]{1,94})$", re.IGNORECASE)
 _KP_RE = re.compile(r"^([0-9]{1,12})$")
 
@@ -71,27 +71,44 @@ def canonical_identifier_tag(provider: Any, value: Any) -> str:
 
 
 def parse_identifier_tag(tag: Any) -> Optional[Tuple[str, str]]:
-    """Parse typed or legacy IMDb/Kinopoisk tags as (provider, value)."""
-    if not isinstance(tag, str):
+    """Parse only the canonical id:<provider>:<value> representation."""
+    if not isinstance(tag, str) or not tag.startswith("id:"):
         return None
-    text = tag.strip()
-    if text.startswith("id:"):
-        parts = text.split(":", 2)
-        if len(parts) != 3:
-            return None
-        canonical = canonical_identifier_tag(parts[1], parts[2])
-    elif text.casefold().startswith("imdb:"):
-        canonical = canonical_identifier_tag("imdb", text[5:])
-    elif text.casefold().startswith("kp:"):
-        canonical = canonical_identifier_tag("kinopoisk", text[3:])
-    elif text.casefold().startswith("kinopoisk:"):
-        canonical = canonical_identifier_tag("kinopoisk", text[10:])
-    else:
+    parts = tag.split(":", 2)
+    if len(parts) != 3:
         return None
+    canonical = canonical_identifier_tag(parts[1], parts[2])
     if not canonical:
         return None
     _, provider, value = canonical.split(":", 2)
     return provider, value
+
+
+def canonical_category_tag(value: Any) -> str:
+    """Convert a source category label to its canonical category:<label> tag."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith(_CATEGORY_PREFIX):
+        text = text[len(_CATEGORY_PREFIX):].strip()
+    if not text or any(ord(char) < 0x20 or ord(char) == 0x7f for char in text):
+        return ""
+    tag = _CATEGORY_PREFIX + text
+    return tag if len(tag.encode("utf-8")) <= MAX_TAG_BYTES else ""
+
+
+def parse_category_tag(tag: Any) -> Optional[str]:
+    """Return a category label only for a valid explicit category:<label> tag."""
+    if not isinstance(tag, str) or not tag.startswith(_CATEGORY_PREFIX):
+        return None
+    label = tag[len(_CATEGORY_PREFIX):]
+    if not label or label != label.strip() or any(
+        ord(char) < 0x20 or ord(char) == 0x7f for char in label
+    ):
+        return None
+    if len(tag.encode("utf-8")) > MAX_TAG_BYTES:
+        return None
+    return label
 
 
 def identifier_tags_from_mapping(values: Any) -> List[str]:
@@ -127,40 +144,43 @@ def identifier_tags_from_fields(raw: Any) -> List[str]:
 
 def normalize_tags(tags: Any, identifiers: Any = None, raw_fields: Any = None,
                    maximum: int = MAX_RECORD_TAGS) -> List[str]:
-    """Normalize/deduplicate tags, reserve the ID namespace, and enforce core limits."""
+    """Normalize strict category/identifier tags and enforce core limits."""
     if tags is None:
         tags = []
     if not isinstance(tags, list):
         raise ValueError("tags must be an array")
     identifier_values = set(identifier_tags_from_mapping(identifiers))
     identifier_values.update(identifier_tags_from_fields(raw_fields))
-    ordinary: Dict[str, str] = {}
+    categories: Dict[str, str] = {}
     for value in tags:
         if not isinstance(value, str):
             raise ValueError("tag must be a string")
-        text = value.strip()
-        if not text:
+        if not value:
             continue
+        if value != value.strip():
+            raise ValueError("tag must not have leading or trailing whitespace")
+        text = value
         parsed = parse_identifier_tag(text)
         if parsed:
             canonical = canonical_identifier_tag(*parsed)
             if canonical:
                 identifier_values.add(canonical)
             continue
-        if text.casefold().startswith("id:"):
-            raise ValueError(f"invalid typed identifier tag: {text!r}")
-        if len(text.encode("utf-8")) > MAX_TAG_BYTES:
-            raise ValueError("tag exceeds 128 UTF-8 bytes")
-        ordinary.setdefault(text.casefold(), text)
+        category = parse_category_tag(text)
+        if category is not None:
+            categories.setdefault(category.casefold(), _CATEGORY_PREFIX + category)
+            continue
+        raise ValueError(f"tag must use category:<label> or id:<provider>:<value>: {text!r}")
 
-    if len(identifier_values) + len(ordinary) > maximum:
+    if len(identifier_values) + len(categories) > maximum:
         raise ValueError(f"a record may contain at most {maximum} tags including identifiers")
-    return (sorted(ordinary.values(), key=str.casefold) +
+    return (sorted(categories.values(), key=str.casefold) +
             sorted(identifier_values, key=str.casefold))
 
 
 def without_identifier_tags(tags: Sequence[str]) -> List[str]:
-    return [tag for tag in tags if parse_identifier_tag(tag) is None]
+    """Return category:<label> tags; untyped and legacy forms are not categories."""
+    return [tag for tag in tags if parse_category_tag(tag) is not None]
 
 
 @lru_cache(maxsize=64)
