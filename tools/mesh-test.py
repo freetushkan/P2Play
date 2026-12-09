@@ -76,8 +76,8 @@ def call(path, body=None, method=None, raw=None, content_type=None):
 
 IH1, IH2, IH3 = "a" * 40, "b" * 40, "c" * 64
 RECORDS = "\n".join(json.dumps(r, ensure_ascii=False) for r in [
-    {"ih": IH1, "title": "Сериал Тест S01 1080p", "size": 1234567, "tags": ["tv", "WEB-DL"], "trackers": ["udp://t.example:1337"]},
-    {"ih": IH2.upper(), "title": "Some Movie (2024)", "files": 3, "date": 1700000000, "tags": ["movie"]},
+    {"ih": IH1, "title": "Сериал Тест S01 1080p", "size": 1234567, "tags": ["category:tv", "category:WEB-DL"], "trackers": ["udp://t.example:1337"]},
+    {"ih": IH2.upper(), "title": "Some Movie (2024)", "files": 3, "date": 1700000000, "tags": ["category:movie"]},
     {"ih": IH3, "title": "Ёлки — v2 only"},
 ])
 
@@ -199,7 +199,7 @@ def main():
 
         replacement = json.dumps({
             "ih": IH1, "title": "Curated Catalog Entry", "date": 1700000100,
-            "tags": ["clean"],
+            "tags": ["category:clean"],
         }, ensure_ascii=False) + "\n"
         status, out = call(f"/api/v1/publish/{pk}/replace", raw=replacement.encode())
         check(status == 200 and out["seq"] == 3 and out["records"] == 1
