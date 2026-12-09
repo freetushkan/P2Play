@@ -365,16 +365,24 @@ class DhtTrap:
 
 class Publisher:
     def __init__(self, args, root, settings, invalid=False, path=None):
-        self.port = free_port()
+        self.path = path or tempfile.mkdtemp(prefix="node-", dir=root)
+        settings_path = os.path.join(self.path, "settings.json")
         peer_port = settings.get("PeersListenPort") if isinstance(settings, dict) else None
+        if path and os.path.isfile(settings_path):
+            try:
+                with open(settings_path, encoding="utf-8") as existing:
+                    persisted = json.load(existing)
+                if isinstance(persisted, dict):
+                    peer_port = persisted.get("PeersListenPort", peer_port)
+            except (OSError, ValueError):
+                pass
+        self.port = free_port()
         # Both endpoints are TCP listeners. free_port() releases its probe
         # socket immediately, so consecutive calls can otherwise choose the
         # same port and make an otherwise valid daemon fail during startup.
         while isinstance(peer_port, int) and self.port == peer_port:
             self.port = free_port()
-        self.path = path or tempfile.mkdtemp(prefix="node-", dir=root)
         self.trace = args.trace
-        settings_path = os.path.join(self.path, "settings.json")
         # A restart against an existing data directory must use the staged
         # settings that the preceding process persisted; do not overwrite them
         # with a newly constructed fixture config.
@@ -649,24 +657,27 @@ def outage(args, root, mode):
 
 def direct_restart(args, root):
     dht = DhtTrap()
-    node = Publisher(args, root, config(dht=dht))
+    proxy = SocksProxy()
+    node = None
+    restarted = None
+    data_path = None
     try:
+        node = Publisher(args, root, config(dht=dht))
+        data_path = node.path
         status, staged = node.call("/api/v1/settings", {
             "settings": {"PublisherProxy": {
-                "Enabled": True, "Host": "127.0.0.1", "Port": 1080}}
+                "Enabled": True, "Host": "127.0.0.1", "Port": proxy.port}}
         }, method="PUT")
         check(status == 200 and staged.get("restart_required") is True,
               "enabling SOCKS5 on a direct session is staged and requires restart")
-        persisted = json.load(open(node.path + "/settings.json"))
-        check(persisted.get("PublisherProxy", {}).get("Enabled") is True,
-              "direct-to-proxy settings are persisted for restart")
-    finally:
-        node.close()
+        persisted = json.load(open(data_path + "/settings.json"))
+        check(persisted.get("PublisherProxy", {}).get("Enabled") is True
+              and persisted["PublisherProxy"].get("Port") == proxy.port,
+              "direct-to-proxy settings persist the actual SOCKS5 listener port")
 
-    proxy = SocksProxy()
-    restarted = None
-    try:
-        restarted = Publisher(args, root, config(proxy, dht), path=node.path)
+        node.close()
+        node = None
+        restarted = Publisher(args, root, config(proxy, dht), path=data_path)
         check(wait(lambda: any(e[0] == 3 for e in proxy.events)),
               "stop/restart activates staged SOCKS5 settings on the same data directory")
         check(wait(lambda: bool(dht.packets)),
@@ -678,12 +689,14 @@ def direct_restart(args, root):
         check(status == 200 and staged.get("restart_required") is True,
               "disabling SOCKS5 is staged and requires restart")
         restarted.close()
-        restarted = Publisher(args, root, config(dht=dht), path=node.path)
+        restarted = Publisher(args, root, config(dht=dht), path=data_path)
         status, reply = restarted.call("/api/v1/settings")
         proxy_state = reply.get("settings", {}).get("PublisherProxy", {})
         check(status == 200 and proxy_state.get("Enabled") is False,
               "stop/restart restores direct mode from persisted settings")
     finally:
+        if node:
+            node.close()
         if restarted:
             restarted.close()
         proxy.close()
