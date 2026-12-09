@@ -327,6 +327,15 @@ def main():
             20,
         )
         check(bool(b_latest), "B: first subscriber remains a verified seeding holder")
+        b2_latest = wait(
+            "B remains the second-list holder after A exits",
+            lambda: next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk2 and item.get("seq") == 1
+                          and item.get("net", {}).get("records_ready")
+                          and item.get("net", {}).get("seeding")), None),
+            20,
+        )
+        check(bool(b2_latest), "B: second list remains a verified seeding holder")
 
         # Capture B's cumulative payload upload before D exists. After A has exited,
         # B is the only node that still has the version torrent; C is discovery-only.
@@ -398,6 +407,10 @@ def main():
         )
         check(bool(d2_latest) and not d2_latest.get("own"),
               "D: receives the second signed list as a non-owner")
+        check(d2_latest.get("net", {}).get("version_ih")
+              == b2_latest.get("net", {}).get("version_ih"),
+              "D: receives the exact immutable second-list version held by B")
+
         def current_b2_upload():
             status, snapshot = call("b", f"/api/v1/lists/{pk2}/status")
             net = snapshot.get("net", {}) if isinstance(snapshot, dict) else {}
