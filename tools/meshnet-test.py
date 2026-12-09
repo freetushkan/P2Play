@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 spec = importlib.util.spec_from_file_location("test_utils", os.path.join(os.path.dirname(__file__), "test_utils.py"))
@@ -96,6 +97,41 @@ def wait(what, cond, seconds=90):
     return None
 
 
+def search_snapshot(node, pubkey, label):
+    """Return exact catalog result sets for a shared query matrix."""
+    cases = (
+        ("Latin case folding", {"q": "REVISED"}, ["d" * 40]),
+        ("Cyrillic case folding and title/tag matching",
+         {"q": "СЕРИАЛ web-dl"}, ["f" * 40]),
+        ("ё/е normalization in tags", {"q": "елки"}, ["f" * 40]),
+        ("all query terms are required", {"q": "сериал 4K"}, []),
+        ("case-insensitive tag filter", {"tag": "MOVIE"}, ["d" * 40, "g" * 40]),
+        ("ordinary tag takes priority over typed ID", {"tag": "tt12"}, ["e" * 40]),
+        ("removed typed ID is absent", {"tag": "id:imdb:tt12"}, []),
+        ("single-list scope", {"q": "second", "lists": pubkey}, ["e" * 40]),
+        ("multi-list scope", {"q": "second", "lists": pubkey + "," + "f" * 64}, ["e" * 40]),
+        ("unknown-list scope does not broaden search",
+         {"q": "second", "lists": "f" * 64}, []),
+    )
+    snapshot = {}
+    for case, params, expected in cases:
+        query = urllib.parse.urlencode({**params, "limit": 500})
+        status, payload = call(node, "/api/v1/catalog/search?" + query)
+        check(status == 200 and isinstance(payload, dict)
+              and isinstance(payload.get("results"), list),
+              f"{label}: {case} responds with a result array")
+        rows = payload["results"]
+        hashes = [row.get("hash", row.get("ih")) for row in rows]
+        check(all(isinstance(value, str) and value for value in hashes)
+              and len(hashes) == len(set(hashes)),
+              f"{label}: {case} returns unique infohashes")
+        actual = sorted(hashes)
+        check(actual == sorted(expected),
+              f"{label}: {case} expected {sorted(expected)}, got {actual}")
+        snapshot[case] = actual
+    return snapshot
+
+
 def main():
     daemon = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build-linux/src/app/p2playd")
     root = tempfile.mkdtemp(prefix="p2play-meshnet-")
@@ -163,6 +199,9 @@ def main():
         update_batch = "\n".join((
             json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
             json.dumps({"ih": "e" * 40, "title": "Second Film", "tags": ["tt12"]}),
+            json.dumps({"ih": "f" * 40, "title": "Сериал Тест S01 1080p",
+                        "tags": ["tv", "WEB-DL", "Ёлки"]}, ensure_ascii=False),
+            json.dumps({"ih": "g" * 40, "title": "Some Movie (2024)", "tags": ["MOVIE"]}),
         )) + "\n"
         call("a", f"/api/v1/publish/{pk}/records", raw=update_batch.encode())
         check(call("a", f"/api/v1/publish/{pk}/release", {})[1]["seq"] == 2, "A: version 2")
@@ -190,6 +229,15 @@ def main():
             b_log = log_file.read()
         check("preloaded_cached_record_segments=1" in b_log,
               "B: reuses the previously held immutable segment for the newer version")
+
+        # Compare the exact same query matrix on the publisher and first
+        # independent holder before A exits. Expected hash sets make this more
+        # than a self-consistency check: both nodes must expose the full catalog.
+        a_search = search_snapshot("a", pk, "A source")
+        b_search = search_snapshot("b", pk, "B first holder")
+        check(a_search == b_search,
+              "A source and B first holder return identical exact search hash sets")
+
         # the directory swarm: C holds no list, learns of this one and of its holders
         # Directory peers form a graph, not a guaranteed full mesh. C can learn via
         # one neighbor's transitive KNOWN snapshot; only HAVE contributes to holders.
@@ -301,6 +349,13 @@ def main():
         check({"movie", "tt12"}.issubset(d_tags)
               and "id:imdb:tt12" not in d_tags,
               "D: tags and replacements survive the second holder-to-late-client transfer")
+
+        # The late subscriber must expose exactly the same complete search
+        # result sets as both the publisher and first holder, not merely a few
+        # spot-checked titles after metadata verification.
+        d_search = search_snapshot("d", pk, "D late subscriber")
+        check(b_search == d_search,
+              "B first holder and D late subscriber return identical exact search hash sets")
 
         d_seeding = wait(
             "D becomes the next version-torrent holder",
