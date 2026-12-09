@@ -1136,6 +1136,7 @@ namespace p2p {
                 j["connections_in_progress"] = std::max(0, status.num_connections - status.num_peers);
                 j["peer_candidates"] = status.list_peers;
                 j["downloaded_bytes"] = status.total_download;
+                j["uploaded_payload_bytes"] = status.total_payload_upload;
 
                 std::vector<lt::peer_info> peers;
                 handle.get_peer_info(peers);
