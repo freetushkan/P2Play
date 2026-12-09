@@ -275,9 +275,9 @@ def _canonical_source_record(raw: Dict[str, Any], publisher: Dict[str, Any]) -> 
     tags = raw.get("tags") or []
     if not isinstance(tags, list):
         raise ValueError("tags must be an array")
-    cleaned_tags = [_clean_text(tag, "tag", 128) for tag in tags if _clean_text(tag, "tag", 128)]
-    # Strictly typed categories and provider IDs share one wire-level tags field.
-    normalized_tags = normalize_tags(cleaned_tags, identifiers=raw.get("identifiers"), raw_fields=raw)
+    # Tags are a strict wire contract; unlike source category fields, do not
+    # trim or reinterpret caller-provided tag strings.
+    normalized_tags = normalize_tags(tags, identifiers=raw.get("identifiers"), raw_fields=raw)
     if normalized_tags:
         record["tags"] = normalized_tags
     trackers = raw.get("trackers") or []
@@ -1464,7 +1464,7 @@ def _validate_export_record(raw: Dict[str, Any], allow_delete: bool = True) -> D
         if not isinstance(raw["tags"], list):
             raise GrabberError("tags must be an array")
         try:
-            tags = normalize_tags([_clean_text(x, "tag", 128) for x in raw["tags"]], maximum=64)
+            tags = normalize_tags(raw["tags"], maximum=64)
         except ValueError as exc:
             raise GrabberError(str(exc)) from exc
         if tags:
