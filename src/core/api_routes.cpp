@@ -1,5 +1,6 @@
-// The native API: the REST scheme of P2Play's silo branch under /api, with the viewing
-// progress added (PUT .../progress, file_progress, GET /api/progress). File indexes as external host:
+// The native API: the REST scheme of P2Play's silo branch under /api, with viewing
+// history at GET /api/history and file playback positions at .../files/{index}/progress.
+// File indexes as external host:
 // the file's index in the torrent (pad files counted); listed in P2Play's order. Errors: {"error": "..."}. Every route needs a
 // token (api_auth.cpp); without users set every request is the owner's.
 // torrs:// links are added as any other and given in the status ("torrs"); the library
@@ -164,8 +165,8 @@ namespace p2p {
         return j;
     }
 
-    // "continue watching": the files of a user with a position, the latest first
-    json Core::libraryProgress(const std::string &user, int64_t since) {
+    // Viewing history: the files a user has played, with the latest activity first.
+    json Core::libraryHistory(const std::string &user, int64_t since) {
         std::vector<ViewedRecord> all = m_store.viewed(user, "");
         std::sort(all.begin(), all.end(), [](const ViewedRecord &a, const ViewedRecord &b) { return a.updated > b.updated; });
         json out = json::array();
