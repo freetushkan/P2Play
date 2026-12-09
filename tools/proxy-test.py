@@ -366,6 +366,12 @@ class DhtTrap:
 class Publisher:
     def __init__(self, args, root, settings, invalid=False, path=None):
         self.port = free_port()
+        peer_port = settings.get("PeersListenPort") if isinstance(settings, dict) else None
+        # Both endpoints are TCP listeners. free_port() releases its probe
+        # socket immediately, so consecutive calls can otherwise choose the
+        # same port and make an otherwise valid daemon fail during startup.
+        while isinstance(peer_port, int) and self.port == peer_port:
+            self.port = free_port()
         self.path = path or tempfile.mkdtemp(prefix="node-", dir=root)
         self.trace = args.trace
         with open(os.path.join(self.path, "settings.json"), "w") as f:
@@ -390,7 +396,12 @@ class Publisher:
             self.log.close()
         elif not wait(self.ready, 15):
             self.close()
-            raise AssertionError("publisher did not start; inspect " + self.path)
+            try:
+                with open(self.path + "/stdout.log", "rb") as f:
+                    detail = f.read().decode(errors="replace")[-4000:]
+            except OSError as error:
+                detail = "cannot read daemon log: " + str(error)
+            raise AssertionError("publisher did not start; inspect " + self.path + "\\n" + detail)
 
     def ready(self):
         try:
