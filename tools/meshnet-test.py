@@ -437,8 +437,11 @@ def main():
               f"({b2_upload_after - b2_uploaded_before if b2_upload_after is not None else 0} new bytes)")
 
         d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
-        check(sorted(item["hash"] for item in d_second) == ["e" * 40, "b" * 40],
-              "D: transferred records from both lists are searchable")
+        d_second_hashes = sorted(item["hash"] for item in d_second)
+        expected_d_second = sorted(["e" * 40, "b" * 40])
+        check(d_second_hashes == expected_d_second,
+              f"D: transferred records from both lists are searchable "
+              f"(expected {expected_d_second}, got {d_second_hashes})")
         d_revised = call("d", "/api/v1/catalog/search?q=revised")[1]["results"]
         check([item["hash"] for item in d_revised] == ["d" * 40],
               "D: receives the complete latest record segment, not only the discovery pointer")
