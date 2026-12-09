@@ -74,9 +74,9 @@ namespace p2p::MeshIdentifierTag {
     // Search accepts canonical typed IDs or their provider-native bare value
     // (IMDb tt... / numeric Kinopoisk); legacy stored tag syntax is not accepted.
     inline bool matchesTagQuery(const std::string &tag, const std::string &query) {
-        if (tag == query) return true;
         Identifier stored, requested;
         if (!parseIdentifierTag(tag, &stored)) return false;
+        if (tag == query) return true;
         std::string foldedQuery = query;
         std::transform(foldedQuery.begin(), foldedQuery.end(), foldedQuery.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
