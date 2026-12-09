@@ -229,8 +229,8 @@ def main():
         FIXTURE.check(FIXTURE.wait(lambda: bool(dht.packets), 15),
                       "P2Play DHT bootstrap traverses real Dante UDP ASSOCIATE")
         magnet = "magnet:?xt=urn:btih:" + "e" * 40 + f"&x.pe=127.0.0.1:{peer.port}"
-        status, _ = node.call("/torrents", {"action": "add", "link": magnet})
-        FIXTURE.check(status == 200, "loopback peer magnet accepted")
+        status, _ = node.call("/api/v1/torrents", {"link": magnet})
+        FIXTURE.check(status == 201, "loopback peer magnet accepted")
         FIXTURE.check(FIXTURE.wait(lambda: any(
             b"BitTorrent protocol" in handshake for handshake in peer.data
         ), 20), "P2Play TCP BitTorrent handshake traverses real Dante CONNECT")
