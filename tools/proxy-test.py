@@ -31,7 +31,7 @@ import urllib.request
 
 USER = "proxy-fixture-user"
 PASSWORD = "proxy-fixture-password"
-BASIC = "Basic " + base64.b64encode(b"owner:test").decode()
+API_TOKEN = "ts_proxy_test"
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -374,11 +374,16 @@ class Publisher:
             self.port = free_port()
         self.path = path or tempfile.mkdtemp(prefix="node-", dir=root)
         self.trace = args.trace
-        with open(os.path.join(self.path, "settings.json"), "w") as f:
-            if isinstance(settings, str):
-                f.write(settings)
-            else:
-                json.dump(settings, f)
+        settings_path = os.path.join(self.path, "settings.json")
+        # A restart against an existing data directory must use the staged
+        # settings that the preceding process persisted; do not overwrite them
+        # with a newly constructed fixture config.
+        if not path or not os.path.isfile(settings_path):
+            with open(settings_path, "w") as f:
+                if isinstance(settings, str):
+                    f.write(settings)
+                else:
+                    json.dump(settings, f)
         with open(os.path.join(self.path, "auth.json"), "w") as f:
             json.dump({"users": [{"username": "owner", "password": "test", "api_token": "ts_proxy_test"}]}, f)
         command = [args.daemon, "--data", self.path, "--port", str(self.port)]
@@ -405,16 +410,21 @@ class Publisher:
 
     def ready(self):
         try:
-            return self.call("/echo")[0] == 200
+            return self.call("/api/v1/system/ping")[0] == 200
         except (OSError, urllib.error.URLError):
             if self.proc.poll() is not None:
                 raise AssertionError("publisher exited; inspect " + self.path)
             return False
 
-    def call(self, path, body=None):
+    def call(self, path, body=None, method=None):
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}" + path, data=data)
-        request.add_header("Authorization", BASIC)
+        request_method = method or ("GET" if body is None else "POST")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}" + path,
+            data=data,
+            method=request_method,
+        )
+        request.add_header("Authorization", "Bearer " + API_TOKEN)
         if body is not None:
             request.add_header("Content-Type", "application/json")
         try:
@@ -433,8 +443,8 @@ class Publisher:
         magnet = "magnet:?xt=urn:btih:" + suffix * 40 + f"&x.pe={local_ip()}:{peer.port}"
         if tracker:
             magnet += "&tr=" + urllib.parse.quote(tracker, safe="")
-        status, _ = self.call("/torrents", {"action": "add", "link": magnet})
-        check(status == 200, "magnet accepted")
+        status, _ = self.call("/api/v1/torrents", {"link": magnet})
+        check(status == 201, "magnet accepted")
 
     def close(self):
         if self.proc.poll() is None:
@@ -541,36 +551,41 @@ def healthy(args, root, auth):
               "BitTorrent handshake traverses proxy")
         if auth:
             check(proxy.authenticated > 0, "SOCKS5 username/password authenticated")
-        status, public = node.call("/settings", {"action": "get"})
-        check(status == 200 and "Username" not in public["PublisherProxy"] and
+        status, settings_reply = node.call("/api/v1/settings")
+        public = settings_reply.get("settings", {}) if isinstance(settings_reply, dict) else {}
+        check(status == 200 and "Username" not in public.get("PublisherProxy", {}) and
               "Password" not in public["PublisherProxy"] and public["PublisherProxy"]["CredentialsSet"] == auth,
               "settings API redacts proxy credentials")
-        check(node.call("/settings", {"action": "set", "sets": {"DownloadRateLimit": 512}})[0] == 200,
+        check(node.call("/api/v1/settings", {"settings": {"DownloadRateLimit": 512}},
+                        method="PUT")[0] == 200,
               "unrelated live setting succeeds")
         persisted = json.load(open(node.path + "/settings.json"))
         check(not auth or persisted["PublisherProxy"]["Password"] == PASSWORD,
               "redacted read/modify/write preserves credentials")
-        before = open(node.path + "/settings.json", "rb").read()
         changed_proxy = dict(public["PublisherProxy"], Port=free_port())
-        status, staged = node.call("/settings", {"action": "set", "sets": {"PublisherProxy": changed_proxy}})
+        status, staged = node.call("/api/v1/settings", {"settings": {"PublisherProxy": changed_proxy}},
+                                   method="PUT")
         check(status == 200 and staged["restart_required"],
               "SOCKS5 endpoint changes are staged and require restart")
         persisted = json.load(open(node.path + "/settings.json"))
         check(persisted["PublisherProxy"]["Port"] == changed_proxy["Port"] and
               (not auth or persisted["PublisherProxy"]["Password"] == PASSWORD),
               "proxy changes persist without exposing or erasing saved credentials")
-        status, staged = node.call("/settings", {"action": "set", "sets": {
-            "P2PDhtBootstrap": "dht.proxy-test.invalid:6881"}})
+        status, staged = node.call("/api/v1/settings", {
+            "settings": {"P2PDhtBootstrap": "dht.proxy-test.invalid:6881"}},
+            method="PUT")
         check(status == 200 and staged["restart_required"],
               "public bootstrap hostname changes are staged for restart")
-        check(node.call("/settings", {"action": "def"})[0] >= 400,
-              "reset cannot silently disable an active proxy")
-        check(open(node.path + "/settings.json", "rb").read() == before, "rejected reset keeps settings")
-        check(node.call("/torrents", {"action": "add", "link": "http://fetch.proxy-test.invalid/a.torrent"})[0] >= 400,
+        before_rejected_reset = open(node.path + "/settings.json", "rb").read()
+        check(node.call("/api/v1/settings", {"settings": {"action": "def"}}, method="PUT")[0] >= 400,
+              "unknown settings action cannot reset or disable an active proxy")
+        check(open(node.path + "/settings.json", "rb").read() == before_rejected_reset,
+              "rejected settings update leaves persisted settings unchanged")
+        check(node.call("/api/v1/torrents", {"link": "http://fetch.proxy-test.invalid/a.torrent"})[0] >= 400,
               "standalone HTTP fetch blocked before DNS")
         magnet = "magnet:?xt=urn:btih:" + "d" * 40 + f"&dht=magnet-dht.proxy-test.invalid:{dht.port}"
-        status, _ = node.call("/torrents", {"action": "add", "link": magnet})
-        check(status == 200 and wait(lambda: "magnet-dht.proxy-test.invalid" in proxy.dns_queries),
+        status, _ = node.call("/api/v1/torrents", {"link": magnet})
+        check(status == 201 and wait(lambda: "magnet-dht.proxy-test.invalid" in proxy.dns_queries),
               "magnet DHT hostname resolved through SOCKS5 remote DNS")
         # UDP tracker hostname must be passed to SOCKS, not getaddrinfo locally.
         tracker = DhtTrap()
@@ -633,29 +648,46 @@ def outage(args, root, mode):
 
 
 def direct_restart(args, root):
-    node = Publisher(args, root, config())
+    dht = DhtTrap()
+    node = Publisher(args, root, config(dht=dht))
     try:
-        check(node.call("/settings", {"action": "set", "sets": {"PublisherProxy": {
-            "Enabled": True, "Host": "127.0.0.1", "Port": 1080}}})[0] >= 400,
-              "enabling a proxy on a direct live session requires restart")
-        check("PublisherProxy" not in json.load(open(node.path + "/settings.json")),
-              "failed direct-to-proxy change not persisted")
+        status, staged = node.call("/api/v1/settings", {
+            "settings": {"PublisherProxy": {
+                "Enabled": True, "Host": "127.0.0.1", "Port": 1080}}
+        }, method="PUT")
+        check(status == 200 and staged.get("restart_required") is True,
+              "enabling SOCKS5 on a direct session is staged and requires restart")
+        persisted = json.load(open(node.path + "/settings.json"))
+        check(persisted.get("PublisherProxy", {}).get("Enabled") is True,
+              "direct-to-proxy settings are persisted for restart")
     finally:
         node.close()
+
     proxy = SocksProxy()
     restarted = None
     try:
-        restarted = Publisher(args, root, config(proxy), path=node.path)
+        restarted = Publisher(args, root, config(proxy, dht), path=node.path)
         check(wait(lambda: any(e[0] == 3 for e in proxy.events)),
-              "stop/edit/restart enables SOCKS5 on the same data directory")
+              "stop/restart activates staged SOCKS5 settings on the same data directory")
+        check(wait(lambda: bool(dht.packets)),
+              "DHT traffic uses the activated SOCKS5 UDP relay")
+
+        status, staged = restarted.call("/api/v1/settings", {
+            "settings": {"PublisherProxy": {"Enabled": False, "Host": "", "Port": 1080}}
+        }, method="PUT")
+        check(status == 200 and staged.get("restart_required") is True,
+              "disabling SOCKS5 is staged and requires restart")
         restarted.close()
-        restarted = Publisher(args, root, config(), path=node.path)
-        check("PublisherProxy" not in restarted.call("/settings", {"action": "get"})[1],
-              "stop/edit/restart can explicitly restore direct mode")
+        restarted = Publisher(args, root, config(dht=dht), path=node.path)
+        status, reply = restarted.call("/api/v1/settings")
+        proxy_state = reply.get("settings", {}).get("PublisherProxy", {})
+        check(status == 200 and proxy_state.get("Enabled") is False,
+              "stop/restart restores direct mode from persisted settings")
     finally:
         if restarted:
             restarted.close()
         proxy.close()
+        dht.close()
 
 
 def force_encrypt_handshake(args, root):
@@ -677,12 +709,12 @@ def force_encrypt_handshake(args, root):
 
     plain_settings = config()
     plain_settings["DisableDHT"] = True
+    plain_settings["P2PDhtBootstrap"] = "127.0.0.1:6881"
     plain_port = plain_settings["PeersListenPort"]
     plain_node = Publisher(args, root, plain_settings)
     try:
-        status, _ = plain_node.call("/torrents", {"action": "add",
-                                                    "link": "magnet:?xt=urn:btih:" + info_hash})
-        check(status == 200, "plaintext control magnet accepted")
+        status, _ = plain_node.call("/api/v1/torrents", {"link": "magnet:?xt=urn:btih:" + info_hash})
+        check(status == 201, "plaintext control magnet accepted")
         plain_reply = inbound_handshake(plain_node, plain_port)
         check(plain_reply.startswith(protocol),
               "unenforced control node accepts a valid incoming plaintext BitTorrent handshake")
@@ -691,14 +723,14 @@ def force_encrypt_handshake(args, root):
 
     settings = config()
     settings["DisableDHT"] = True
+    settings["P2PDhtBootstrap"] = "127.0.0.1:6881"
     settings["ForceEncrypt"] = True
     peer_port = settings["PeersListenPort"]
     node = Publisher(args, root, settings)
     peer = PeerTrap()
     try:
-        status, _ = node.call("/torrents", {"action": "add",
-                                             "link": "magnet:?xt=urn:btih:" + info_hash})
-        check(status == 200, "ForceEncrypt magnet accepted")
+        status, _ = node.call("/api/v1/torrents", {"link": "magnet:?xt=urn:btih:" + info_hash})
+        check(status == 201, "ForceEncrypt magnet accepted")
         encrypted_reply = inbound_handshake(node, peer_port)
         check(not encrypted_reply.startswith(protocol),
               "ForceEncrypt refuses an incoming plaintext BitTorrent handshake")
