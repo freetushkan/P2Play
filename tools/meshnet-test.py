@@ -105,16 +105,16 @@ def search_snapshot(node, pubkey, pubkey2, label):
          {"q": "СЕРИАЛ web-dl"}, ["f" * 40]),
         ("ё/е normalization in tags", {"q": "елки"}, ["f" * 40]),
         ("all query terms are required", {"q": "сериал 4K"}, []),
-        ("case-insensitive tag filter", {"tag": "MOVIE"}, ["d" * 40, "g" * 40, "h" * 40]),
+        ("case-insensitive tag filter", {"tag": "MOVIE"}, ["d" * 40, "a" * 40, "b" * 40]),
         ("ordinary tag remains searchable", {"tag": "tt12"}, ["e" * 40]),
-        ("secondary-list tag remains searchable", {"tag": "secondary"}, ["h" * 40]),
+        ("secondary-list tag remains searchable", {"tag": "secondary"}, ["b" * 40]),
         ("removed typed ID is absent", {"tag": "id:imdb:tt12"}, []),
         ("primary-list scope", {"q": "second", "lists": pubkey}, ["e" * 40]),
-        ("secondary-list scope", {"q": "second", "lists": pubkey2}, ["h" * 40]),
+        ("secondary-list scope", {"q": "second", "lists": pubkey2}, ["b" * 40]),
         ("both-list scope", {"q": "second", "lists": pubkey + "," + pubkey2},
-         ["e" * 40, "h" * 40]),
+         ["e" * 40, "b" * 40]),
         ("both lists plus unknown list", {"q": "second", "lists": pubkey + "," + pubkey2 + "," + "f" * 64},
-         ["e" * 40, "h" * 40]),
+         ["e" * 40, "b" * 40]),
         ("unknown-list scope does not broaden search",
          {"q": "second", "lists": "f" * 64}, []),
     )
@@ -206,10 +206,16 @@ def main():
             json.dumps({"ih": "e" * 40, "title": "Second Film", "tags": ["tt12"]}),
             json.dumps({"ih": "f" * 40, "title": "Сериал Тест S01 1080p",
                         "tags": ["tv", "WEB-DL", "Ёлки"]}, ensure_ascii=False),
-            json.dumps({"ih": "g" * 40, "title": "Some Movie (2024)", "tags": ["MOVIE"]}),
+            json.dumps({"ih": "a" * 40, "title": "Some Movie (2024)", "tags": ["MOVIE"]}),
         )) + "\n"
-        call("a", f"/api/v1/publish/{pk}/records", raw=update_batch.encode())
-        check(call("a", f"/api/v1/publish/{pk}/release", {})[1]["seq"] == 2, "A: version 2")
+        pending_status, pending_result = call(
+            "a", f"/api/v1/publish/{pk}/records", raw=update_batch.encode()
+        )
+        check(pending_status == 200 and pending_result.get("count") == 4,
+              f"A: all four version-2 records accepted ({pending_status}: {pending_result})")
+        release_status, release_result = call("a", f"/api/v1/publish/{pk}/release", {})
+        check(release_status == 200 and release_result.get("seq") == 2,
+              f"A: version 2 released ({release_status}: {release_result})")
         time.sleep(2)
         call("b", f"/api/v1/lists/{pk}", {})
         got = wait("B takes version 2", lambda: [l for l in call("b", "/api/v1/lists")[1]["lists"] if l["seq"] == 2 and l["net"].get("records_ready")])
@@ -243,10 +249,14 @@ def main():
         check(pk2_status == 201 and len(pk2) == 64, "A: second signed list created")
         second_list_records = "\n".join((
             json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
-            json.dumps({"ih": "h" * 40, "title": "Second List Film",
+            json.dumps({"ih": "b" * 40, "title": "Second List Film",
                         "tags": ["MOVIE", "secondary"]}),
         )) + "\n"
-        call("a", f"/api/v1/publish/{pk2}/records", raw=second_list_records.encode())
+        pk2_pending_status, pk2_pending_result = call(
+            "a", f"/api/v1/publish/{pk2}/records", raw=second_list_records.encode()
+        )
+        check(pk2_pending_status == 200 and pk2_pending_result.get("count") == 2,
+              f"A: both second-list records accepted ({pk2_pending_status}: {pk2_pending_result})")
         pk2_status, pk2_release = call("a", f"/api/v1/publish/{pk2}/release", {})
         check(pk2_status == 200 and pk2_release.get("seq") == 1
               and pk2_release.get("net", {}).get("seeding"),
@@ -427,7 +437,7 @@ def main():
               f"({b2_upload_after - b2_uploaded_before if b2_upload_after is not None else 0} new bytes)")
 
         d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
-        check(sorted(item["hash"] for item in d_second) == ["e" * 40, "h" * 40],
+        check(sorted(item["hash"] for item in d_second) == ["e" * 40, "b" * 40],
               "D: transferred records from both lists are searchable")
         d_revised = call("d", "/api/v1/catalog/search?q=revised")[1]["results"]
         check([item["hash"] for item in d_revised] == ["d" * 40],
