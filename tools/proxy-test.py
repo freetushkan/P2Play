@@ -657,7 +657,9 @@ def outage(args, root, mode):
 
 def direct_restart(args, root):
     dht = DhtTrap()
-    proxy = SocksProxy()
+    # This scenario tests staged enable/disable, not SOCKS authentication;
+    # authentication is covered independently by healthy(auth=True).
+    proxy = SocksProxy(auth=False)
     node = None
     restarted = None
     data_path = None
