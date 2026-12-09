@@ -362,8 +362,11 @@ def native_library():
           "native history endpoint returns the current user's viewing activity")
     check(api_v1("GET", "/api/v1/progress")[0] == 404,
           "the old Continue Watching collection route is removed")
-    check(api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress")[0] == 200,
-          "per-file playback progress keeps its progress route")
+    status, file_listing = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files")
+    file_progress = file_listing.get("file_progress", [])
+    check(status == 200 and any(row.get("index") == file_index and row.get("position") == 5.0
+                                for row in file_progress),
+          "per-file playback progress remains readable in torrent file details")
     status, cache = api_v1("GET", "/api/v1/torrents/" + file_hash + "/cache")
     check(status == 200 and cache["hash"] == file_hash and "global_cache" in cache,
           "native cache diagnostics expose per-torrent and global cache information")
