@@ -225,7 +225,7 @@ namespace p2p {
         void routeMesh(const HttpRequest &req, HttpResponse &res, const User &user, const std::vector<std::string> &parts);
         void apiUsers(const HttpRequest &req, HttpResponse &res, const User &user, const std::vector<std::string> &parts);
         nlohmann::json torrentStatus(const TorrentPtr &t, const std::string &user);
-        nlohmann::json libraryProgress(const std::string &user, int64_t since);
+        nlohmann::json libraryHistory(const std::string &user, int64_t since);
         // a position: viewed set past the threshold
         void setPosition(const std::string &user, const std::string &hash, int fileIndex, double position,
                          double duration, bool keepViewed);

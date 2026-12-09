@@ -611,7 +611,7 @@ def main():
             "title": "Silo live playback fixture",
             "size": len(media_bytes),
             "files": 1,
-            "tags": ["movie", "integration"],
+            "tags": ["category:movie", "category:integration"],
             "trackers": [tracker.url],
         }
         status, result, _ = publisher.call(

@@ -115,8 +115,8 @@ namespace p2p::MeshCategoryTag {
             tag.compare(0, prefixSize, prefix) != 0) return false;
         const size_t labelSize = tag.size() - prefixSize;
         const char first = tag[prefixSize], last = tag.back();
-        if (first == ' ' || last == ' ' || first == '\\t' || last == '\\t' ||
-            first == '\\r' || last == '\\r' || first == '\\n' || last == '\\n') return false;
+        if (first == ' ' || last == ' ' || first == '\t' || last == '\t' ||
+            first == '\r' || last == '\r' || first == '\n' || last == '\n') return false;
         for (size_t i = prefixSize; i < tag.size(); ++i) {
             const unsigned char ch = static_cast<unsigned char>(tag[i]);
             if (ch < 0x20 || ch == 0x7f) return false;
