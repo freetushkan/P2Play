@@ -154,7 +154,7 @@ def build_records(description_ref, poster_ref):
             "size": 1_400_000_000 + i,
             "files": 1,
             "date": 1_760_000_000 - i,
-            "tags": ["benchmark", "feature"],
+            "tags": ["category:benchmark", "category:feature"],
         }
         if i == 0:
             record["description_ref"] = description_ref
@@ -168,7 +168,7 @@ def build_records(description_ref, poster_ref):
             "size": 850_000_000 + i,
             "files": 12,
             "date": 1_750_000_000 - i,
-            "tags": ["benchmark", "series"],
+            "tags": ["category:benchmark", "category:series"],
         }
         lines.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
     return ("\n".join(lines) + "\n").encode("utf-8")
