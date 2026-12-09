@@ -256,7 +256,7 @@ def native_library():
     explicit_hash = "9" * 40
     status, explicit_mark = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + explicit_hash, "title": "Explicit mark",
-        "marks": "Personal", "tags": ["Documentary"]
+        "marks": "Personal", "tags": ["category:Documentary"]
     })
     check(status == 201 and explicit_mark["torrent"]["marks"] == "Personal" and
           explicit_mark["torrent"]["tags"] == ["category:Documentary"],
