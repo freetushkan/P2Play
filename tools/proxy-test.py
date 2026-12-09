@@ -679,11 +679,18 @@ def direct_restart(args, root):
 
         node.close()
         node = None
+        # The direct session may already have populated the DHT fixture. Clear
+        # its packets after shutdown so only a new SOCKS-routed query can pass.
+        time.sleep(0.25)
+        dht.packets.clear()
         restarted = Publisher(args, root, config(proxy, dht), path=data_path)
         check(wait(lambda: any(e[0] == 3 for e in proxy.events)),
               "stop/restart activates staged SOCKS5 settings on the same data directory")
+        check(wait(lambda: any(packet[1] == dht.port and b"1:q" in packet[2]
+                               for packet in proxy.udp_packets)),
+              "DHT query is carried inside the SOCKS5 UDP ASSOCIATE relay")
         check(wait(lambda: bool(dht.packets)),
-              "DHT traffic uses the activated SOCKS5 UDP relay")
+              "DHT fixture receives the query routed through the SOCKS5 UDP relay")
 
         status, staged = restarted.call("/api/v1/settings", {
             "settings": {"PublisherProxy": {"Enabled": False, "Host": "", "Port": 1080}}
