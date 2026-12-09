@@ -98,7 +98,24 @@ def wait(what, cond, seconds=90):
 
 
 def search_snapshot(node, pubkey, pubkey2, label):
-    """Return exact catalog result sets for a shared query matrix."""
+    """Return exact catalog result sets and signed-shard state for a query matrix."""
+    shard_snapshot = {}
+    for list_key in (pubkey, pubkey2):
+        status, payload = call(node, f"/api/v1/lists/{list_key}/files")
+        files = payload.get("files", []) if isinstance(payload, dict) else []
+        record_files = [item for item in files if item.get("kind") == "records"]
+        check(status == 200 and bool(record_files),
+              f"{label}: list {list_key[:8]} exposes signed record shards")
+        missing = [item.get("path") for item in record_files
+                   if not item.get("selected") or not item.get("present")]
+        check(not missing,
+              f"{label}: list {list_key[:8]} has every record shard selected and present "
+              f"(missing={missing})")
+        shard_snapshot[list_key] = sorted(
+            (item.get("path"), item.get("sha256"), item.get("bytes"),
+             item.get("records"), item.get("shard"))
+            for item in record_files
+        )
     cases = (
         ("Latin case folding", {"q": "REVISED"}, ["d" * 40]),
         ("Cyrillic case folding and title/tag matching",
@@ -134,6 +151,7 @@ def search_snapshot(node, pubkey, pubkey2, label):
         check(actual == sorted(expected),
               f"{label}: {case} expected {sorted(expected)}, got {actual}")
         snapshot[case] = actual
+    snapshot["__record_shards__"] = shard_snapshot
     return snapshot
 
 
