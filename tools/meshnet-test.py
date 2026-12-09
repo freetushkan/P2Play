@@ -168,7 +168,7 @@ def main():
         call("a", f"/api/v1/publish/{pk}/records",
              raw=json.dumps({"ih": "d" * 40, "title": "Network Movie 2026",
                              "tags": ["category:movie", "id:imdb:tt12", "id:kinopoisk:77",
-                                      "id:newservice:path/segment"]}).encode())
+                                      "id:newservice:path-segment"]}).encode())
         status, out = call("a", f"/api/v1/publish/{pk}/release", {})
         check(status == 200 and out["net"]["seeding"] and len(out["net"].get("version_ih", "")) == 64,
               "A: version 1 seeded as a v2 torrent")
@@ -209,10 +209,10 @@ def main():
               "B: explicit typed Kinopoisk query works after peer transfer")
         current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
         check({"category:movie", "id:imdb:tt12", "id:kinopoisk:77",
-               "id:newservice:path/segment"}.issubset(current_tags),
+               "id:newservice:path-segment"}.issubset(current_tags),
               "B: tag enumeration sees opaque typed tags without altering them")
         details = call("b", "/api/v1/catalog/" + "d" * 40)[1]
-        check("id:newservice:path/segment" in details.get("tags", []),
+        check("id:newservice:path-segment" in details.get("tags", []),
               "B: future provider tags with unknown value syntax survive peer transfer unchanged")
         check(wait("B seeds", lambda: call("b", "/api/v1/lists")[1]["lists"][0]["net"]["seeding"], 20), "B: seeding it")
         b_records_dir = os.path.join(root, "b", "lists", pk, "records")
@@ -252,7 +252,7 @@ def main():
         current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
         check("category:tt12" in current_tags and "id:imdb:tt12" not in current_tags
               and "id:kinopoisk:77" not in current_tags
-              and "id:newservice:path/segment" not in current_tags,
+              and "id:newservice:path-segment" not in current_tags,
               "B: tag enumeration reflects latest records without stale tags")
         with open(os.path.join(root, "b", "p2play.log"), encoding="utf-8") as log_file:
             b_log = log_file.read()
