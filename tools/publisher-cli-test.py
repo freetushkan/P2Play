@@ -126,6 +126,14 @@ def main():
                   "dry-run normalizes rows and skips identical duplicate infohashes")
             check(not server.seen, "dry-run performs no HTTP requests")
 
+            invalid_tags = root / "untyped-tags.ndjson"
+            invalid_tags.write_text(json.dumps({
+                "ih": "c" * 40, "title": "Legacy category", "tags": ["Movie"]
+            }) + "\\n", encoding="utf-8")
+            rejected_tags = run_cli(["publish", "--import", str(invalid_tags), "--dry-run"])
+            check(rejected_tags.returncode == 2 and "category:<label>" in rejected_tags.stderr,
+                  "publisher rejects untyped legacy category tags")
+
             example_profile = Path(__file__).resolve().parent / "publisher-profile.example.json"
             profiled = run_cli(["publish", "--import", str(ndjson), "--profile",
                                 str(example_profile), "--dry-run"])
