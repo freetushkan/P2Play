@@ -167,7 +167,7 @@ def main():
         pk = call("a", "/api/v1/publish", {"name": "Net list"})[1]["pubkey"]
         call("a", f"/api/v1/publish/{pk}/records",
              raw=json.dumps({"ih": "d" * 40, "title": "Network Movie 2026",
-                             "tags": ["movie", "id:imdb:tt12", "id:kinopoisk:77",
+                             "tags": ["category:movie", "id:imdb:tt12", "id:kinopoisk:77",
                                       "id:newservice:path/segment"]}).encode())
         status, out = call("a", f"/api/v1/publish/{pk}/release", {})
         check(status == 200 and out["net"]["seeding"] and len(out["net"].get("version_ih", "")) == 64,
@@ -208,7 +208,7 @@ def main():
         check([r["hash"] for r in canonical_kp] == ["d" * 40],
               "B: explicit typed Kinopoisk query works after peer transfer")
         current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
-        check({"movie", "id:imdb:tt12", "id:kinopoisk:77",
+        check({"category:movie", "id:imdb:tt12", "id:kinopoisk:77",
                "id:newservice:path/segment"}.issubset(current_tags),
               "B: tag enumeration sees opaque typed tags without altering them")
         details = call("b", "/api/v1/catalog/" + "d" * 40)[1]
@@ -220,11 +220,11 @@ def main():
         check(len(old_segments) == 1, "B: keeps the first immutable record segment locally")
 
         update_batch = "\n".join((
-            json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
-            json.dumps({"ih": "e" * 40, "title": "Second Film", "tags": ["tt12"]}),
+            json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["category:movie"]}),
+            json.dumps({"ih": "e" * 40, "title": "Second Film", "tags": ["category:tt12"]}),
             json.dumps({"ih": "f" * 40, "title": "Сериал Тест S01 1080p",
-                        "tags": ["tv", "WEB-DL", "Ёлки"]}, ensure_ascii=False),
-            json.dumps({"ih": "a" * 40, "title": "Some Movie (2024)", "tags": ["MOVIE"]}),
+                        "tags": ["category:tv", "category:WEB-DL", "category:Ёлки"]}, ensure_ascii=False),
+            json.dumps({"ih": "a" * 40, "title": "Some Movie (2024)", "tags": ["category:MOVIE"]}),
         )) + "\n"
         pending_status, pending_result = call(
             "a", f"/api/v1/publish/{pk}/records", raw=update_batch.encode()
@@ -250,7 +250,7 @@ def main():
         check(explicit_after_category == [],
               "B: explicit IMDb ID query does not match the record after its ID was removed")
         current_tags = set(call("b", "/api/v1/catalog/tags")[1]["tags"])
-        check("tt12" in current_tags and "id:imdb:tt12" not in current_tags
+        check("category:tt12" in current_tags and "id:imdb:tt12" not in current_tags
               and "id:kinopoisk:77" not in current_tags
               and "id:newservice:path/segment" not in current_tags,
               "B: tag enumeration reflects latest records without stale tags")
@@ -266,9 +266,9 @@ def main():
         pk2 = pk2_out.get("pubkey", "") if isinstance(pk2_out, dict) else ""
         check(pk2_status == 201 and len(pk2) == 64, "A: second signed list created")
         second_list_records = "\n".join((
-            json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
+            json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["category:movie"]}),
             json.dumps({"ih": "b" * 40, "title": "Second List Film",
-                        "tags": ["MOVIE", "secondary"]}),
+                        "tags": ["category:MOVIE", "category:secondary"]}),
         )) + "\n"
         pk2_pending_status, pk2_pending_result = call(
             "a", f"/api/v1/publish/{pk2}/records", raw=second_list_records.encode()
@@ -467,7 +467,7 @@ def main():
         check(d_old == [],
               "D: old version contents are not mistaken for the current catalog")
         d_tags = set(call("d", "/api/v1/catalog/tags")[1]["tags"])
-        check({"movie", "tt12"}.issubset(d_tags)
+        check({"category:movie", "category:tt12"}.issubset(d_tags)
               and "id:imdb:tt12" not in d_tags,
               "D: tags and replacements survive the second holder-to-late-client transfer")
 
