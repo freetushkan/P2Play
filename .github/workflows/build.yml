@@ -113,6 +113,11 @@ jobs:
           node --check plugins/mediamesh/app.js
           node tools/mediamesh-identifier-tags-test.js
 
+      - name: MediaMesh small local-network subscription test
+        run: |
+          exec > >(tee -a job.log) 2>&1
+          python3 -I tools/mesh-late-join-test.py build/src/app/p2playd
+
       # This builds the pinned Silo host and runs the real plugin + torrent engine
       # against a local P2Play catalog, tracker and seeder.
       - name: Live Silo MediaMesh playback
