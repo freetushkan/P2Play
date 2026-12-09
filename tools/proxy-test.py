@@ -623,6 +623,13 @@ def outage(args, root, mode):
     node = None
     try:
         settings = config(proxy, dht)
+        if mode in ("dead", "reject-auth"):
+            # These cases exercise a running session when SOCKS is unavailable
+            # or rejects credentials. Keep bootstrap numeric so startup does
+            # not fail earlier during the separate remote-DNS-through-SOCKS
+            # check (covered by healthy()); DHT packets must still never fall
+            # back to a direct socket.
+            settings["P2PDhtBootstrap"] = f"{local_ip()}:{dht.port}"
         if mode == "dead":
             proxy.close()
         node = Publisher(args, root, settings)
