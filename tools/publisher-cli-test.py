@@ -161,7 +161,7 @@ def main():
             check(item["ih"] == "a" * 40 and item["title"] == "Тестовый фильм",
                   "name and uppercase infohash normalize to the MediaMesh record schema")
             check(item["date"] == 1704164645, "ISO-8601 date converts to Unix seconds")
-            check(item["tags"] == ["film", "video"], "category mapping produces tags")
+            check(item["tags"] == ["category:film", "category:video"], "category mapping produces tags")
             check(item["description_ref"]["type"] == "text/plain; charset=utf-8",
                   "description content uploads and is replaced by a signed media reference")
             check(item["poster_ref"]["type"] == "image/png",
