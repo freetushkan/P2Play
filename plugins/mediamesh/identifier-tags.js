@@ -10,21 +10,9 @@
         tvmaze: "TVmaze", mal: "MyAnimeList", anilist: "AniList" };
     function parse(tag) {
         if (typeof tag !== "string") return null;
-        var text = tag.trim(), provider = "", value = "";
-        var match = /^id:([a-z][a-z0-9_-]{0,23}):([A-Za-z0-9._~+-]{1,96})$/.exec(text);
-        if (match) {
-            provider = aliases[match[1]] || match[1]; value = match[2];
-        } else {
-            match = /^imdb:((?:tt)?[0-9]{1,94})$/i.exec(text);
-            if (match) {
-                provider = "imdb";
-                value = "tt" + match[1].replace(/^tt/i, "");
-            } else {
-                match = /^(?:kp|kinopoisk):([0-9]{1,12})$/i.exec(text);
-                if (!match || Number(match[1]) <= 0) return null;
-                provider = "kinopoisk"; value = String(Number(match[1]));
-            }
-        }
+        var match = /^id:([a-z][a-z0-9_-]{0,23}):([A-Za-z0-9._~+-]{1,96})$/.exec(tag);
+        if (!match) return null;
+        var provider = aliases[match[1]] || match[1], value = match[2];
         if (provider === "imdb") {
             match = /^(?:tt)?([0-9]{1,94})$/i.exec(value);
             if (!match) return null;
@@ -34,6 +22,12 @@
             value = String(Number(value));
         } else if (!/^[A-Za-z0-9._~+-]{1,96}$/.test(value)) return null;
         return { provider: provider, value: value, label: labels[provider] || provider.toUpperCase() };
+    }
+    function parseCategory(tag) {
+        if (typeof tag !== "string" || tag.indexOf("category:") !== 0) return null;
+        var value = tag.slice(9);
+        if (!value || value.trim() !== value || value.length > 119 || /[\\x00-\\x1f\\x7f]/.test(value)) return null;
+        return value;
     }
     function split(inputTags) {
         var tags = [], identifiers = [], seenTags = Object.create(null),
@@ -45,11 +39,14 @@
                 var key = identifier.provider + ":" + identifier.value;
                 if (!seenIdentifiers[key]) { seenIdentifiers[key] = true; identifiers.push(identifier); }
             } else {
-                var tagKey = tag.trim().toLocaleLowerCase();
-                if (!seenTags[tagKey]) { seenTags[tagKey] = true; tags.push(tag.trim()); }
+                var category = parseCategory(tag);
+                if (category !== null) {
+                    var tagKey = category.toLocaleLowerCase();
+                    if (!seenTags[tagKey]) { seenTags[tagKey] = true; tags.push(category); }
+                }
             }
         });
         return { tags: tags, identifiers: identifiers };
     }
-    return { parse: parse, split: split };
+    return { parse: parse, parseCategory: parseCategory, split: split };
 }));
