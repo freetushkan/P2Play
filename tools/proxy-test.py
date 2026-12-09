@@ -485,7 +485,7 @@ class Publisher:
 def config(proxy=None, dht=None):
     out = {"DisableUPNP": True, "PeersListenPort": free_port(),
            "P2PDhtBootstrap": "", "AllowPrivateDhtNodes": True,
-           "EnableLPD": False, "DisableDHT": dht is None}
+           "EnableLPD": False}
     if proxy is not None:
         out["PublisherProxy"] = {"Enabled": True, "Host": "127.0.0.1", "Port": proxy.port}
         if proxy.auth:
@@ -676,6 +676,7 @@ def force_encrypt_handshake(args, root):
                 return b""
 
     plain_settings = config()
+    plain_settings["DisableDHT"] = True
     plain_port = plain_settings["PeersListenPort"]
     plain_node = Publisher(args, root, plain_settings)
     try:
@@ -689,6 +690,7 @@ def force_encrypt_handshake(args, root):
         plain_node.close()
 
     settings = config()
+    settings["DisableDHT"] = True
     settings["ForceEncrypt"] = True
     peer_port = settings["PeersListenPort"]
     node = Publisher(args, root, settings)
