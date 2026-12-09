@@ -398,13 +398,15 @@ def main():
         )
         check(bool(d2_latest) and not d2_latest.get("own"),
               "D: receives the second signed list as a non-owner")
+        def current_b2_upload():
+            status, snapshot = call("b", f"/api/v1/lists/{pk2}/status")
+            net = snapshot.get("net", {}) if isinstance(snapshot, dict) else {}
+            value = net.get("uploaded_payload_bytes")
+            return value if status == 200 and isinstance(value, int) and value > b2_uploaded_before else None
+
         b2_upload_after = wait(
             "B uploads second-list version payload while D subscribes after A is offline",
-            lambda: (
-                (value := call("b", f"/api/v1/lists/{pk2}/status")[1]
-                 .get("net", {}).get("uploaded_payload_bytes"))
-                if isinstance(value, int) and value > b2_uploaded_before else None
-            ),
+            current_b2_upload,
             20,
         )
         check(b2_upload_after is not None,
@@ -412,8 +414,8 @@ def main():
               f"({b2_upload_after - b2_uploaded_before if b2_upload_after is not None else 0} new bytes)")
 
         d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
-        check([item["hash"] for item in d_second] == ["e" * 40],
-              "D: transferred catalog contents are searchable")
+        check(sorted(item["hash"] for item in d_second) == ["e" * 40, "h" * 40],
+              "D: transferred records from both lists are searchable")
         d_revised = call("d", "/api/v1/catalog/search?q=revised")[1]["results"]
         check([item["hash"] for item in d_revised] == ["d" * 40],
               "D: receives the complete latest record segment, not only the discovery pointer")
