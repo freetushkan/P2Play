@@ -90,7 +90,7 @@ def call(path, body=None):
 
 
 
-def api_v1(method, path, body=None, token=OWNER_TOKEN, content_type=None):
+def api_v1(method, path, body=None, token=OWNER_TOKEN, content_type=None, timeout=30):
     if isinstance(body, dict):
         payload = json.dumps(body, ensure_ascii=False).encode()
         content_type = content_type or "application/json"
@@ -102,7 +102,7 @@ def api_v1(method, path, body=None, token=OWNER_TOKEN, content_type=None):
     if content_type:
         req.add_header("Content-Type", content_type)
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             raw = response.read()
             return response.status, json.loads(raw) if raw else None
     except urllib.error.HTTPError as error:
@@ -560,7 +560,7 @@ def native_library():
     page_payload = ("\n".join(page_cards) + "\n").encode()
     status, page_import = api_v1(
         "POST", "/api/v1/library/import", page_payload, token=user_token,
-        content_type="text/plain; charset=utf-8")
+        content_type="text/plain; charset=utf-8", timeout=120)
     check(status == 200 and page_import["added"] == 1006 and
           page_import["rejected"] == 0 and page_import["skipped"] == 0,
           "native library imports a 1006-row pagination fixture into an isolated user "
