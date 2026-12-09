@@ -71,37 +71,16 @@ namespace p2p::MeshIdentifierTag {
         return true;
     }
 
-    inline bool parseIdentifierTagOrLegacy(const std::string &tag, Identifier *out = nullptr) {
-        if (parseIdentifierTag(tag, out)) return true;
-        std::string folded = tag;
-        std::transform(folded.begin(), folded.end(), folded.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        std::string provider, value;
-        if (folded.rfind("imdb:", 0) == 0) {
-            provider = "imdb";
-            value = tag.substr(5);
-        } else if (folded.rfind("kp:", 0) == 0) {
-            provider = "kinopoisk";
-            value = tag.substr(3);
-        } else if (folded.rfind("kinopoisk:", 0) == 0) {
-            provider = "kinopoisk";
-            value = tag.substr(10);
-        } else {
-            return false;
-        }
-        return parseIdentifierTag("id:" + provider + ":" + value, out);
-    }
-
-    // Tag searches accept the canonical typed tag, supported legacy forms, or the
-    // provider's bare ID as shown in the UI (IMDb tt... / numeric Kinopoisk).
+    // Search accepts canonical typed IDs or their provider-native bare value
+    // (IMDb tt... / numeric Kinopoisk); legacy stored tag syntax is not accepted.
     inline bool matchesTagQuery(const std::string &tag, const std::string &query) {
         if (tag == query) return true;
         Identifier stored, requested;
-        if (!parseIdentifierTagOrLegacy(tag, &stored)) return false;
+        if (!parseIdentifierTag(tag, &stored)) return false;
         std::string foldedQuery = query;
         std::transform(foldedQuery.begin(), foldedQuery.end(), foldedQuery.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        if (parseIdentifierTagOrLegacy(foldedQuery, &requested))
+        if (parseIdentifierTag(foldedQuery, &requested))
             return stored.provider == requested.provider && stored.value == requested.value;
 
         if (foldedQuery.rfind("tt", 0) == 0) {
@@ -118,11 +97,38 @@ namespace p2p::MeshIdentifierTag {
     }
 
     inline bool isIdentifierTag(const std::string &tag) noexcept {
-        if (parseIdentifierTagOrLegacy(tag)) return true;
+        if (parseIdentifierTag(tag)) return true;
         // Reserve malformed id: values so they cannot leak into category search.
         return tag.rfind("id:", 0) == 0;
     }
 
 } // namespace p2p::MeshIdentifierTag
+
+namespace p2p::MeshCategoryTag {
+
+    // Canonical category tag: category:<non-empty label>. Labels are UTF-8 bytes
+    // and may contain spaces/punctuation, but no control characters or edge spaces.
+    inline bool parseCategoryTag(const std::string &tag, std::string *out = nullptr) noexcept {
+        constexpr char prefix[] = "category:";
+        constexpr size_t prefixSize = sizeof(prefix) - 1;
+        if (tag.size() <= prefixSize || tag.size() > 128 ||
+            tag.compare(0, prefixSize, prefix) != 0) return false;
+        const std::string label = tag.substr(prefixSize);
+        if (label.empty() || label.front() == ' ' || label.back() == ' ' ||
+            label.front() == '\\t' || label.back() == '\\t' ||
+            label.front() == '\\r' || label.back() == '\\r' ||
+            label.front() == '\\n' || label.back() == '\\n') return false;
+        for (unsigned char ch : label) {
+            if (ch < 0x20 || ch == 0x7f) return false;
+        }
+        if (out) *out = label;
+        return true;
+    }
+
+    inline bool isCategoryTag(const std::string &tag) noexcept {
+        return parseCategoryTag(tag);
+    }
+
+} // namespace p2p::MeshCategoryTag
 
 #endif // P2P_MESH_IDENTIFIER_TAG_HPP
