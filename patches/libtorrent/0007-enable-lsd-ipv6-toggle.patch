@@ -1,0 +1,42 @@
+diff --git a/include/libtorrent/settings_pack.hpp b/include/libtorrent/settings_pack.hpp
+--- a/include/libtorrent/settings_pack.hpp
++++ b/include/libtorrent/settings_pack.hpp
+@@ -866,8 +866,11 @@
+ 			// broadcast the info-hashes of all the non-private torrents on the
+ 			// local network to look for peers on the same swarm within multicast
+ 			// reach.
+ 			enable_lsd,
++			// Enables Local Service Discovery on IPv6 listen sockets. IPv4 LSD
++			// remains controlled by enable_lsd.
++			enable_lsd_ipv6,
+ 
+ 			// starts the dht node and makes the trackerless service available to
+ 			// torrents.
+ 			enable_dht,
+diff --git a/src/settings_pack.cpp b/src/settings_pack.cpp
+--- a/src/settings_pack.cpp
++++ b/src/settings_pack.cpp
+@@ -217,5 +217,6 @@
+ 		SET(enable_upnp, true, &session_impl::update_upnp),
+ 		SET(enable_natpmp, true, &session_impl::update_natpmp),
+ 		SET(enable_lsd, true, &session_impl::update_lsd),
++		SET(enable_lsd_ipv6, false, &session_impl::update_lsd),
+ 		SET(enable_dht, true, &session_impl::update_dht),
+ 		SET(prefer_rc4, false, nullptr),
+diff --git a/src/session_impl.cpp b/src/session_impl.cpp
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -6847,6 +6847,13 @@
+ 			// we're not looking for local peers when we're using a proxy. We
+ 			// want all traffic to go through the proxy
+ 			if (s->flags & listen_socket_t::proxy) continue;
++			if (s->local_endpoint.address().is_v6()
++				&& !m_settings.get_bool(settings_pack::enable_lsd_ipv6))
++			{
++				if (s->lsd) s->lsd->close();
++				s->lsd.reset();
++				continue;
++			}
+ 			if (s->lsd) continue;
+ 			s->lsd = std::make_shared<lsd>(m_io_context, *this, s->local_endpoint.address()
+ 				, s->netmask);

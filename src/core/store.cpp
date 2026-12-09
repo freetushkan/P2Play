@@ -93,9 +93,9 @@ namespace p2p {
                 p.username.empty() != p.password.empty()) {
                 throw std::invalid_argument("PublisherProxy requires paired credentials of 1..255 bytes, or neither");
             }
-            if (p.enabled && settings.contains("P2PDhtBootstrap")) {
+            if (settings.contains("P2PDhtBootstrap")) {
                 if (!settings["P2PDhtBootstrap"].is_string()) {
-                    throw std::invalid_argument("proxied P2PDhtBootstrap must be a string of numeric IP:port nodes");
+                    throw std::invalid_argument("P2PDhtBootstrap must be a comma-separated host:port list");
                 }
                 const std::string nodes = settings["P2PDhtBootstrap"].get<std::string>();
                 size_t pos = 0;
@@ -108,18 +108,30 @@ namespace p2p {
                         host = host.substr(1, host.size() - 2);
                     }
                     const std::string port = colon == std::string::npos ? "" : node.substr(colon + 1);
-                    if (!numericAddress(host) || port.empty() || port.size() > 5 ||
+                    const bool numeric = numericAddress(host);
+                    const bool hostname = !host.empty() && host.size() <= 253 &&
+                        std::all_of(host.begin(), host.end(), [](unsigned char ch) {
+                            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                   (ch >= '0' && ch <= '9') || ch == '.' || ch == '-';
+                        }) && host.front() != '.' && host.back() != '.' &&
+                        host.find("..") == std::string::npos;
+                    if ((!numeric && !hostname) || port.empty() || port.size() > 5 ||
                         !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; }) ||
-                        std::atoi(port.c_str()) < 1 || std::atoi(port.c_str()) > 65535 || end == nodes.size() - 1) {
-                        throw std::invalid_argument("proxied P2PDhtBootstrap requires numeric IP:port nodes (no local DNS)");
+                        std::atoi(port.c_str()) < 1 || std::atoi(port.c_str()) > 65535 ||
+                        (end != std::string::npos && end == nodes.size() - 1)) {
+                        throw std::invalid_argument("P2PDhtBootstrap contains an invalid host:port node");
                     }
                     pos = end == std::string::npos ? nodes.size() : end + 1;
+                }
+                if (!nodes.empty() && nodes.back() == ',') {
+                    throw std::invalid_argument("P2PDhtBootstrap must not end with a comma");
                 }
             }
             return p;
         }
 
         bool sameProxy(const PublisherProxy &a, const PublisherProxy &b) {
+            if (!a.enabled && !b.enabled) return true;
             return std::tie(a.enabled, a.host, a.port, a.username, a.password) ==
                    std::tie(b.enabled, b.host, b.port, b.username, b.password);
         }
@@ -344,11 +356,14 @@ namespace p2p {
     json Store::publicSettings() const {
         std::lock_guard<std::mutex> lock(m_mutex);
         json s = m_settings;
-        if (s.contains("PublisherProxy")) {
+        if (s.contains("PublisherProxy") && s["PublisherProxy"].is_object()) {
             auto &p = s["PublisherProxy"];
+            const bool credentialsSet =
+                (p.contains("Username") && p["Username"].is_string() && !p["Username"].get<std::string>().empty()) ||
+                (p.contains("Password") && p["Password"].is_string() && !p["Password"].get<std::string>().empty());
             p.erase("Username");
             p.erase("Password");
-            p["CredentialsSet"] = !m_publisherProxy.username.empty();
+            p["CredentialsSet"] = credentialsSet;
         }
         return s;
     }
@@ -358,21 +373,28 @@ namespace p2p {
         return m_publisherProxy;
     }
 
+    bool Store::publisherProxyNeedsRestart() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return !sameProxy(parseProxy(m_settings), m_publisherProxy);
+    }
+
     void Store::setSettings(const json &settings) {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!settings.is_object()) throw std::invalid_argument("settings must be an object");
         json next = settings;
         if (next.contains("PublisherProxy") && next["PublisherProxy"].is_object()) {
             auto &p = next["PublisherProxy"];
-            // API reads redact credentials. An unrelated update must not erase them.
-            if (!p.contains("Username")) p["Username"] = m_publisherProxy.username;
-            if (!p.contains("Password")) p["Password"] = m_publisherProxy.password;
+            // API reads redact credentials. An omitted field means "keep the
+            // pending value", not "replace it with the currently running secret".
+            const json current = m_settings.value("PublisherProxy", json::object());
+            if (!p.contains("Username")) p["Username"] = current.value("Username", std::string());
+            if (!p.contains("Password")) p["Password"] = current.value("Password", std::string());
             p.erase("CredentialsSet");
         }
-        const PublisherProxy proxy = parseProxy(next);
-        if (!sameProxy(proxy, m_publisherProxy)) {
-            throw std::invalid_argument("PublisherProxy is startup-only: stop, edit settings.json, then restart");
-        }
+        // Validate the staged transport settings, but keep the active snapshot
+        // immutable until the process restarts. This avoids half-reconfiguring
+        // libtorrent while making the settings editable from both UIs.
+        (void)parseProxy(next);
         if (!writeFile("settings.json", next.dump(2))) {
             throw std::runtime_error("cannot persist settings.json");
         }

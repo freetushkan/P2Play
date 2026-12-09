@@ -128,6 +128,11 @@ class P2PNode:
         settings = {
             "PeersListenPort": peer_port,
             "P2PDhtBootstrap": bootstrap,
+            # The synthetic DHT nodes live on RFC1918 addresses. Explicitly opt in,
+            # and turn LSD off so this test exercises a deterministic private-DHT
+            # directory graph rather than depending on container multicast support.
+            "AllowPrivateDhtNodes": True,
+            "EnableLPD": False,
         }
         if catalog_only:
             settings["P2PCatalogOnly"] = True
@@ -657,13 +662,30 @@ def main():
         check(status == 202 and subscribed.get("status") == "subscribing",
               "Silo plugin subscribes through the native P2Play daemon")
 
-        wait_for(
-            "P2Play subscriber verifies and indexes the list",
-            lambda: next((item for item in subscriber.call("/api/v1/lists")[1]["lists"]
-                          if item.get("pubkey") == pubkey
-                          and item.get("net", {}).get("records_ready")), None),
-            90,
-        )
+        # Directory peers form a graph, not a guaranteed full mesh. The second
+        # holder is verified above as an independent subscriber, but this subscriber
+        # is not required to receive that exact node's endpoint directly. KNOWN
+        # gossip is transitive and deliberately does not pretend to carry a
+        # connectable endpoint. The end-to-end gate below verifies that the final
+        # subscriber can fetch and authenticate the version from any reachable holder
+        # without manually injected peer hints.
+        try:
+            wait_for(
+                "P2Play subscriber verifies and indexes the list",
+                lambda: next((item for item in subscriber.call("/api/v1/lists")[1]["lists"]
+                              if item.get("pubkey") == pubkey
+                              and item.get("net", {}).get("records_ready")), None),
+                90,
+            )
+        except TimeoutError:
+            try:
+                status, snapshot, _ = subscriber.call(f"/api/v1/lists/{pubkey}/status")
+                print("P2Play subscriber mesh status at live-test timeout:",
+                      status, json.dumps(snapshot.get("net", {}), sort_keys=True), flush=True)
+            except Exception as diagnostic_error:
+                print("P2Play subscriber mesh status unavailable at timeout:",
+                      diagnostic_error, flush=True)
+            raise
         status, lists, _ = silo.call("/plugins/mediamesh/api/lists")
         check(status == 200 and any(
             item.get("pubkey") == pubkey for item in lists.get("lists", [])

@@ -20,6 +20,7 @@ extern "C" int p2play_start(const p2play_config *config) {
         return -1;
     }
     c.dataDir = config->data_dir;
+    if (config->log_path && *config->log_path) c.logPath = config->log_path;
     c.httpPort = config->http_port == 0 ? 8660 : config->http_port < 0 ? 0 : static_cast<uint16_t>(config->http_port);
     c.httpLoopbackOnly = config->loopback_only != 0;
     if (config->http_prefix) c.httpPrefix = config->http_prefix;

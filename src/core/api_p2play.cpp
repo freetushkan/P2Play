@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cmath>
 #include <ctime>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <libtorrent/peer_info.hpp>
 #include <map>
@@ -564,7 +566,8 @@ namespace p2p {
             bool restartRequired = false;
             static const std::set<std::string> booleanKeys = {
                 "UseDisk", "DiskCacheEnabled", "CoverFiles", "CoverEmbedded", "CoverProbe", "DisableUpload", "DisableTCP",
-                "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP"
+                "DisableUTP", "DisableDHT", "DisableMeshDirectory", "DisableUPNP", "DisablePEX",
+                "EnableLPD", "EnableIPv6", "LPDIPv6", "ForceEncrypt", "AllowPrivateDhtNodes"
             };
             static const std::set<std::string> integerKeys = {
                 "CacheSize", "CacheTtlDays", "DiskCacheSize", "ReaderReadAHead", "PreloadCache", "TorrentDisconnectTimeout",
@@ -578,7 +581,8 @@ namespace p2p {
                 if (booleanKeys.count(key)) {
                     if (!it.value().is_boolean()) return apiError(res, 400, key + " must be boolean");
                     next[key] = it.value();
-                    if ((key == "UseDisk" || key == "DisableMeshDirectory") && changed) restartRequired = true;
+                    if ((key == "UseDisk" || key == "EnableIPv6" || key == "DisableMeshDirectory" || key == "ForceEncrypt" ||
+                         key == "AllowPrivateDhtNodes" || key == "DisablePEX") && changed) restartRequired = true;
                 } else if (integerKeys.count(key)) {
                     if (!it.value().is_number_integer()) return apiError(res, 400, key + " must be an integer");
                     const int64_t value = it.value().get<int64_t>();
@@ -605,6 +609,9 @@ namespace p2p {
                     }
                     next[key] = value;
                     if (changed && (key == "TorrentsSavePath" || key == "P2PDhtBootstrap")) restartRequired = true;
+                } else if (key == "PublisherProxy") {
+                    if (!it.value().is_object()) return apiError(res, 400, "PublisherProxy must be an object");
+                    next[key] = it.value();
                 } else {
                     return apiError(res, 400, "setting is read-only or unknown: " + key);
                 }
@@ -615,11 +622,41 @@ namespace p2p {
                 m_store.setSettings(next);
                 loadSettings();
                 applySettings();
+                restartRequired = restartRequired || m_store.publisherProxyNeedsRestart();
             } catch (const std::exception &error) {
                 return apiError(res, 400, error.what());
             }
             log("[Web] native engine settings updated by %s", user.name.c_str());
             return apiOk(res, 200, {{"settings", settingsJson()}, {"restart_required", restartRequired}});
+        }
+
+        // GET /api/v1/system/log: owner-only, bounded tail of the host-owned active log.
+        if (get && count == 4 && at(2) == "system" && at(3) == "log") {
+            if (user.rank < 100) return apiError(res, 403, "owner access required");
+            const std::string path = m_config.logPath.empty()
+                ? (m_config.dataDir + "/p2play.log") : m_config.logPath;
+            std::ifstream input(path, std::ios::binary);
+            if (!input) return apiError(res, 404, "log file is not available");
+            input.seekg(0, std::ios::end);
+            const std::streamoff fileSize = input.tellg();
+            if (fileSize < 0) return apiError(res, 500, "cannot determine log file size");
+            constexpr std::streamoff maxBytes = 128 * 1024;
+            const std::streamoff start = fileSize > maxBytes ? fileSize - maxBytes : 0;
+            input.seekg(start, std::ios::beg);
+            if (start > 0) {
+                std::string discarded;
+                std::getline(input, discarded);
+            }
+            std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            if (content.size() > static_cast<size_t>(maxBytes)) {
+                content.erase(0, content.size() - static_cast<size_t>(maxBytes));
+            }
+            return apiOk(res, 200, {
+                {"path", path},
+                {"content", content},
+                {"bytes", content.size()},
+                {"truncated", start > 0}
+            });
         }
 
         // GET /api/v1/system/stats

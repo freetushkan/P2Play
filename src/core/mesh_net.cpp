@@ -19,6 +19,7 @@
 #include <libtorrent/kademlia/ed25519.hpp>
 #include <libtorrent/kademlia/item.hpp>
 #include <libtorrent/hasher.hpp>
+#include <libtorrent/peer_info.hpp>
 
 #include "core_torrent.hpp"
 #include "mesh_ext.hpp"
@@ -297,6 +298,7 @@ namespace p2p {
         atp.file_priorities.assign(ti->num_files(), lt::dont_download);
         // NEVER seed_mode: even complete local files are checked, partial ones are legal.
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused | lt::torrent_flags::seed_mode);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         lt::error_code ec; auto added = m_session->add_torrent(std::move(atp), ec);
         if (ec || !added.is_valid()) { removeTree(dir); return; }
         std::vector<std::string> peers;
@@ -305,6 +307,11 @@ namespace p2p {
             auto &n = m_meshNet[pk]; n.seeding = added; n.versionIh = ti->info_hashes().v2;
             n.fetchIh = n.versionIh; n.fetchSeq = card.seq; n.fetchDir = dir;
             n.accepted = true; n.prioritiesSet = false; n.netError.clear(); peers = n.peers;
+            const auto hints = n.holderPeers.find(card.seq);
+            if (hints != n.holderPeers.end()) {
+                for (const auto &peer : hints->second)
+                    if (std::find(peers.begin(), peers.end(), peer) == peers.end()) peers.push_back(peer);
+            }
         }
         for (const auto &peer : peers) { lt::tcp::endpoint endpoint; if (peerEndpoint(peer, endpoint)) added.connect_peer(endpoint); }
         meshPut(pk);
@@ -517,8 +524,12 @@ namespace p2p {
             n.pointer = raw;
             n.requested = false;
             n.pendingGet = false;
-            if (!peer.empty() && n.peers.size() < 128 && std::find(n.peers.begin(), n.peers.end(), peer) == n.peers.end()) {
-                n.peers.push_back(peer);
+            if (!peer.empty()) {
+                auto &hints = n.holderPeers[item.seq];
+                if (hints.size() < 128 && std::find(hints.begin(), hints.end(), peer) == hints.end()) {
+                    hints.push_back(peer);
+                }
+                while (n.holderPeers.size() > 8) n.holderPeers.erase(n.holderPeers.begin());
             }
             if (m_discovered.size() < 4096 || m_discovered.count(pk) != 0) {
                 Discovered &d = m_discovered[pk];
@@ -543,9 +554,11 @@ namespace p2p {
         std::vector<MeshIncomingQueue::Item> incoming;
         std::vector<std::string> lookups, keys, garbage;
         std::vector<MeshMediaRequest> media;
+        std::vector<MeshPeerHint> peerHints;
         {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             incoming = m_meshIncoming.take(); garbage.swap(m_meshGarbage); media.swap(m_meshMediaQueue);
+            peerHints.swap(m_meshPeerHints);
             for (auto &e : m_meshNet) {
                 keys.push_back(e.first);
                 if (e.second.pendingGet) { e.second.pendingGet = false; lookups.push_back(e.first); }
@@ -556,6 +569,24 @@ namespace p2p {
         for (const auto &dir : garbage) removeTree(dir);
         for (const auto &pk : lookups) meshGet(pk);
         for (const auto &item : fairIncoming) { if (m_stopping) return; meshReceivePointer(item.raw, item.peer); }
+        // Directory callbacks only enqueue hints. Connect from this worker thread, after
+        // processing pointer items from the same batch so an in-flight fetch is visible.
+        for (const auto &hint : peerHints) {
+            lt::torrent_handle fetching;
+            {
+                std::lock_guard<std::mutex> lock(m_meshMutex);
+                auto it = m_meshNet.find(hint.pk);
+                if (it != m_meshNet.end() && it->second.fetchSeq == hint.seq && it->second.fetching.is_valid())
+                    fetching = it->second.fetching;
+            }
+            lt::tcp::endpoint endpoint;
+            if (fetching.is_valid() && peerEndpoint(hint.endpoint, endpoint)) {
+                fetching.connect_peer(endpoint);
+                log("[Mesh] list %s: requested late directory holder %s for version %lld (connect_peer called)",
+                    hint.pk.substr(0, 16).c_str(), hint.endpoint.c_str(),
+                    static_cast<long long>(hint.seq));
+            }
+        }
         const auto now = std::chrono::steady_clock::now();
         for (const auto &pk : keys) {
             if (m_stopping) return;
@@ -577,6 +608,44 @@ namespace p2p {
             auto ti = h.torrent_file();
             std::string failure; bool newlyAccepted = false;
             if (!ti) {
+                if (!n.accepted && now - n.transferStarted > std::chrono::seconds(5) &&
+                    (n.nextPeerDiagnostic == std::chrono::steady_clock::time_point{} || now >= n.nextPeerDiagnostic)) {
+                    n.nextPeerDiagnostic = now + std::chrono::seconds(15);
+                    try {
+                        const auto status = h.status();
+                        std::vector<lt::peer_info> peerInfo;
+                        h.get_peer_info(peerInfo);
+                        std::vector<std::string> hints = n.peers;
+                        const auto holders = n.holderPeers.find(n.fetchSeq);
+                        if (holders != n.holderPeers.end()) {
+                            for (const auto &endpoint : holders->second) {
+                                if (std::find(hints.begin(), hints.end(), endpoint) == hints.end())
+                                    hints.push_back(endpoint);
+                            }
+                        }
+                        log("[Mesh] list %s: version metadata pending; peers=%d seeds=%d connections=%d candidates=%d received=%lld bytes; holder_hints=%zu peer_info=%zu",
+                            pk.substr(0, 16).c_str(), status.num_peers, status.num_seeds,
+                            status.num_connections, status.list_peers,
+                            static_cast<long long>(status.total_download), hints.size(), peerInfo.size());
+                        for (size_t i = 0; i < hints.size() && i < 16; ++i) {
+                            log("[Mesh] list %s: version holder hint %s",
+                                pk.substr(0, 16).c_str(), hints[i].c_str());
+                        }
+                        for (const auto &peer : peerInfo) {
+                            const auto address = peer.ip.address().to_string();
+                            const std::string endpoint = (peer.ip.address().is_v6()
+                                ? "[" + address + "]" : address) + ":" + std::to_string(peer.ip.port());
+                            const char *state = (peer.flags & lt::peer_info::connecting) ? "connecting"
+                                : (peer.flags & lt::peer_info::handshake) ? "handshake" : "connected";
+                            log("[Mesh] list %s: version peer %s state=%s progress=%.3f down=%d up=%d",
+                                pk.substr(0, 16).c_str(), endpoint.c_str(), state, peer.progress,
+                                peer.down_speed, peer.up_speed);
+                        }
+                    } catch (const std::exception &e) {
+                        log("[Mesh] list %s: version peer diagnostic failed: %s",
+                            pk.substr(0, 16).c_str(), e.what());
+                    }
+                }
                 if (!n.accepted && now - n.transferStarted > std::chrono::minutes(2)) failure = "metadata timeout";
             } else {
                 const auto &fs = ti->files();
@@ -816,7 +885,15 @@ namespace p2p {
             if (n.fetchSeq > seq) return;
             if (n.fetchSeq == seq) {
                 existing = n.fetching.is_valid() ? n.fetching : n.seeding;
-                if (existing.is_valid()) existingPeers = n.peers;
+                if (existing.is_valid()) {
+                    existingPeers = n.peers;
+                    const auto hints = n.holderPeers.find(seq);
+                    if (hints != n.holderPeers.end()) {
+                        for (const auto &peer : hints->second)
+                            if (std::find(existingPeers.begin(), existingPeers.end(), peer) == existingPeers.end())
+                                existingPeers.push_back(peer);
+                    }
+                }
             }
         }
         // The DHT pointer may arrive before the BEP 10 directory item. In that case
@@ -872,6 +949,7 @@ namespace p2p {
         atp.info_hashes = lt::info_hash_t(ih); atp.name = pk; atp.save_path = staging;
         atp.flags |= lt::torrent_flags::default_dont_download;
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused | lt::torrent_flags::seed_mode);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         lt::error_code ec; auto h = m_session->add_torrent(std::move(atp), ec);
         if (ec || !h.is_valid()) { removeTree(staging); return; }
         std::vector<std::string> peers;
@@ -879,9 +957,25 @@ namespace p2p {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             auto &n = m_meshNet[pk]; n.fetching = h; n.fetchIh = ih; n.fetchSeq = seq;
             n.fetchPointer = pointer; n.fetchDir = staging; n.transferStarted = std::chrono::steady_clock::now();
+            n.nextPeerDiagnostic = n.transferStarted + std::chrono::seconds(5);
             peers = n.peers;
+            const auto hints = n.holderPeers.find(seq);
+            if (hints != n.holderPeers.end()) {
+                for (const auto &peer : hints->second)
+                    if (std::find(peers.begin(), peers.end(), peer) == peers.end()) peers.push_back(peer);
+            }
         }
-        for (const auto &p : peers) { lt::tcp::endpoint endpoint; if (peerEndpoint(p, endpoint)) h.connect_peer(endpoint); }
+        for (const auto &p : peers) {
+            lt::tcp::endpoint endpoint;
+            if (peerEndpoint(p, endpoint)) {
+                h.connect_peer(endpoint);
+                log("[Mesh] list %s: requested version peer %s for version %lld (connect_peer called)",
+                    pk.substr(0, 16).c_str(), p.c_str(), static_cast<long long>(seq));
+            } else {
+                log("[Mesh] list %s: rejected invalid version peer hint '%s'",
+                    pk.substr(0, 16).c_str(), p.c_str());
+            }
+        }
         log("[Mesh] list %s: fetching manifest for version %lld", pk.substr(0,16).c_str(), static_cast<long long>(seq));
     }
 
@@ -1003,22 +1097,63 @@ namespace p2p {
     }
 
     json Core::meshState(const std::string &pk) {
-        std::lock_guard<std::mutex> lock(m_meshMutex);
-        auto it = m_meshNet.find(pk);
-        if (it == m_meshNet.end()) {
-            return json{{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
+        lt::torrent_handle handle;
+        json j;
+        {
+            std::lock_guard<std::mutex> lock(m_meshMutex);
+            auto it = m_meshNet.find(pk);
+            if (it == m_meshNet.end()) {
+                return json{{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
+            }
+            const auto &net = it->second;
+            handle = net.fetching.is_valid() ? net.fetching : net.seeding;
+            std::vector<std::string> peerHintEndpoints = net.peers;
+            for (const auto &entry : net.holderPeers) {
+                for (const auto &endpoint : entry.second) {
+                    if (std::find(peerHintEndpoints.begin(), peerHintEndpoints.end(), endpoint)
+                        == peerHintEndpoints.end()) {
+                        peerHintEndpoints.push_back(endpoint);
+                    }
+                }
+            }
+            j = {{"seeding", net.seeding.is_valid()}, {"fetching", net.fetching.is_valid()},
+                 {"wanted", net.wanted}, {"meta_child", !net.metaParents.empty()},
+                 {"selective", true}, {"records_ready", net.recordsReady},
+                 {"peer_hints", peerHintEndpoints.size()},
+                 {"media_pending", net.mediaDeadlines.size()}, {"error", net.netError}};
+            if (!net.versionIh.is_all_zeros()) {
+                j["version_ih"] = hexOf(net.versionIh.data(), 32);
+            }
         }
-        json j = {{"seeding", it->second.seeding.is_valid()}, {"fetching", it->second.fetching.is_valid()},
-                  {"wanted", it->second.wanted}, {"meta_child", !it->second.metaParents.empty()},
-                  {"selective", true}, {"records_ready", it->second.recordsReady},
-                  {"peer_hints", it->second.peers.size()},
-                  {"media_pending", it->second.mediaDeadlines.size()}, {"error", it->second.netError}};
-        if (!it->second.versionIh.is_all_zeros()) {
-            j["version_ih"] = hexOf(it->second.versionIh.data(), 32);
+
+        // Keep the API diagnostic aggregate-only: peer IP addresses are written to the
+        // owner log, not exposed to every authenticated client reading list status.
+        if (handle.is_valid()) {
+            try {
+                const auto status = handle.status();
+                j["connected_peers"] = status.num_peers;
+                j["connected_seeders"] = status.num_seeds;
+                j["connections_in_progress"] = std::max(0, status.num_connections - status.num_peers);
+                j["peer_candidates"] = status.list_peers;
+                j["downloaded_bytes"] = status.total_download;
+                j["uploaded_payload_bytes"] = status.total_payload_upload;
+
+                std::vector<lt::peer_info> peers;
+                handle.get_peer_info(peers);
+                size_t connecting = 0, handshaking = 0;
+                for (const auto &peer : peers) {
+                    if (peer.flags & lt::peer_info::connecting) ++connecting;
+                    else if (peer.flags & lt::peer_info::handshake) ++handshaking;
+                }
+                j["peer_info_entries"] = peers.size();
+                j["connecting_peers"] = connecting;
+                j["handshaking_peers"] = handshaking;
+            } catch (const std::exception &e) {
+                j["diagnostic_error"] = e.what();
+            }
         }
         return j;
     }
-
 }
 
 namespace p2p {
@@ -1043,8 +1178,9 @@ namespace p2p {
                 m_core->meshPeerReceived(raw, peer, source);
             }
 
-            void received(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists) override {
-                m_core->meshDiscovered(peer, lists);
+            void received(const std::string &peer, const std::string &endpoint,
+                          const std::vector<std::pair<std::string, int64_t>> &lists) override {
+                m_core->meshDiscovered(peer, endpoint, lists);
             }
 
         private:
@@ -1090,6 +1226,7 @@ namespace p2p {
         atp.save_path = dir + "/none";
         atp.file_priorities = {lt::dont_download};
         atp.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused);
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         m_directory = m_session->add_torrent(std::move(atp), m_meshError);
         log("[Mesh] directory swarm %s", hexOf(ti->info_hashes().v1.data(), 20).c_str());
     }
@@ -1111,24 +1248,39 @@ namespace p2p {
     }
 
     // HAVE lists are actual copies held by a peer. These alone contribute to holders.
-    void Core::meshDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists) {
+    // The DHT pointer can arrive before this directory snapshot. Keep the endpoint by
+    // signed sequence and attach it to an in-flight fetch instead of losing the late hint.
+    void Core::meshDiscovered(const std::string &peer, const std::string &endpoint,
+                              const std::vector<std::pair<std::string, int64_t>> &lists) {
         for (const auto &l : lists) {
             if (l.first.size() != 32 || l.second < 0) continue;
             const std::string pk = hexOf(l.first.data(), l.first.size());
             MeshList held;
             const bool have = m_mesh.list(pk, held);
-            std::lock_guard<std::mutex> lock(m_meshMutex);
-            if (m_discovered.size() >= 4096 && m_discovered.count(pk) == 0) continue;
-            Discovered &d = m_discovered[pk];
-            d.seq = std::max(d.seq, l.second);
-            if (!peer.empty() && d.holders.size() < 256) d.holders.insert(peer);
-            if (!peer.empty() && d.knowers.size() < 256) d.knowers.insert(peer);
-            MeshNet &n = m_meshNet[pk];
-            if (!have) n.discoveryOnly = true;
-            if ((!have || held.seq < l.second) && n.pointerSeq < l.second &&
-                !n.requested && !n.fetching.is_valid()) {
-                n.requested = true;
-                n.pendingGet = true;
+            {
+                std::lock_guard<std::mutex> lock(m_meshMutex);
+                if (m_discovered.size() >= 4096 && m_discovered.count(pk) == 0) continue;
+                Discovered &d = m_discovered[pk];
+                d.seq = std::max(d.seq, l.second);
+                if (!peer.empty() && d.holders.size() < 256) d.holders.insert(peer);
+                if (!peer.empty() && d.knowers.size() < 256) d.knowers.insert(peer);
+                MeshNet &n = m_meshNet[pk];
+                if (!have) n.discoveryOnly = true;
+                if (!endpoint.empty() && (n.pointerSeq < 0 || l.second >= n.pointerSeq)) {
+                    auto &hints = n.holderPeers[l.second];
+                    if (hints.size() < 128 &&
+                        std::find(hints.begin(), hints.end(), endpoint) == hints.end()) {
+                        hints.push_back(endpoint);
+                        if (m_meshPeerHints.size() < 4096)
+                            m_meshPeerHints.push_back({pk, endpoint, l.second});
+                    }
+                    while (n.holderPeers.size() > 8) n.holderPeers.erase(n.holderPeers.begin());
+                }
+                if ((!have || held.seq < l.second) && n.pointerSeq < l.second &&
+                    !n.requested && !n.fetching.is_valid()) {
+                    n.requested = true;
+                    n.pendingGet = true;
+                }
             }
         }
     }

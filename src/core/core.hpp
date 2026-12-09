@@ -35,10 +35,11 @@ namespace p2p {
 
     struct CoreConfig {
         std::string dataDir;
+        std::string logPath;      // host-owned active log file; falls back to <dataDir>/p2play.log
         uint16_t httpPort = 8660;   // P2Play's default HTTP port
         bool httpLoopbackOnly = false; // embedded hosts can keep the Web UI/API on localhost
         std::string httpPrefix;     // optional URL path prefix, e.g. /media/p2play
-        bool console = false;       // fewer connections, no LSD/UPnP/NAT-PMP, IPv4 only
+        bool console = false;       // fewer connections, UPnP/NAT-PMP disabled, IPv4 by default
         std::string platform;       // shown by /echo
         std::string ownerPassword;
         std::function<void(const std::string &)> log;
@@ -61,10 +62,16 @@ namespace p2p {
         bool disableTcp = false;
         bool disableUtp = false;
         bool disableDht = false;
+        bool disablePex = false;
+        bool enableIpv6 = true;       // peer and DHT IPv6 listener; console default is off
+        bool enableLsd = true;
+        bool enableLsdIpv6 = false;  // independent IPv6 multicast discovery switch
+        bool forceEncrypt = false;
+        bool allowPrivateDhtNodes = false;
         bool disableMeshDirectory = false; // startup-only: do not join the public MediaMesh rendezvous swarm
         bool disableUpnp = false;
         int listenPort = 0;          // BitTorrent, 0: any (restart)
-        std::string dhtBootstrap;    // P2PDhtBootstrap: "host:port,...", a DHT of our own
+        std::string dhtBootstrap;    // public Mainline DHT bootstrap nodes; private nodes require explicit opt-in
         bool catalogOnly = false;    // P2PCatalogOnly: lists and search, no streamer (restart)
         // a bounded cache on disk for the torrents whose pieces are kept whole; exclusive with
         // UseDisk, which is the old unlimited mode. Chosen when a torrent is activated.
@@ -159,7 +166,8 @@ namespace p2p {
             bool wanted = false;             // subscribed directly or through a meta-list
             bool directWanted = false;       // explicit user subscription, survives meta edits
             std::set<std::string> metaParents; // signed meta-lists which reference this list
-            std::vector<std::string> peers;  // hints: ip:port of nodes holding it
+            std::vector<std::string> peers;  // explicit subscription hints: ip:port
+            std::map<int64_t, std::vector<std::string>> holderPeers; // directory HAVE endpoints by signed version
             bool importing = false;          // finished version queued on the joined worker
             lt::torrent_handle fetching;
             lt::sha256_hash fetchIh;
@@ -169,7 +177,7 @@ namespace p2p {
             bool prioritiesSet = false;
             std::set<std::string> installed, mediaWanted, reservedMedia;
             bool recordsReady = false;
-            std::chrono::steady_clock::time_point transferStarted, nextRetry;
+            std::chrono::steady_clock::time_point transferStarted, nextRetry, nextPeerDiagnostic;
             std::map<std::string, std::chrono::steady_clock::time_point> mediaDeadlines;
             std::string netError;
         };
@@ -198,7 +206,8 @@ namespace p2p {
         lt::info_hash_t meshDirectoryHash();
         std::vector<std::pair<std::string, int64_t>> meshHeld();
         std::vector<std::pair<std::string, int64_t>> meshKnown();
-        void meshDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists);
+        void meshDiscovered(const std::string &peer, const std::string &endpoint,
+                            const std::vector<std::pair<std::string, int64_t>> &lists);
         void meshKnownDiscovered(const std::string &peer, const std::vector<std::pair<std::string, int64_t>> &lists);
         std::vector<std::pair<std::string, int64_t>> meshRequests();
         bool meshPeerItem(const std::string &key, std::string &raw);
@@ -326,7 +335,9 @@ namespace p2p {
         std::recursive_mutex m_meshLifecycle;
         uint64_t m_meshGeneration = 0;
         struct MeshMediaRequest { std::string pk, path; int64_t seq; };
+        struct MeshPeerHint { std::string pk, endpoint; int64_t seq; };
         std::vector<MeshMediaRequest> m_meshMediaQueue;
+        std::vector<MeshPeerHint> m_meshPeerHints;
         std::map<lt::torrent_handle, std::string> m_meshRetired;
         std::vector<std::string> m_meshGarbage;
         std::map<std::string, MeshNet> m_meshNet;
@@ -342,6 +353,11 @@ namespace p2p {
         std::unique_ptr<RamCache> m_cache;   // null with useDisk
         // read by the hybrid disk storage: are the streaming torrents kept on disk?
         std::shared_ptr<std::atomic<bool>> m_diskTorrents = std::make_shared<std::atomic<bool>>(false);
+        std::string m_sessionDhtBootstrap; // resolved once before session startup, through SOCKS when enabled
+        bool m_activeForceEncrypt = false;
+        bool m_activeAllowPrivateDhtNodes = false;
+        bool m_activeDisablePex = false;
+        bool m_dhtBootstrapAdded = false;
         std::unique_ptr<lt::session> m_session;
         HttpServer m_http;
 

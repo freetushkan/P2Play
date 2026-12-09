@@ -137,7 +137,7 @@ namespace p2p {
                     }
                     m_remoteHave = std::move(remote);
                     const auto &id = m_pc.pid();
-                    m_hooks->received(std::string(id.data(), id.size()), lists);
+                    m_hooks->received(std::string(id.data(), id.size()), m_endpoint, lists);
                     requestItems();
                     return true;
                 }

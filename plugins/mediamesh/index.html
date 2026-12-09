@@ -187,6 +187,7 @@
         <button type="button" data-settings-view="preferences" class="active">General</button>
         <button type="button" data-settings-view="lists">Lists</button>
         <button type="button" data-settings-view="server" id="server-tab" class="core-only" hidden>Server</button>
+        <button type="button" data-settings-view="logs" id="logs-tab" class="core-only" hidden>Logs</button>
         <button type="button" data-settings-view="users" id="users-tab" class="core-only" hidden>Users</button>
         <button type="button" data-settings-view="settings" class="silo-only" hidden>Connection</button>
       </nav>
@@ -248,7 +249,8 @@
           <legend>Catalog</legend>
           <label class="checkbox"><input id="setting-no-mesh" type="checkbox">Disable public MediaMesh directory (restart required)</label>
         </fieldset>
-        <label class="wide">Private DHT bootstrap nodes<input id="setting-bootstrap" type="text" maxlength="4096" placeholder="host:port,host:port"></label>
+        <label class="wide">Additional public DHT bootstrap nodes<input id="setting-bootstrap" type="text" maxlength="4096" placeholder="host:port,host:port"></label>
+        <p class="hint wide">Additional entry points to the public BitTorrent DHT. Leave empty to restore the built-in public list. This does not create a private DHT.</p>
         <fieldset class="wide">
           <legend>Automatic posters</legend>
           <label class="wide">Temporary torrent activation
@@ -269,12 +271,59 @@
           <label class="checkbox"><input id="setting-no-upload" type="checkbox">Disable uploading</label>
           <label class="checkbox"><input id="setting-no-tcp" type="checkbox">Disable TCP</label>
           <label class="checkbox"><input id="setting-no-utp" type="checkbox">Disable uTP</label>
-          <label class="checkbox"><input id="setting-no-dht" type="checkbox">Disable DHT</label>
-          <label class="checkbox"><input id="setting-no-upnp" type="checkbox">Disable UPnP</label>
+          <label class="checkbox"><input id="setting-no-pex" type="checkbox">Disable peer exchange (PEX, restart required)</label>
+          <label class="checkbox"><input id="setting-no-dht" type="checkbox">Disable public DHT</label>
+          <label class="checkbox"><input id="setting-lsd" type="checkbox">Enable local peer discovery (LAN / LSD)</label>
+          <label class="checkbox"><input id="setting-ipv6" type="checkbox">Enable IPv6 peer connections (restart required)</label>
+          <label class="checkbox"><input id="setting-lsd-ipv6" type="checkbox">Enable IPv6 local peer discovery (LPD IPv6)</label>
+          <label class="checkbox"><input id="setting-force-encrypt" type="checkbox">Force BitTorrent protocol encryption (MSE/PE, restart required)</label>
+          <label class="checkbox"><input id="setting-no-upnp" type="checkbox">Disable UPnP / NAT-PMP</label>
+          <p class="hint wide">Local peer discovery sends LAN multicast announcements. IPv6 peer connections and IPv6 LPD are independent: the IPv6 listener requires a restart, while the IPv6 LPD switch is applied immediately. IPv6 LPD is off by default. SOCKS5 proxy mode disables local discovery and automatic port mapping to prevent traffic bypassing the proxy.</p>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>Advanced DHT</legend>
+          <label class="checkbox"><input id="setting-private-dht" type="checkbox">Allow private / loopback DHT nodes (restart required)</label>
+          <p class="hint wide">Only for a deliberately isolated DHT or network testing. Not required for MediaMesh, a normal home LAN, or public DHT bootstrap nodes. Weakens libtorrent's private-address and node-ID restrictions.</p>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>SOCKS5 proxy</legend>
+          <label class="checkbox"><input id="setting-proxy-enabled" type="checkbox">Route BitTorrent peers, DHT and trackers through SOCKS5 (restart required)</label>
+          <label>Proxy IPv4 address<input id="setting-proxy-host" type="text" maxlength="64" inputmode="decimal" placeholder="192.0.2.10"></label>
+          <label>Proxy port<input id="setting-proxy-port" type="number" min="1" max="65535" step="1" value="1080" required></label>
+          <label>Username (optional)<input id="setting-proxy-username" type="text" maxlength="255" autocomplete="off"></label>
+          <label>Password (optional)<input id="setting-proxy-password" type="password" maxlength="255" autocomplete="new-password"></label>
+          <label class="checkbox"><input id="setting-proxy-clear-credentials" type="checkbox">Clear saved proxy credentials</label>
+          <p id="setting-proxy-credentials-note" class="hint wide">Proxy credentials are never sent back to the browser.</p>
+          <p class="hint wide">When enabled, the server fails closed if the proxy is unavailable; BitTorrent traffic does not fall back to a direct connection. Bootstrap hostname DNS queries are sent through SOCKS5. The proxy endpoint itself must be a numeric IPv4 address. Local peer discovery and UPnP/NAT-PMP are disabled while the proxy is active.</p>
         </fieldset>
         <button type="submit">Save server settings</button>
       </form>
-      <p id="server-restart-note" class="hint" hidden>Settings saved. Restart the server to apply storage, port or bootstrap changes.</p>
+      <p id="server-restart-note" class="hint" hidden>Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.</p>
+    </section>
+
+    <section id="logs-view" class="core-only" hidden aria-labelledby="logs-heading">
+      <div class="section-heading log-heading">
+        <div>
+          <h2 id="logs-heading">Log viewer</h2>
+          <p class="hint"><code id="logs-file-path">Log file path is not available</code></p>
+        </div>
+        <button id="logs-refresh" type="button" class="secondary">Refresh</button>
+      </div>
+      <div class="log-toolbar">
+        <label class="refresh-choice">Auto refresh
+          <select id="logs-refresh-interval">
+            <option value="0">Off</option>
+            <option value="1">1 sec</option>
+            <option value="2">2 sec</option>
+            <option value="5" selected>5 sec</option>
+            <option value="10">10 sec</option>
+            <option value="30">30 sec</option>
+            <option value="60">60 sec</option>
+          </select>
+        </label>
+        <span id="logs-refresh-state" class="hint" role="status">Auto refresh every 5 seconds</span>
+      </div>
+      <pre id="logs-content" class="log-view data-view" aria-live="polite">No log loaded.</pre>
     </section>
 
     <section id="users-view" class="core-only" hidden aria-labelledby="users-heading">

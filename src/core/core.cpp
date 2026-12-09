@@ -1,20 +1,28 @@
 #include "core.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <cctype>
 #include <ctime>
 #include <dirent.h>
+#include <fcntl.h>
 #include <fstream>
 #include <utime.h>
 #include <sstream>
 #include <utility>
+#include <vector>
 
+#include <arpa/inet.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <libtorrent/add_torrent_params.hpp>
@@ -291,11 +299,299 @@ namespace p2p {
             sp.set_bool(lt::settings_pack::proxy_hostnames, true);
             sp.set_bool(lt::settings_pack::proxy_peer_connections, true);
             sp.set_bool(lt::settings_pack::proxy_tracker_connections, true);
+            // Do not leak local discovery or port mapping traffic outside the SOCKS tunnel.
             sp.set_bool(lt::settings_pack::enable_lsd, false);
             sp.set_bool(lt::settings_pack::enable_upnp, false);
             sp.set_bool(lt::settings_pack::enable_natpmp, false);
             sp.set_bool(lt::settings_pack::anonymous_mode, true);
             sp.set_bool(lt::settings_pack::socks5_udp_send_local_ep, false);
+        }
+
+
+        const char *kDefaultDhtBootstrapNodes =
+            "router.utorrent.com:6881,router.bittorrent.com:6881,dht.transmissionbt.com:6881,"
+            "dht.aelitis.com:6881,dht.libtorrent.org:25401,dht.anacrolix.link:42069,"
+            "router.bittorrent.cloud:42069";
+
+        bool waitSocket(int fd, bool writing, int timeoutSeconds = 5) {
+            fd_set set;
+            FD_ZERO(&set);
+            FD_SET(fd, &set);
+            timeval timeout{};
+            timeout.tv_sec = timeoutSeconds;
+            const int result = select(fd + 1, writing ? nullptr : &set,
+                                      writing ? &set : nullptr, nullptr, &timeout);
+            return result > 0 && FD_ISSET(fd, &set);
+        }
+
+        bool sendSocketAll(int fd, const uint8_t *data, size_t size) {
+            size_t sent = 0;
+            while (sent < size) {
+                const ssize_t count = ::send(fd, data + sent, size - sent, 0);
+                if (count > 0) {
+                    sent += static_cast<size_t>(count);
+                    continue;
+                }
+                if (count < 0 && errno == EINTR) continue;
+                if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && waitSocket(fd, true)) continue;
+                return false;
+            }
+            return true;
+        }
+
+        bool receiveSocketAll(int fd, uint8_t *data, size_t size) {
+            size_t received = 0;
+            while (received < size) {
+                const ssize_t count = ::recv(fd, data + received, size - received, 0);
+                if (count > 0) {
+                    received += static_cast<size_t>(count);
+                    continue;
+                }
+                if (count < 0 && errno == EINTR) continue;
+                if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && waitSocket(fd, false)) continue;
+                return false;
+            }
+            return true;
+        }
+
+        int connectSocks5Dns(const PublisherProxy &proxy, std::string &error) {
+            in_addr proxyAddress{};
+            if (inet_pton(AF_INET, proxy.host.c_str(), &proxyAddress) != 1 ||
+                proxy.port < 1 || proxy.port > 65535) {
+                error = "SOCKS5 proxy endpoint is invalid";
+                return -1;
+            }
+
+            const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                error = "cannot create SOCKS5 DNS socket";
+                return -1;
+            }
+            const int oldFlags = fcntl(fd, F_GETFL, 0);
+            if (oldFlags < 0 || fcntl(fd, F_SETFL, oldFlags | O_NONBLOCK) < 0) {
+                error = "cannot configure SOCKS5 DNS socket";
+                ::close(fd);
+                return -1;
+            }
+            sockaddr_in endpoint{};
+            endpoint.sin_family = AF_INET;
+            endpoint.sin_port = htons(static_cast<uint16_t>(proxy.port));
+            endpoint.sin_addr = proxyAddress;
+            int connected = ::connect(fd, reinterpret_cast<sockaddr *>(&endpoint), sizeof(endpoint));
+            if (connected < 0 && errno != EINPROGRESS) {
+                error = "cannot connect to SOCKS5 proxy";
+                ::close(fd);
+                return -1;
+            }
+            if (connected < 0) {
+                if (!waitSocket(fd, true)) {
+                    error = "SOCKS5 proxy connection timed out";
+                    ::close(fd);
+                    return -1;
+                }
+                int socketError = 0;
+                socklen_t errorLength = sizeof(socketError);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &errorLength) != 0 || socketError != 0) {
+                    error = "cannot connect to SOCKS5 proxy";
+                    ::close(fd);
+                    return -1;
+                }
+            }
+            if (fcntl(fd, F_SETFL, oldFlags) < 0) {
+                error = "cannot configure SOCKS5 DNS socket";
+                ::close(fd);
+                return -1;
+            }
+            timeval timeout{};
+            timeout.tv_sec = 5;
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
+            std::vector<uint8_t> greeting = {5, 1, 0};
+            if (!proxy.username.empty()) greeting = {5, 2, 0, 2};
+            uint8_t methodReply[2]{};
+            if (!sendSocketAll(fd, greeting.data(), greeting.size()) ||
+                !receiveSocketAll(fd, methodReply, sizeof(methodReply)) ||
+                methodReply[0] != 5 || methodReply[1] == 0xff) {
+                error = "SOCKS5 proxy rejected the DNS connection";
+                ::close(fd);
+                return -1;
+            }
+            if (methodReply[1] == 2) {
+                if (proxy.username.empty() || proxy.username.size() > 255 || proxy.password.size() > 255) {
+                    error = "SOCKS5 proxy requested unavailable authentication";
+                    ::close(fd);
+                    return -1;
+                }
+                std::vector<uint8_t> auth = {1, static_cast<uint8_t>(proxy.username.size())};
+                auth.insert(auth.end(), proxy.username.begin(), proxy.username.end());
+                auth.push_back(static_cast<uint8_t>(proxy.password.size()));
+                auth.insert(auth.end(), proxy.password.begin(), proxy.password.end());
+                uint8_t authReply[2]{};
+                if (!sendSocketAll(fd, auth.data(), auth.size()) ||
+                    !receiveSocketAll(fd, authReply, sizeof(authReply)) ||
+                    authReply[0] != 1 || authReply[1] != 0) {
+                    error = "SOCKS5 proxy authentication failed";
+                    ::close(fd);
+                    return -1;
+                }
+            } else if (methodReply[1] != 0 || !proxy.username.empty()) {
+                error = "SOCKS5 proxy selected an unsupported authentication method";
+                ::close(fd);
+                return -1;
+            }
+
+            // Query a numeric public resolver through the proxy. This keeps the
+            // resolver itself out of the system DNS path.
+            const uint8_t connectRequest[] = {5, 1, 0, 1, 1, 1, 1, 1, 0, 53};
+            uint8_t connectReply[4]{};
+            if (!sendSocketAll(fd, connectRequest, sizeof(connectRequest)) ||
+                !receiveSocketAll(fd, connectReply, sizeof(connectReply)) ||
+                connectReply[0] != 5 || connectReply[1] != 0) {
+                error = "SOCKS5 proxy could not open the remote DNS connection";
+                ::close(fd);
+                return -1;
+            }
+            size_t addressLength = 0;
+            if (connectReply[3] == 1) addressLength = 4;
+            else if (connectReply[3] == 4) addressLength = 16;
+            else if (connectReply[3] == 3) {
+                uint8_t domainLength = 0;
+                if (!receiveSocketAll(fd, &domainLength, 1)) addressLength = 0;
+                else addressLength = domainLength;
+            }
+            if (addressLength == 0) {
+                error = "SOCKS5 proxy returned an invalid remote DNS endpoint";
+                ::close(fd);
+                return -1;
+            }
+            std::vector<uint8_t> bindAddress(addressLength + 2);
+            if (!receiveSocketAll(fd, bindAddress.data(), bindAddress.size())) {
+                error = "SOCKS5 proxy returned a truncated remote DNS endpoint";
+                ::close(fd);
+                return -1;
+            }
+            return fd;
+        }
+
+        void appendDns16(std::vector<uint8_t> &out, uint16_t value) {
+            out.push_back(static_cast<uint8_t>((value >> 8) & 0xff));
+            out.push_back(static_cast<uint8_t>(value & 0xff));
+        }
+
+        uint16_t readDns16(const std::vector<uint8_t> &data, size_t pos) {
+            return static_cast<uint16_t>((static_cast<uint16_t>(data[pos]) << 8) | data[pos + 1]);
+        }
+
+        bool appendDnsName(const std::string &hostname, std::vector<uint8_t> &out) {
+            if (hostname.empty() || hostname.size() > 253) return false;
+            size_t pos = 0;
+            while (pos < hostname.size()) {
+                const size_t dot = hostname.find('.', pos);
+                const size_t end = dot == std::string::npos ? hostname.size() : dot;
+                const size_t length = end - pos;
+                if (length == 0 || length > 63) return false;
+                out.push_back(static_cast<uint8_t>(length));
+                out.insert(out.end(), hostname.begin() + static_cast<std::ptrdiff_t>(pos),
+                           hostname.begin() + static_cast<std::ptrdiff_t>(end));
+                pos = end == hostname.size() ? end : end + 1;
+            }
+            out.push_back(0);
+            return true;
+        }
+
+        bool skipDnsName(const std::vector<uint8_t> &data, size_t &pos) {
+            while (pos < data.size()) {
+                const uint8_t length = data[pos++];
+                if ((length & 0xc0) == 0xc0) {
+                    if (pos >= data.size()) return false;
+                    ++pos;
+                    return true;
+                }
+                if ((length & 0xc0) != 0 || length > data.size() - pos) return false;
+                if (length == 0) return true;
+                pos += length;
+            }
+            return false;
+        }
+
+        std::vector<std::string> parseDnsAnswers(const std::vector<uint8_t> &message,
+                                                 uint16_t id, uint16_t queryType) {
+            std::vector<std::string> addresses;
+            if (message.size() < 12 || readDns16(message, 0) != id ||
+                (message[2] & 0x80) == 0 || (message[3] & 0x0f) != 0) return addresses;
+            const uint16_t questions = readDns16(message, 4);
+            const uint16_t answers = readDns16(message, 6);
+            size_t pos = 12;
+            for (uint16_t i = 0; i < questions; ++i) {
+                if (!skipDnsName(message, pos) || pos + 4 > message.size()) return {};
+                pos += 4;
+            }
+            for (uint16_t i = 0; i < answers; ++i) {
+                if (!skipDnsName(message, pos) || pos + 10 > message.size()) return {};
+                const uint16_t type = readDns16(message, pos);
+                const uint16_t klass = readDns16(message, pos + 2);
+                const uint16_t length = readDns16(message, pos + 8);
+                pos += 10;
+                if (length > message.size() - pos) return {};
+                if (klass == 1 && type == queryType &&
+                    ((type == 1 && length == 4) || (type == 28 && length == 16))) {
+                    char text[INET6_ADDRSTRLEN]{};
+                    const int family = type == 1 ? AF_INET : AF_INET6;
+                    if (inet_ntop(family, message.data() + pos, text, sizeof(text))) {
+                        addresses.emplace_back(text);
+                    }
+                }
+                pos += length;
+            }
+            return addresses;
+        }
+
+        bool resolveDnsThroughSocks5(const PublisherProxy &proxy, const std::string &hostname,
+                                     uint16_t queryType, std::vector<std::string> &addresses) {
+            addresses.clear();
+            std::string error;
+            const int fd = connectSocks5Dns(proxy, error);
+            if (fd < 0) return false;
+
+            const uint16_t id = static_cast<uint16_t>(
+                (static_cast<uint64_t>(Clock::now().time_since_epoch().count()) ^
+                 static_cast<uint64_t>(getpid())) & 0xffffU);
+            std::vector<uint8_t> query(12, 0);
+            query[0] = static_cast<uint8_t>(id >> 8);
+            query[1] = static_cast<uint8_t>(id & 0xff);
+            query[2] = 1; // recursion desired
+            query[5] = 1; // one question
+            const bool validName = appendDnsName(hostname, query);
+            if (!validName) {
+                ::close(fd);
+                return false;
+            }
+            appendDns16(query, queryType);
+            appendDns16(query, 1); // Internet class
+
+            std::vector<uint8_t> framed;
+            appendDns16(framed, static_cast<uint16_t>(query.size()));
+            framed.insert(framed.end(), query.begin(), query.end());
+            uint8_t lengthBytes[2]{};
+            if (!sendSocketAll(fd, framed.data(), framed.size()) ||
+                !receiveSocketAll(fd, lengthBytes, sizeof(lengthBytes))) {
+                ::close(fd);
+                return false;
+            }
+            const size_t responseLength = (static_cast<size_t>(lengthBytes[0]) << 8) | lengthBytes[1];
+            if (responseLength < 12 || responseLength > 4096) {
+                ::close(fd);
+                return false;
+            }
+            std::vector<uint8_t> response(responseLength);
+            if (!receiveSocketAll(fd, response.data(), response.size())) {
+                ::close(fd);
+                return false;
+            }
+            ::close(fd);
+            addresses = parseDnsAnswers(response, id, queryType);
+            return !addresses.empty();
         }
 
         bool numericDhtNodes(const std::vector<std::pair<std::string, int>> &nodes) {
@@ -307,12 +603,127 @@ namespace p2p {
             return true;
         }
 
-        // libtorrent resolves non-compact HTTP tracker peer hostnames locally even
-        // with proxy_hostnames=true. In strict mode only UDP trackers are admitted.
-        // Metadata DHT bootstrap names are another local-resolver bypass.
-        bool proxyTorrent(lt::add_torrent_params &atp, std::string &error) {
-            if (!numericDhtNodes(atp.dht_nodes) || (atp.ti && !numericDhtNodes(atp.ti->nodes()))) {
-                error = "PublisherProxy requires numeric torrent DHT nodes (no local DNS)";
+        bool resolveDhtNodePairsThroughSocks5(
+            const std::vector<std::pair<std::string, int>> &nodes,
+            const PublisherProxy &proxy, bool allowIpv6,
+            std::vector<std::pair<std::string, int>> &resolved) {
+            resolved.clear();
+            for (const auto &node : nodes) {
+                in_addr v4{};
+                in6_addr v6{};
+                if (inet_pton(AF_INET, node.first.c_str(), &v4) == 1) {
+                    resolved.emplace_back(node.first, node.second);
+                    continue;
+                }
+                if (inet_pton(AF_INET6, node.first.c_str(), &v6) == 1) {
+                    if (allowIpv6) resolved.emplace_back(node.first, node.second);
+                    continue;
+                }
+                std::vector<std::string> addresses;
+                if (resolveDnsThroughSocks5(proxy, node.first, 1, addresses)) {
+                    for (const auto &address : addresses) resolved.emplace_back(address, node.second);
+                }
+                if (allowIpv6) {
+                    addresses.clear();
+                    if (resolveDnsThroughSocks5(proxy, node.first, 28, addresses)) {
+                        for (const auto &address : addresses) resolved.emplace_back(address, node.second);
+                    }
+                }
+            }
+            std::sort(resolved.begin(), resolved.end());
+            resolved.erase(std::unique(resolved.begin(), resolved.end()), resolved.end());
+            return nodes.empty() || !resolved.empty();
+        }
+
+        bool parseDhtNode(const std::string &node, std::string &host, int &port) {
+            host.clear();
+            port = 0;
+            std::string portText;
+            if (node.empty()) return false;
+            if (node.front() == '[') {
+                const size_t bracket = node.find(']');
+                if (bracket == std::string::npos || bracket + 1 >= node.size() || node[bracket + 1] != ':') return false;
+                host = node.substr(1, bracket - 1);
+                portText = node.substr(bracket + 2);
+            } else {
+                const size_t colon = node.rfind(':');
+                if (colon == std::string::npos || node.find(':') != colon) return false;
+                host = node.substr(0, colon);
+                portText = node.substr(colon + 1);
+            }
+            if (host.empty() || portText.empty() || portText.size() > 5 ||
+                !std::all_of(portText.begin(), portText.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return false;
+            port = std::atoi(portText.c_str());
+            return port >= 1 && port <= 65535;
+        }
+
+        std::string dhtNodeText(const std::string &host, int port) {
+            return host.find(':') == std::string::npos
+                ? host + ":" + std::to_string(port)
+                : "[" + host + "]:" + std::to_string(port);
+        }
+
+        bool resolveDhtBootstrapNodes(const std::string &nodes, const PublisherProxy &proxy,
+                                      bool allowIpv6, std::string &resolved) {
+            resolved.clear();
+            if (!proxy.enabled) {
+                resolved = nodes;
+                return true;
+            }
+            std::vector<std::string> output;
+            size_t pos = 0;
+            while (pos < nodes.size()) {
+                const size_t end = nodes.find(',', pos);
+                const std::string node = nodes.substr(pos, end == std::string::npos ? end : end - pos);
+                std::string host;
+                int port = 0;
+                if (!parseDhtNode(node, host, port)) {
+                    return false;
+                }
+                in_addr v4{};
+                in6_addr v6{};
+                if (inet_pton(AF_INET, host.c_str(), &v4) == 1) {
+                    output.push_back(dhtNodeText(host, port));
+                } else if (inet_pton(AF_INET6, host.c_str(), &v6) == 1) {
+                    if (allowIpv6) output.push_back(dhtNodeText(host, port));
+                } else {
+                    std::vector<std::string> addresses;
+                    if (resolveDnsThroughSocks5(proxy, host, 1, addresses)) {
+                        for (const auto &address : addresses) output.push_back(dhtNodeText(address, port));
+                    }
+                    if (allowIpv6) {
+                        addresses.clear();
+                        if (resolveDnsThroughSocks5(proxy, host, 28, addresses)) {
+                            for (const auto &address : addresses) output.push_back(dhtNodeText(address, port));
+                        }
+                    }
+                }
+                pos = end == std::string::npos ? nodes.size() : end + 1;
+            }
+            std::sort(output.begin(), output.end());
+            output.erase(std::unique(output.begin(), output.end()), output.end());
+            if (output.empty()) return false;
+            for (const auto &node : output) {
+                if (!resolved.empty()) resolved += ",";
+                resolved += node;
+            }
+            return true;
+        }
+
+        // libtorrent resolves torrent-info nodes locally. Resolve magnet/bootstrap
+        // hostnames through SOCKS and reject metadata nodes that cannot be rewritten.
+        // Non-compact HTTP tracker peer hostnames also bypass proxy_hostnames, so
+        // strict proxy mode retains only UDP trackers (whose hostnames travel in SOCKS UDP).
+        bool proxyTorrent(lt::add_torrent_params &atp, const PublisherProxy &proxy,
+                          bool allowIpv6, std::string &error) {
+            std::vector<std::pair<std::string, int>> resolvedNodes;
+            if (!resolveDhtNodePairsThroughSocks5(atp.dht_nodes, proxy, allowIpv6, resolvedNodes)) {
+                error = "torrent DHT bootstrap hostnames could not be resolved through SOCKS5";
+                return false;
+            }
+            atp.dht_nodes = std::move(resolvedNodes);
+            if (atp.ti && !numericDhtNodes(atp.ti->nodes())) {
+                error = "torrent metadata contains hostname DHT nodes that this libtorrent version cannot proxy-resolve safely";
                 return false;
             }
             std::vector<std::string> trackers;
@@ -448,10 +859,20 @@ return "P2Play/" P2P_NATIVE_VERSION;
             m_store.setSettings(s);
         }
 
+        const PublisherProxy proxy = m_store.publisherProxy();
+        if (!resolveDhtBootstrapNodes(m_settings.dhtBootstrap, proxy, m_settings.enableIpv6, m_sessionDhtBootstrap)) {
+            log("[Core] could not resolve DHT bootstrap nodes through the configured SOCKS5 proxy; network startup refused");
+            return false;
+        }
+        m_activeForceEncrypt = m_settings.forceEncrypt;
+        m_activeAllowPrivateDhtNodes = m_settings.allowPrivateDhtNodes;
+        m_activeDisablePex = m_settings.disablePex;
+
         lt::settings_pack sp;
         const std::string port = std::to_string(m_settings.listenPort);
-        sp.set_str(lt::settings_pack::listen_interfaces,
-                   m_config.console ? "0.0.0.0:" + port : "0.0.0.0:" + port + ",[::]:" + port);
+        std::string listenInterfaces = "0.0.0.0:" + port;
+        if (m_settings.enableIpv6) listenInterfaces += ",[::]:" + port;
+        sp.set_str(lt::settings_pack::listen_interfaces, listenInterfaces);
         sp.set_int(lt::settings_pack::alert_mask, lt::alert_category::status | lt::alert_category::error |
                                                   lt::alert_category::storage | lt::alert_category::dht |
                                                   lt::alert_category::peer | lt::alert_category::ip_block);
@@ -459,7 +880,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
         sp.set_bool(lt::settings_pack::enable_incoming_tcp, !m_settings.disableTcp);
         sp.set_bool(lt::settings_pack::enable_outgoing_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_incoming_utp, !m_settings.disableUtp);
-        sp.set_bool(lt::settings_pack::enable_lsd, !m_config.console);
+        sp.set_bool(lt::settings_pack::enable_lsd, m_settings.enableLsd);
+        sp.set_bool(lt::settings_pack::enable_lsd_ipv6, m_settings.enableLsdIpv6);
         sp.set_bool(lt::settings_pack::enable_upnp, !m_config.console && !m_settings.disableUpnp);
         sp.set_bool(lt::settings_pack::enable_natpmp, !m_config.console && !m_settings.disableUpnp);
         // only the readers' windows are wanted: a torrent is "finished" between them and its
@@ -474,14 +896,14 @@ return "P2Play/" P2P_NATIVE_VERSION;
             sp.set_int(lt::settings_pack::max_peerlist_size, 500);
         }
 
-        // DHT defaults include a hostname, which bypasses SOCKS5 resolution in
-        // this libtorrent version. Clear it before the session starts. Explicit
-        // proxied bootstrap entries have already been validated as numeric.
-        const PublisherProxy proxy = m_store.publisherProxy();
+        // DHT bootstrap hostnames are resolved over SOCKS5 above. Public bootstrap
+        // nodes do not weaken routing/search address validation.
         sp.set_bool(lt::settings_pack::enable_dht, !m_settings.disableDht);
-        if (proxy.enabled || !m_settings.dhtBootstrap.empty()) {
-            sp.set_str(lt::settings_pack::dht_bootstrap_nodes, m_settings.dhtBootstrap);
-        }
+        sp.set_str(lt::settings_pack::dht_bootstrap_nodes, m_sessionDhtBootstrap);
+        sp.set_int(lt::settings_pack::out_enc_policy,
+                   m_activeForceEncrypt ? lt::settings_pack::pe_forced : lt::settings_pack::pe_enabled);
+        sp.set_int(lt::settings_pack::in_enc_policy,
+                   m_activeForceEncrypt ? lt::settings_pack::pe_forced : lt::settings_pack::pe_enabled);
         proxySettings(sp, proxy);
         lt::session_params params(std::move(sp));
         if (m_settings.useDisk) {
@@ -581,6 +1003,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         if (s.is_object() && s.erase("CacheListsInMemory") != 0) m_store.setSettings(s);
         auto i = [&](const char *k, int &v) { if (s.contains(k) && s[k].is_number()) v = s[k].get<int>(); };
         auto b = [&](const char *k, bool &v) { if (s.contains(k) && s[k].is_boolean()) v = s[k].get<bool>(); };
+        m_settings.enableIpv6 = !m_config.console;
         if (s.contains("CacheSize") && s["CacheSize"].is_number()) {
             m_settings.cacheSize = std::max<int64_t>(16LL << 20, s["CacheSize"].get<int64_t>());
         }
@@ -614,8 +1037,19 @@ return "P2Play/" P2P_NATIVE_VERSION;
         b("DisableUPNP", m_settings.disableUpnp);
         i("PeersListenPort", m_settings.listenPort);
         b("P2PCatalogOnly", m_settings.catalogOnly);
+        b("EnableLPD", m_settings.enableLsd);
+        b("ForceEncrypt", m_settings.forceEncrypt);
+        b("DisablePEX", m_settings.disablePex);
+        b("EnableIPv6", m_settings.enableIpv6);
+        b("LPDIPv6", m_settings.enableLsdIpv6);
+        b("AllowPrivateDhtNodes", m_settings.allowPrivateDhtNodes);
         if (s.contains("P2PDhtBootstrap") && s["P2PDhtBootstrap"].is_string()) {
             m_settings.dhtBootstrap = s["P2PDhtBootstrap"].get<std::string>();
+        }
+        if (m_settings.dhtBootstrap.empty()) {
+            m_settings.dhtBootstrap = kDefaultDhtBootstrapNodes;
+            s["P2PDhtBootstrap"] = m_settings.dhtBootstrap;
+            m_store.setSettings(s);
         }
         m_settings.diskCacheSize = std::min<int64_t>(2LL << 40, std::max<int64_t>(256LL << 20, m_settings.diskCacheSize));
         m_settings.readAhead = std::min(100, std::max(5, m_settings.readAhead));
@@ -649,38 +1083,41 @@ return "P2Play/" P2P_NATIVE_VERSION;
         sp.set_bool(lt::settings_pack::enable_outgoing_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_incoming_utp, !m_settings.disableUtp);
         sp.set_bool(lt::settings_pack::enable_dht, !m_settings.disableDht);
-        // a DHT of our own (tests, a LAN): its nodes on private and loopback addresses allowed
-        if (!m_settings.dhtBootstrap.empty()) {
-            sp.set_str(lt::settings_pack::dht_bootstrap_nodes, m_settings.dhtBootstrap);
+        sp.set_bool(lt::settings_pack::enable_lsd, m_settings.enableLsd);
+        sp.set_bool(lt::settings_pack::enable_lsd_ipv6, m_settings.enableLsdIpv6);
+        // Private/loopback routing is an explicit advanced opt-in. A custom list
+        // of public bootstrap nodes alone never relaxes libtorrent's defaults.
+        if (m_activeAllowPrivateDhtNodes) {
             sp.set_bool(lt::settings_pack::dht_restrict_routing_ips, false);
             sp.set_bool(lt::settings_pack::dht_restrict_search_ips, false);
             sp.set_bool(lt::settings_pack::dht_ignore_dark_internet, false);
             sp.set_bool(lt::settings_pack::dht_prefer_verified_node_ids, false);
             sp.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
-            // the nodes may share an address: no rate limit by address
             sp.set_int(lt::settings_pack::dht_block_ratelimit, 100000);
             sp.set_int(lt::settings_pack::dht_block_timeout, 0);
         }
         const PublisherProxy proxy = m_store.publisherProxy();
         proxySettings(sp, proxy);
-        if (proxy.enabled) {
-            sp.set_str(lt::settings_pack::dht_bootstrap_nodes, m_settings.dhtBootstrap);
-        }
         m_session->apply_settings(sp);
-        // the nodes given known at once (the bootstrap list is read when the DHT starts)
-        size_t pos = 0;
-        while (pos < m_settings.dhtBootstrap.size()) {
-            size_t end = m_settings.dhtBootstrap.find(',', pos);
-            const std::string node = m_settings.dhtBootstrap.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
-            const size_t colon = node.rfind(':');
-            if (colon != std::string::npos) {
-                std::string host = node.substr(0, colon);
-                if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
-                    host = host.substr(1, host.size() - 2);
+        // The active, already-resolved bootstrap list is fixed until restart.
+        // Never feed a newly edited hostname to libtorrent's local resolver.
+        if (!m_settings.disableDht && !m_dhtBootstrapAdded) {
+            size_t pos = 0;
+            while (pos < m_sessionDhtBootstrap.size()) {
+                const size_t end = m_sessionDhtBootstrap.find(',', pos);
+                const std::string node = m_sessionDhtBootstrap.substr(
+                    pos, end == std::string::npos ? std::string::npos : end - pos);
+                const size_t colon = node.rfind(':');
+                if (colon != std::string::npos) {
+                    std::string host = node.substr(0, colon);
+                    if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
+                        host = host.substr(1, host.size() - 2);
+                    }
+                    m_session->add_dht_node({host, std::atoi(node.c_str() + colon + 1)});
                 }
-                m_session->add_dht_node({host, std::atoi(node.c_str() + colon + 1)});
+                pos = end == std::string::npos ? m_sessionDhtBootstrap.size() : end + 1;
             }
-            pos = end == std::string::npos ? m_settings.dhtBootstrap.size() : end + 1;
+            m_dhtBootstrapAdded = true;
         }
     }
 
@@ -704,25 +1141,30 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 {"CoverMode", CoverPolicy::toString(m_settings.coverMode)},
                 {"TorrentsSavePath", m_settings.savePath},
                 {"RemoveCacheOnDrop", false},
-                {"ForceEncrypt", false},
+                {"ForceEncrypt", m_settings.forceEncrypt},
                 {"RetrackersMode", 1},
                 {"TorrentDisconnectTimeout", m_settings.disconnectTimeout},
                 {"EnableDebug", false},
                 {"EnableDLNA", false},
                 {"FriendlyName", ""},
                 {"EnableRutorSearch", false},
-                {"EnableIPv6", !m_config.console},
+                {"EnableIPv6", m_settings.enableIpv6},
                 {"DisableTCP", m_settings.disableTcp},
                 {"DisableUTP", m_settings.disableUtp},
                 {"DisableUPNP", m_settings.disableUpnp},
                 {"DisableDHT", m_settings.disableDht},
+                {"EnableLPD", m_settings.enableLsd},
+                {"LPDIPv6", m_settings.enableLsdIpv6},
+                {"AllowPrivateDhtNodes", m_settings.allowPrivateDhtNodes},
                 {"DisableMeshDirectory", m_settings.disableMeshDirectory},
-                {"DisablePEX", false},
+                {"DisablePEX", m_settings.disablePex},
                 {"DisableUpload", m_settings.disableUpload},
                 {"DownloadRateLimit", m_settings.downloadRateLimit},
                 {"UploadRateLimit", m_settings.uploadRateLimit},
                 {"ConnectionsLimit", m_settings.connectionsLimit},
                 {"PeersListenPort", m_settings.listenPort},
+                {"P2PDhtBootstrap", m_settings.dhtBootstrap},
+                {"PublisherProxy", {{"Enabled", false}, {"Host", ""}, {"Port", 1080}, {"CredentialsSet", false}}},
                 {"ResponsiveMode", false},
                 {"StoreSettingsInJson", true},
                 {"StoreViewedInJson", true},
@@ -734,7 +1176,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 "CoverFiles", "CoverEmbedded", "CoverProbe", "CoverMode",
                 "TorrentDisconnectTimeout", "ConnectionsLimit", "DownloadRateLimit", "UploadRateLimit",
                 "DisableUpload", "DisableTCP", "DisableUTP", "DisableDHT", "DisableMeshDirectory",
-                "DisableUPNP", "PeersListenPort"};
+                "DisableUPNP", "DisablePEX", "EnableLPD", "EnableIPv6", "LPDIPv6", "ForceEncrypt", "AllowPrivateDhtNodes",
+                "PeersListenPort"};
         json stored = m_store.publicSettings();
         for (auto it = stored.begin(); it != stored.end(); ++it) {
             if (!used.count(it.key())) {
@@ -1225,9 +1668,11 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 return false;
             }
         }
-        if (m_store.publisherProxy().enabled && !proxyTorrent(atp, error)) {
+        const PublisherProxy activeProxy = m_store.publisherProxy();
+        if (activeProxy.enabled && !proxyTorrent(atp, activeProxy, !m_config.console, error)) {
             return false;
         }
+        if (m_activeDisablePex) atp.flags |= lt::torrent_flags::disable_pex;
         if (m_settings.diskCacheEnabled && !m_settings.useDisk) {
             const std::string root = m_store.dir() + "/torrent-cache";
             if (!makeDirectory(root)) { error = "cannot create disk cache directory"; return false; }

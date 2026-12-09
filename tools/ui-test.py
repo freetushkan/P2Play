@@ -398,6 +398,28 @@ def native_library():
           restored_storage["settings"]["DiskCacheEnabled"] == original_disk_cache and
           restored_storage["settings"]["DiskCacheSize"] == original_disk_limit,
           "storage settings test restores the original streaming disk-cache settings")
+    original_ipv6 = before_settings["settings"]["EnableIPv6"]
+    status, staged_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                 {"settings": {"EnableIPv6": not original_ipv6}})
+    check(status == 200 and staged_ipv6["restart_required"] and
+          staged_ipv6["settings"]["EnableIPv6"] == (not original_ipv6),
+          "changing the IPv6 peer listener requires a restart")
+    status, restored_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                   {"settings": {"EnableIPv6": original_ipv6}})
+    check(status == 200 and restored_ipv6["restart_required"] and
+          restored_ipv6["settings"]["EnableIPv6"] == original_ipv6,
+          "the original IPv6 listener setting is restored")
+    original_lsd_ipv6 = before_settings["settings"]["LPDIPv6"]
+    status, lsd_ipv6 = api_v1("PUT", "/api/v1/settings",
+                              {"settings": {"LPDIPv6": not original_lsd_ipv6}})
+    check(status == 200 and not lsd_ipv6["restart_required"] and
+          lsd_ipv6["settings"]["LPDIPv6"] == (not original_lsd_ipv6),
+          "IPv6 local peer discovery can be toggled independently at runtime")
+    status, restored_lsd_ipv6 = api_v1("PUT", "/api/v1/settings",
+                                       {"settings": {"LPDIPv6": original_lsd_ipv6}})
+    check(status == 200 and not restored_lsd_ipv6["restart_required"] and
+          restored_lsd_ipv6["settings"]["LPDIPv6"] == original_lsd_ipv6,
+          "the original IPv6 local peer discovery setting is restored")
     original_mesh_directory = before_settings["settings"]["DisableMeshDirectory"]
     status, mesh_disabled = api_v1("PUT", "/api/v1/settings",
                                    {"settings": {"DisableMeshDirectory": not original_mesh_directory}})
@@ -423,6 +445,8 @@ def native_library():
     status, native_users = api_v1("GET", "/api/v1/users")
     check(status == 200 and any(x["id"] == native_user["id"] for x in native_users["users"]),
           "native user-management route lists accounts for an administrator")
+    status, denied_log = api_v1("GET", "/api/v1/system/log", token=native_user["api_token"])
+    check(status == 403, "ordinary users cannot read the P2Play log")
     status, denied_settings = api_v1("GET", "/api/v1/settings", token=native_user["api_token"])
     check(status == 403, "ordinary users cannot read owner-only engine settings")
     status, denied_cover_mode = api_v1("PUT", "/api/v1/settings",
@@ -436,6 +460,12 @@ def native_library():
                                        token=native_user["api_token"])
     check(status == 403, "ordinary users cannot change the cover extraction policy")
 
+    status, log_tail = api_v1("GET", "/api/v1/system/log")
+    check(status == 200 and log_tail.get("path", "").endswith("/p2play.log") and
+          isinstance(log_tail.get("content"), str) and
+          log_tail.get("bytes") == len(log_tail.get("content", "").encode("utf-8")) and
+          log_tail.get("bytes", 0) <= 128 * 1024,
+          "owner can read a bounded tail of the active P2Play log file")
     status, prefs = api_v1("GET", "/api/v1/preferences")
     check(status == 200 and prefs["preferences"] == {"language": "en", "theme": "light"},
           "native UI preferences default to English and light theme")
