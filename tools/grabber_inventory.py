@@ -363,7 +363,8 @@ def _source_tag_summary(
         # CSV prepare substitutes publication categories for source-specific labels.
         categories = json.loads(row["categories_json"] or "[]")
         if source_type in {"csv", "torrents-csv-data"} and categories:
-            ordinary = g._tags_for(categories, publisher)
+            ordinary = [label for tag in g._tags_for(categories, publisher)
+                        if (label := parse_category_tag(tag)) is not None]
         for tag in sorted({str(value).strip() for value in ordinary
                            if isinstance(value, str) and str(value).strip()},
                           key=str.casefold):
