@@ -273,13 +273,15 @@ def main():
               == b_latest.get("net", {}).get("version_ih"),
               "D: receives the exact immutable version held by B")
 
+        def current_b_upload():
+            status, snapshot = call("b", f"/api/v1/lists/{pk}/status")
+            net = snapshot.get("net", {}) if isinstance(snapshot, dict) else {}
+            value = net.get("uploaded_payload_bytes")
+            return value if status == 200 and isinstance(value, int) and value > b_uploaded_before else None
+
         b_upload_after = wait(
             "B uploads version-torrent payload while D subscribes after A is offline",
-            lambda: (
-                (value := call("b", f"/api/v1/lists/{pk}/status")[1]
-                 .get("net", {}).get("uploaded_payload_bytes"))
-                if isinstance(value, int) and value > b_uploaded_before else None
-            ),
+            current_b_upload,
             20,
         )
         check(b_upload_after is not None,
