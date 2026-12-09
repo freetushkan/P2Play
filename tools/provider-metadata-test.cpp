@@ -54,7 +54,7 @@ int main() {
  };
  LookupResult resolved;
  std::string lookupError;
- assert(lookup({"id:imdb:tt0339535", "kp:301", "drama"}, fakeFetch, resolved, &lookupError));
+ assert(lookup({"id:imdb:tt0339535", "id:kinopoisk:301", "category:drama"}, fakeFetch, resolved, &lookupError));
  assert(lookupError.empty() && requestedUrls.size() == 3);
  assert(requestedUrls[0] == std::string(Endpoints::kKinopoiskRatingBase) + "301.xml");
  assert(requestedUrls[1] == std::string(Endpoints::kImdbSuggestionBase) + "tt0339535.json");
@@ -74,7 +74,7 @@ int main() {
      ++unexpectedCalls;
      return false;
  };
- assert(!lookup({"drama", "id:tmdb:movie-42"}, noProviderFetch, resolved, &lookupError));
+ assert(!lookup({"category:drama", "id:tmdb:movie-42"}, noProviderFetch, resolved, &lookupError));
  assert(lookupError.empty() && unexpectedCalls == 0);
  using namespace p2p::CoverPolicy;
  Mode mode = Mode::Off;
