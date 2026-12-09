@@ -97,7 +97,7 @@ def wait(what, cond, seconds=90):
     return None
 
 
-def search_snapshot(node, pubkey, label):
+def search_snapshot(node, pubkey, pubkey2, label):
     """Return exact catalog result sets for a shared query matrix."""
     cases = (
         ("Latin case folding", {"q": "REVISED"}, ["d" * 40]),
@@ -105,11 +105,16 @@ def search_snapshot(node, pubkey, label):
          {"q": "СЕРИАЛ web-dl"}, ["f" * 40]),
         ("ё/е normalization in tags", {"q": "елки"}, ["f" * 40]),
         ("all query terms are required", {"q": "сериал 4K"}, []),
-        ("case-insensitive tag filter", {"tag": "MOVIE"}, ["d" * 40, "g" * 40]),
-        ("ordinary tag takes priority over typed ID", {"tag": "tt12"}, ["e" * 40]),
+        ("case-insensitive tag filter", {"tag": "MOVIE"}, ["d" * 40, "g" * 40, "h" * 40]),
+        ("ordinary tag remains searchable", {"tag": "tt12"}, ["e" * 40]),
+        ("secondary-list tag remains searchable", {"tag": "secondary"}, ["h" * 40]),
         ("removed typed ID is absent", {"tag": "id:imdb:tt12"}, []),
-        ("single-list scope", {"q": "second", "lists": pubkey}, ["e" * 40]),
-        ("multi-list scope", {"q": "second", "lists": pubkey + "," + "f" * 64}, ["e" * 40]),
+        ("primary-list scope", {"q": "second", "lists": pubkey}, ["e" * 40]),
+        ("secondary-list scope", {"q": "second", "lists": pubkey2}, ["h" * 40]),
+        ("both-list scope", {"q": "second", "lists": pubkey + "," + pubkey2},
+         ["e" * 40, "h" * 40]),
+        ("both lists plus unknown list", {"q": "second", "lists": pubkey + "," + pubkey2 + "," + "f" * 64},
+         ["e" * 40, "h" * 40]),
         ("unknown-list scope does not broaden search",
          {"q": "second", "lists": "f" * 64}, []),
     )
@@ -230,13 +235,53 @@ def main():
         check("preloaded_cached_record_segments=1" in b_log,
               "B: reuses the previously held immutable segment for the newer version")
 
+        # A second signed list deliberately overlaps one infohash with the
+        # first and adds one unique record. This models a library assembled
+        # from multiple lists and makes cross-list de-duplication observable.
+        pk2_status, pk2_out = call("a", "/api/v1/publish", {"name": "Second Net list"})
+        pk2 = pk2_out.get("pubkey", "") if isinstance(pk2_out, dict) else ""
+        check(pk2_status == 201 and len(pk2) == 64, "A: second signed list created")
+        second_list_records = "\n".join((
+            json.dumps({"ih": "d" * 40, "title": "Revised Film", "tags": ["movie"]}),
+            json.dumps({"ih": "h" * 40, "title": "Second List Film",
+                        "tags": ["MOVIE", "secondary"]}),
+        )) + "\n"
+        call("a", f"/api/v1/publish/{pk2}/records", raw=second_list_records.encode())
+        pk2_status, pk2_release = call("a", f"/api/v1/publish/{pk2}/release", {})
+        check(pk2_status == 200 and pk2_release.get("seq") == 1
+              and pk2_release.get("net", {}).get("seeding"),
+              "A: second list version 1 seeded")
+
+        time.sleep(2)
+        status, _ = call("b", f"/api/v1/lists/{pk2}", {})
+        check(status == 202, "B: subscribes to the second list")
+        pk2_fetching = wait("B starts second-list metadata fetch", lambda:
+                            call("b", f"/api/v1/lists/{pk2}/status")[1].get("net", {}).get("fetching"))
+        check(bool(pk2_fetching), "B: second list metadata fetch starts")
+        status, _ = call("b", f"/api/v1/lists/{pk2}", {"peers": [hint]})
+        check(status == 202, "B: second-list publisher peer hint accepted")
+        got2 = wait("B takes the second list", lambda:
+                    next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk2 and item.get("seq") == 1
+                          and item.get("net", {}).get("records_ready")), None))
+        check(bool(got2) and not got2.get("own"), "B: verifies the second list")
+        check(wait("B seeds the second list", lambda:
+                   next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                         if item.get("pubkey") == pk2 and item.get("net", {}).get("seeding")), None), 20),
+              "B: second list becomes a verified holder")
+
         # Compare the exact same query matrix on the publisher and first
         # independent holder before A exits. Expected hash sets make this more
         # than a self-consistency check: both nodes must expose the full catalog.
-        a_search = search_snapshot("a", pk, "A source")
-        b_search = search_snapshot("b", pk, "B first holder")
+        a_search = search_snapshot("a", pk, pk2, "A source")
+        b_search = search_snapshot("b", pk, pk2, "B first holder")
         check(a_search == b_search,
               "A source and B first holder return identical exact search hash sets")
+        shared = call("b", "/api/v1/catalog/search?q=REVISED&limit=500")[1]["results"]
+        shared_row = next((row for row in shared if row.get("hash") == "d" * 40), None)
+        check(len(shared) == 1 and shared_row is not None
+              and set(shared_row.get("lists", [])) == {pk, pk2},
+              "B: a shared infohash is de-duplicated with both list sources retained")
 
         # the directory swarm: C holds no list, learns of this one and of its holders
         # Directory peers form a graph, not a guaranteed full mesh. C can learn via
@@ -290,7 +335,13 @@ def main():
         b_uploaded_before = b_net_before.get("uploaded_payload_bytes")
         check(b_status == 200 and b_net_before.get("seeding")
               and isinstance(b_uploaded_before, int) and b_uploaded_before >= 0,
-              "B: read the version-torrent payload upload counter before D starts")
+              "B: read the primary version-torrent upload counter before D starts")
+        b2_status, b2_snapshot = call("b", f"/api/v1/lists/{pk2}/status")
+        b2_net_before = b2_snapshot.get("net", {}) if isinstance(b2_snapshot, dict) else {}
+        b2_uploaded_before = b2_net_before.get("uploaded_payload_bytes")
+        check(b2_status == 200 and b2_net_before.get("seeding")
+              and isinstance(b2_uploaded_before, int) and b2_uploaded_before >= 0,
+              "B: read the second-list version-torrent upload counter before D starts")
 
         late_proc = start(daemon, root, "d", bootstrap_nodes=("b",))
         procs.append(late_proc)
@@ -333,8 +384,32 @@ def main():
             20,
         )
         check(b_upload_after is not None,
-              "B: served actual version-torrent payload after publisher shutdown "
+              "B: served actual primary version-torrent payload after publisher shutdown "
               f"({b_upload_after - b_uploaded_before if b_upload_after is not None else 0} new bytes)")
+
+        status, _ = call("d", f"/api/v1/lists/{pk2}", {})
+        check(status == 202, "D: subscribes to the second list after A is offline")
+        d2_latest = wait(
+            "D receives and verifies the second list from B",
+            lambda: next((item for item in call("d", "/api/v1/lists")[1]["lists"]
+                          if item.get("pubkey") == pk2 and item.get("seq") == 1
+                          and item.get("net", {}).get("records_ready")), None),
+            90,
+        )
+        check(bool(d2_latest) and not d2_latest.get("own"),
+              "D: receives the second signed list as a non-owner")
+        b2_upload_after = wait(
+            "B uploads second-list version payload while D subscribes after A is offline",
+            lambda: (
+                (value := call("b", f"/api/v1/lists/{pk2}/status")[1]
+                 .get("net", {}).get("uploaded_payload_bytes"))
+                if isinstance(value, int) and value > b2_uploaded_before else None
+            ),
+            20,
+        )
+        check(b2_upload_after is not None,
+              "B: served actual second-list payload after publisher shutdown "
+              f"({b2_upload_after - b2_uploaded_before if b2_upload_after is not None else 0} new bytes)")
 
         d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
         check([item["hash"] for item in d_second] == ["e" * 40],
@@ -353,9 +428,14 @@ def main():
         # The late subscriber must expose exactly the same complete search
         # result sets as both the publisher and first holder, not merely a few
         # spot-checked titles after metadata verification.
-        d_search = search_snapshot("d", pk, "D late subscriber")
+        d_search = search_snapshot("d", pk, pk2, "D late subscriber")
         check(b_search == d_search,
               "B first holder and D late subscriber return identical exact search hash sets")
+        shared_d = call("d", "/api/v1/catalog/search?q=REVISED&limit=500")[1]["results"]
+        shared_d_row = next((row for row in shared_d if row.get("hash") == "d" * 40), None)
+        check(len(shared_d) == 1 and shared_d_row is not None
+              and set(shared_d_row.get("lists", [])) == {pk, pk2},
+              "D: shared infohash is de-duplicated with both list sources retained")
 
         d_seeding = wait(
             "D becomes the next version-torrent holder",
@@ -365,10 +445,18 @@ def main():
             20,
         )
         check(bool(d_seeding), "D: verified late subscriber becomes a new holder")
+        d2_seeding = next((item for item in call("d", "/api/v1/lists")[1]["lists"]
+                           if item.get("pubkey") == pk2 and item.get("seq") == 1
+                           and item.get("net", {}).get("seeding")), None)
+        check(bool(d2_seeding), "D: becomes a holder for the second list too")
         b_still_seeding = next((item for item in call("b", "/api/v1/lists")[1]["lists"]
                                 if item.get("pubkey") == pk and item.get("seq") == 2
                                 and item.get("net", {}).get("seeding")), None)
-        check(bool(b_still_seeding), "B: continues seeding after D has received the catalog")
+        b2_still_seeding = next((item for item in call("b", "/api/v1/lists")[1]["lists"]
+                                 if item.get("pubkey") == pk2 and item.get("seq") == 1
+                                 and item.get("net", {}).get("seeding")), None)
+        check(bool(b_still_seeding) and bool(b2_still_seeding),
+              "B: continues seeding both lists after D has received them")
         print("PASS MediaMesh publisher-offline propagation: B -> late D")
     finally:
         for p in procs:
