@@ -36,6 +36,8 @@ The native API and MediaMesh catalog operations share this versioned namespace.
 | `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` | Login, session check and logout |
 | `GET/POST /api/v1/users`, `PUT/DELETE /api/v1/users/{id}` | Rank-based user management |
 | `GET /api/v1/library/torrents`, `GET /api/v1/library/categories` | The authenticated user's library |
+| `GET /api/v1/history?since=` | The authenticated user's viewing history, newest activity first |
+| `GET/PUT/DELETE /api/v1/torrents/{hash}/files/{index}/progress` | Per-file playback position and watched state |
 | `POST /api/v1/torrents` | Add a magnet, supported link, `torrs://` card or multipart `.torrent` |
 | `GET/PUT/DELETE /api/v1/torrents/{hash}` | Read, update or remove a library membership |
 | `GET /api/v1/torrents/{hash}/files/{index}/stream` | Authenticated Range-capable media stream |
