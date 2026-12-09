@@ -65,7 +65,7 @@ class IdentifierTagTests(unittest.TestCase):
 
     def test_identifiers_are_kept_and_categories_remain_first(self):
         tags = normalize_tags(
-            ["Drama", "Sci-Fi", "imdb:tt0133093"],
+            ["category:Drama", "category:Sci-Fi", "id:imdb:tt0133093"],
             identifiers={"kinopoisk": 301, "tmdb": "42"},
         )
         self.assertEqual(tags, [
