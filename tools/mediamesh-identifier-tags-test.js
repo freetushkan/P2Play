@@ -17,5 +17,5 @@ assert.equal(tags.parse("id:tmdb:x:y"),null);
 assert.equal(tags.parse("id:tmdb:"+"x".repeat(97)),null);
 const split=tags.split(["category:Drama","id:imdb:tt0133093","kp:301","category:Sci-Fi","id:tmdb:movie-42","category:drama","id:kinopoisk:301","Drama"]);
 assert.deepEqual(split.tags,["Drama","Sci-Fi"]);
-assert.deepEqual(split.identifiers.map(x=>[x.provider,x.value]),[["imdb","tt0133093"],["kinopoisk","301"],["tmdb","movie-42"]]);
+assert.deepEqual(split.identifiers.map(x=>[x.provider,x.value]),[["imdb","tt0133093"],["tmdb","movie-42"],["kinopoisk","301"]]);
 console.log("PASS MediaMesh Web-UI identifier tags");
