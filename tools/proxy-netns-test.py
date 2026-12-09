@@ -34,7 +34,6 @@ SPEC.loader.exec_module(FIXTURE)
 USERNAME = "proxy-netns-user"
 PASSWORD = "proxy-netns-password"
 TOKEN = "ts_proxy_netns_test"
-BASIC = "Basic " + base64.b64encode(b"owner:test").decode()
 RELAY_FIRST, RELAY_LAST = 30000, 30100
 
 
@@ -312,14 +311,15 @@ class NamespacedPublisher:
         if self.proc.poll() is not None:
             return False
         try:
-            return self.call("/echo")[0] == 200
+            return self.call("/api/v1/system/ping")[0] == 200
         except (OSError, urllib.error.URLError):
             return False
 
-    def call(self, path, body=None):
+    def call(self, path, body=None, method=None):
         payload = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.base + path, data=payload)
-        request.add_header("Authorization", BASIC)
+        request_method = method or ("GET" if body is None else "POST")
+        request = urllib.request.Request(self.base + path, data=payload, method=request_method)
+        request.add_header("Authorization", "Bearer " + TOKEN)
         if body is not None:
             request.add_header("Content-Type", "application/json")
         try:
@@ -341,8 +341,8 @@ class NamespacedPublisher:
             "magnet:?xt=urn:btih:" + suffix * 40
             + f"&x.pe={self.netns.host_ip}:{peer.port}"
         )
-        status, body = self.call("/torrents", {"action": "add", "link": magnet})
-        FIXTURE.check(status == 200, f"namespaced magnet {suffix[0]} accepted ({body})")
+        status, body = self.call("/api/v1/torrents", {"link": magnet})
+        FIXTURE.check(status == 201, f"namespaced magnet {suffix[0]} accepted ({body})")
 
     def close(self):
         if self.proc.poll() is None:
