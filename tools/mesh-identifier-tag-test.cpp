@@ -34,6 +34,7 @@ int main() {
     assert(!parseIdentifierTag("id:tmdb:" + std::string(97, 'x')));
 
     assert(isIdentifierTag("id:imdb:tt0133093"));
+    assert(!isIdentifierTag("kinopoisk:301"));
     assert(!isIdentifierTag("imdb:tt0133093"));
     assert(!isIdentifierTag("kp:301"));
     assert(!isIdentifierTag("drama"));
