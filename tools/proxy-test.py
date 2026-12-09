@@ -647,6 +647,59 @@ def direct_restart(args, root):
         proxy.close()
 
 
+def force_encrypt_handshake(args, root):
+    """Prove forced MSE/PE accepts encrypted peers and refuses plaintext handshakes."""
+    protocol = b"\x13BitTorrent protocol"
+    info_hash = "f" * 40
+    peer_id = b"-PT0001-" + b"012345678901"
+    handshake = protocol + b"\x00" * 8 + bytes.fromhex(info_hash) + peer_id
+
+    def inbound_handshake(node, peer_port):
+        with socket.create_connection(("127.0.0.1", peer_port), timeout=5) as client:
+            client.settimeout(2)
+            client.sendall(handshake)
+            try:
+                return exact(client, 68)
+            except (OSError, EOFError):
+                return b""
+
+    plain_settings = config()
+    plain_port = plain_settings["PeersListenPort"]
+    plain_node = Publisher(args, root, plain_settings)
+    try:
+        status, _ = plain_node.call("/torrents", {"action": "add",
+                                                    "link": "magnet:?xt=urn:btih:" + info_hash})
+        check(status == 200, "plaintext control magnet accepted")
+        plain_reply = inbound_handshake(plain_node, plain_port)
+        check(plain_reply.startswith(protocol),
+              "unenforced control node accepts a valid incoming plaintext BitTorrent handshake")
+    finally:
+        plain_node.close()
+
+    settings = config()
+    settings["ForceEncrypt"] = True
+    peer_port = settings["PeersListenPort"]
+    node = Publisher(args, root, settings)
+    peer = PeerTrap()
+    try:
+        status, _ = node.call("/torrents", {"action": "add",
+                                             "link": "magnet:?xt=urn:btih:" + info_hash})
+        check(status == 200, "ForceEncrypt magnet accepted")
+        encrypted_reply = inbound_handshake(node, peer_port)
+        check(not encrypted_reply.startswith(protocol),
+              "ForceEncrypt refuses an incoming plaintext BitTorrent handshake")
+
+        node.add_peer(peer, suffix="f")
+        check(wait(lambda: bool(peer.data), 20),
+              "ForceEncrypt attempts an outgoing MSE/PE peer connection")
+        time.sleep(1)
+        check(all(not payload.startswith(protocol) for payload in peer.data),
+              "ForceEncrypt does not downgrade outgoing peers to a plaintext handshake")
+    finally:
+        node.close()
+        peer.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("daemon", help="p2playd executable")
@@ -661,6 +714,7 @@ def main():
     try:
         invalid_startup(args, root)
         direct_restart(args, root)
+        force_encrypt_handshake(args, root)
         healthy(args, root, auth=True)
         healthy(args, root, auth=False)
         for mode in ("dead", "reject-auth", "reject-udp", "drop"):
