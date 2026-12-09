@@ -17,7 +17,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from identifier_tags import normalize_tags
+from identifier_tags import canonical_category_tag, normalize_tags
 
 MAX_IMPORT_BYTES = 256 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
@@ -365,12 +365,17 @@ def _categories(value: Any, mapping: Dict[str, Any], line: int) -> List[str]:
     for category in _strings(value, "category", line):
         mapped = mapping.get(category.casefold(), category)
         if isinstance(mapped, str):
-            result.append(mapped)
+            values = [mapped]
         elif isinstance(mapped, list) and all(isinstance(x, str) for x in mapped):
-            result.extend(mapped)
+            values = mapped
         else:
             raise PublisherError(f"line {line}: category map value for {category!r} must be a string or string array")
-    return _strings(result, "mapped tags", line)
+        for value in values:
+            tag = canonical_category_tag(value)
+            if not tag:
+                raise PublisherError(f"line {line}: invalid mapped category label {value!r}")
+            result.append(tag)
+    return list(dict.fromkeys(result))
 
 
 def _local_file(value: Any, base_dir: Path, field: str, limit: int, line: int) -> bytes:
