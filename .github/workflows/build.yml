@@ -82,6 +82,11 @@ jobs:
           python3 -I tools/meshnet-test.py build/src/app/p2playd
           python3 -I tools/grabber-test.py
           python3 -I tools/identifier-tags-test.py
+      - name: SOCKS5 proxy integration tests
+        run: |
+          exec > >(tee -a job.log) 2>&1
+          python3 -I tools/proxy-test.py build/src/app/p2playd --trace
+          python3 -I tools/proxy-dante-test.py build/src/app/p2playd --trace
       - name: MediaMesh integration tests
         run: |
           exec > >(tee -a job.log) 2>&1
