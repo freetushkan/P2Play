@@ -235,6 +235,15 @@ def main():
         )
         check(bool(b_latest), "B: first subscriber remains a verified seeding holder")
 
+        # Capture B's cumulative payload upload before D exists. After A has exited,
+        # B is the only node that still has the version torrent; C is discovery-only.
+        b_status, b_snapshot = call("b", f"/api/v1/lists/{pk}/status")
+        b_net_before = b_snapshot.get("net", {}) if isinstance(b_snapshot, dict) else {}
+        b_uploaded_before = b_net_before.get("uploaded_payload_bytes")
+        check(b_status == 200 and b_net_before.get("seeding")
+              and isinstance(b_uploaded_before, int) and b_uploaded_before >= 0,
+              "B: read the version-torrent payload upload counter before D starts")
+
         late_proc = start(daemon, root, "d", bootstrap_nodes=("b",))
         procs.append(late_proc)
         time.sleep(2)
@@ -263,6 +272,19 @@ def main():
         check(d_latest.get("net", {}).get("version_ih")
               == b_latest.get("net", {}).get("version_ih"),
               "D: receives the exact immutable version held by B")
+
+        b_upload_after = wait(
+            "B uploads version-torrent payload while D subscribes after A is offline",
+            lambda: (
+                (value := call("b", f"/api/v1/lists/{pk}/status")[1]
+                 .get("net", {}).get("uploaded_payload_bytes"))
+                if isinstance(value, int) and value > b_uploaded_before else None
+            ),
+            20,
+        )
+        check(b_upload_after is not None,
+              "B: served actual version-torrent payload after publisher shutdown "
+              f"({b_upload_after - b_uploaded_before if b_upload_after is not None else 0} new bytes)")
 
         d_second = call("d", "/api/v1/catalog/search?q=second")[1]["results"]
         check([item["hash"] for item in d_second] == ["e" * 40],
