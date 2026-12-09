@@ -26,7 +26,11 @@
     function parseCategory(tag) {
         if (typeof tag !== "string" || tag.indexOf("category:") !== 0) return null;
         var value = tag.slice(9);
-        if (!value || value.trim() !== value || value.length > 119 || /[\\x00-\\x1f\\x7f]/.test(value)) return null;
+        if (!value || value.trim() !== value || value.length > 119) return null;
+        for (var i = 0; i < value.length; i++) {
+            var code = value.charCodeAt(i);
+            if (code < 0x20 || code === 0x7f) return null;
+        }
         return value;
     }
     function split(inputTags) {
