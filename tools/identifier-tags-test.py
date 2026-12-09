@@ -45,7 +45,8 @@ class IdentifierTagTests(unittest.TestCase):
                          ["category:Movie", "id:imdb:tt0133093"])
 
     def test_legacy_and_untyped_tags_are_rejected(self):
-        for value in ("Movie", "imdb:tt0133093", "kp:301", "kinopoisk:301"):
+        for value in ("Movie", "imdb:tt0133093", "kp:301", "kinopoisk:301",
+                      " category:Movie", "category:Movie "):
             self.assertIsNone(parse_identifier_tag(value))
             with self.subTest(value=value), self.assertRaises(ValueError):
                 normalize_tags([value])
