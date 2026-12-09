@@ -87,6 +87,7 @@ jobs:
           exec > >(tee -a job.log) 2>&1
           python3 -I tools/proxy-test.py build/src/app/p2playd --trace
           python3 -I tools/proxy-dante-test.py build/src/app/p2playd --trace
+          python3 -I tools/proxy-netns-test.py build/src/app/p2playd
       - name: MediaMesh integration tests
         run: |
           exec > >(tee -a job.log) 2>&1
