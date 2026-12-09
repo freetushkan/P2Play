@@ -1107,10 +1107,19 @@ namespace p2p {
             }
             const auto &net = it->second;
             handle = net.fetching.is_valid() ? net.fetching : net.seeding;
+            std::vector<std::string> peerHintEndpoints = net.peers;
+            for (const auto &entry : net.holderPeers) {
+                for (const auto &endpoint : entry.second) {
+                    if (std::find(peerHintEndpoints.begin(), peerHintEndpoints.end(), endpoint)
+                        == peerHintEndpoints.end()) {
+                        peerHintEndpoints.push_back(endpoint);
+                    }
+                }
+            }
             j = {{"seeding", net.seeding.is_valid()}, {"fetching", net.fetching.is_valid()},
                  {"wanted", net.wanted}, {"meta_child", !net.metaParents.empty()},
                  {"selective", true}, {"records_ready", net.recordsReady},
-                 {"peer_hints", net.peers.size()},
+                 {"peer_hints", peerHintEndpoints.size()},
                  {"media_pending", net.mediaDeadlines.size()}, {"error", net.netError}};
             if (!net.versionIh.is_all_zeros()) {
                 j["version_ih"] = hexOf(net.versionIh.data(), 32);
