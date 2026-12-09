@@ -650,7 +650,8 @@ def direct_restart(args, root):
 def force_encrypt_handshake(args, root):
     """Prove forced MSE/PE accepts encrypted peers and refuses plaintext handshakes."""
     protocol = b"\x13BitTorrent protocol"
-    info_hash = "f" * 40
+    info_hash = "e" * 40
+    outgoing_hash = "f" * 40
     peer_id = b"-PT0001-" + b"012345678901"
     handshake = protocol + b"\x00" * 8 + bytes.fromhex(info_hash) + peer_id
 
@@ -689,7 +690,9 @@ def force_encrypt_handshake(args, root):
         check(not encrypted_reply.startswith(protocol),
               "ForceEncrypt refuses an incoming plaintext BitTorrent handshake")
 
-        node.add_peer(peer, suffix="f")
+        # Use a distinct infohash: adding a second magnet for an already active
+        # hash would reuse the existing torrent and ignore its new x.pe endpoint.
+        node.add_peer(peer, suffix=outgoing_hash[0])
         check(wait(lambda: bool(peer.data), 20),
               "ForceEncrypt attempts an outgoing MSE/PE peer connection")
         time.sleep(1)
