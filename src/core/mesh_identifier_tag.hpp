@@ -108,20 +108,20 @@ namespace p2p::MeshCategoryTag {
 
     // Canonical category tag: category:<non-empty label>. Labels are UTF-8 bytes
     // and may contain spaces/punctuation, but no control characters or edge spaces.
-    inline bool parseCategoryTag(const std::string &tag, std::string *out = nullptr) noexcept {
+    inline bool parseCategoryTag(const std::string &tag, std::string *out = nullptr) {
         constexpr char prefix[] = "category:";
         constexpr size_t prefixSize = sizeof(prefix) - 1;
         if (tag.size() <= prefixSize || tag.size() > 128 ||
             tag.compare(0, prefixSize, prefix) != 0) return false;
-        const std::string label = tag.substr(prefixSize);
-        if (label.empty() || label.front() == ' ' || label.back() == ' ' ||
-            label.front() == '\\t' || label.back() == '\\t' ||
-            label.front() == '\\r' || label.back() == '\\r' ||
-            label.front() == '\\n' || label.back() == '\\n') return false;
-        for (unsigned char ch : label) {
+        const size_t labelSize = tag.size() - prefixSize;
+        const char first = tag[prefixSize], last = tag.back();
+        if (first == ' ' || last == ' ' || first == '\\t' || last == '\\t' ||
+            first == '\\r' || last == '\\r' || first == '\\n' || last == '\\n') return false;
+        for (size_t i = prefixSize; i < tag.size(); ++i) {
+            const unsigned char ch = static_cast<unsigned char>(tag[i]);
             if (ch < 0x20 || ch == 0x7f) return false;
         }
-        if (out) *out = label;
+        if (out) *out = tag.substr(prefixSize, labelSize);
         return true;
     }
 
