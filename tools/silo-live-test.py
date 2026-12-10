@@ -261,10 +261,10 @@ class Seeder:
             "enable_natpmp": False,
             "allow_multiple_connections_per_ip": True,
         })
-        self.handle = self.session.add_torrent({
-            "ti": torrent_info,
-            "save_path": str(save_path),
-        })
+        params = lt.add_torrent_params()
+        params.ti = torrent_info
+        params.save_path = str(save_path)
+        self.handle = self.session.add_torrent(params)
         wait_for("local libtorrent seeder", lambda: (
             self.handle.status().state == lt.torrent_status.seeding
         ), 15)
@@ -428,9 +428,8 @@ def prepare_torrent(root, tracker_url, seed_port):
     folder.mkdir(parents=True)
     data = bytes((i * 73 + 19) % 256 for i in range(4 * 1024 * 1024))
     (folder / "playback-fixture.bin").write_bytes(data)
-    storage = lt.file_storage()
-    lt.add_files(storage, str(folder))
-    creator = lt.create_torrent(storage, 64 * 1024)
+    files = lt.list_files(str(folder))
+    creator = lt.create_torrent(files, 64 * 1024)
     creator.add_tracker(tracker_url)
     lt.set_piece_hashes(creator, str(folder.parent))
     info = lt.torrent_info(creator.generate())

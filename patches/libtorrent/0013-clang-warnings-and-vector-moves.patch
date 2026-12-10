@@ -25,7 +25,7 @@ diff --git a/include/libtorrent/sliding_average.hpp b/include/libtorrent/sliding
  		// fixed point
  		s *= 64;
 -		Int const deviation = (m_num_samples > 0) ? std::abs(m_mean - s) : 0;
-+		Int const deviation = (m_num_samples > 0) ? std::llabs(static_cast<long long>(m_mean - s)) : 0;
++		Int const deviation = (m_num_samples > 0) ? static_cast<Int>(std::llabs(static_cast<long long>(m_mean) - static_cast<long long>(s))) : 0;
  
 diff --git a/src/alert.cpp b/src/alert.cpp
 --- a/src/alert.cpp

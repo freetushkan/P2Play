@@ -128,28 +128,3 @@ if (P2P_PLATFORM_DEFINES)
     target_compile_definitions(torrent-rasterbar PUBLIC ${P2P_PLATFORM_DEFINES})
 endif ()
 
-# Console builds deliberately disable interface enumeration. Keep its
-# now-unreachable helpers quiet without changing warnings for application code.
-if (PLATFORM_PS4 OR PLATFORM_SWITCH)
-    if (CMAKE_CXX_COMPILER_ID MATCHES Clang)
-        target_compile_options(torrent-rasterbar PRIVATE
-            -Wno-unused-function
-            -Wno-unused-member-function
-        )
-    elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(torrent-rasterbar PRIVATE -Wno-unused-function)
-    endif ()
-endif ()
-
-# Android's libtorrent build uses Clang -Weverything. These legacy diagnostics
-# are confined to the vendored dependency; keep p2play_core and pPlay warnings
-# fully enabled.
-if (PLATFORM_ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES Clang)
-    target_compile_options(torrent-rasterbar PRIVATE
-        -Wno-format
-        -Wno-sign-conversion
-        -Wno-shorten-64-to-32
-        -Wno-implicit-int-conversion
-        -Wno-unused-function
-    )
-endif ()
