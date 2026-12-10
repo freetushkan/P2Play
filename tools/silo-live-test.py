@@ -12,6 +12,7 @@ uses a local HTTP tracker and a loopback libtorrent seeder; no public tracker is
 used.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.server
 import json
@@ -572,20 +573,36 @@ def main():
               isinstance(p2play_details["file_stats"][0].get("index"), int),
               "P2Play exposes only the native torrent file index")
         p2play_file = p2play_details["file_stats"][0]["index"]
+        # Start two HTTP readers together, split across the same file. Both
+        # requests deliberately use the same owner token: reader windows must
+        # coexist instead of replacing one another or serializing the token.
+        split = len(media_bytes) // 2
+        ranges = ((0, split - 1), (split, len(media_bytes) - 1))
+        start_barrier = threading.Barrier(len(ranges))
+
+        def stream_range(byte_range):
+            start, end = byte_range
+            start_barrier.wait(timeout=10)
+            return http_request(
+                subscriber.base,
+                f"/api/v1/torrents/{infohash}/files/{p2play_file}/stream",
+                headers={"Range": f"bytes={start}-{end}"},
+                bearer=P2P_TOKEN,
+                timeout=90,
+            )
+
         p2play_stream_started = time.monotonic()
-        status, p2play_streamed, p2play_headers = http_request(
-            subscriber.base,
-            f"/api/v1/torrents/{infohash}/files/{p2play_file}/stream",
-            headers={"Range": f"bytes=0-{len(media_bytes) - 1}"},
-            bearer=P2P_TOKEN,
-            timeout=90,
-        )
+        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            futures = [pool.submit(stream_range, byte_range) for byte_range in ranges]
+            results = [future.result(timeout=100) for future in futures]
         p2play_stream_seconds = time.monotonic() - p2play_stream_started
-        check(status == 206 and p2play_streamed == media_bytes
-              and p2play_headers.get("Content-Range", "").startswith(f"bytes 0-{len(media_bytes) - 1}/"),
-              "P2Play's native RAM-backed stream delivers the complete 4 MiB torrent from the local seeder")
+
+        for (start, end), (status, streamed, headers) in zip(ranges, results):
+            check(status == 206 and streamed == media_bytes[start:end + 1]
+                  and headers.get("Content-Range", "").startswith(f"bytes {start}-{end}/"),
+                  f"P2Play serves concurrent byte range {start}-{end} with the same owner token")
         check(p2play_stream_seconds < 90,
-              f"P2Play streams 4 MiB through RAM in {p2play_stream_seconds:.2f} seconds")
+              f"P2Play serves two concurrent RAM-backed streams in {p2play_stream_seconds:.2f} seconds")
 
         status, p2play_cache, _ = subscriber.call(f"/api/v1/torrents/{infohash}/cache")
         check(status == 200 and p2play_cache.get("storage") == "ram"
