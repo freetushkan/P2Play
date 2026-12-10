@@ -1,0 +1,121 @@
+diff --git a/src/torrent_info.cpp b/src/torrent_info.cpp
+--- a/src/torrent_info.cpp
++++ b/src/torrent_info.cpp
+@@ -80,5 +80,7 @@
++#if __cplusplus < 201703L
+ 	constexpr torrent_info_flags_t torrent_info::multifile;
+ 	constexpr torrent_info_flags_t torrent_info::private_torrent;
+ 	constexpr torrent_info_flags_t torrent_info::i2p;
+ 	constexpr torrent_info_flags_t torrent_info::ssl_torrent;
+ 	constexpr torrent_info_flags_t torrent_info::v2_has_piece_hashes;
+#endif
+diff --git a/src/session_impl.cpp b/src/session_impl.cpp
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -201,9 +201,11 @@
++#if __cplusplus < 201703L
+ 	constexpr listen_socket_flags_t listen_socket_t::accept_incoming;
+ 	constexpr listen_socket_flags_t listen_socket_t::local_network;
+ 	constexpr listen_socket_flags_t listen_socket_t::was_expanded;
+ 	constexpr listen_socket_flags_t listen_socket_t::proxy;
+ 
+ 	constexpr ip_source_t session_interface::source_dht;
+ 	constexpr ip_source_t session_interface::source_peer;
+ 	constexpr ip_source_t session_interface::source_tracker;
+ 	constexpr ip_source_t session_interface::source_router;
+#endif
+diff --git a/src/torrent_handle.cpp b/src/torrent_handle.cpp
+--- a/src/torrent_handle.cpp
++++ b/src/torrent_handle.cpp
+@@ -69,24 +69,26 @@
++#if __cplusplus < 201703L
+ 	constexpr resume_data_flags_t torrent_handle::flush_disk_cache;
+ 	constexpr resume_data_flags_t torrent_handle::save_info_dict;
+ 	constexpr resume_data_flags_t torrent_handle::only_if_modified;
+ 	constexpr resume_data_flags_t torrent_handle::if_counters_changed;
+ 	constexpr resume_data_flags_t torrent_handle::if_download_progress;
+ 	constexpr resume_data_flags_t torrent_handle::if_config_changed;
+ 	constexpr resume_data_flags_t torrent_handle::if_state_changed;
+ 	constexpr resume_data_flags_t torrent_handle::if_metadata_changed;
+ 
+ 	constexpr add_piece_flags_t torrent_handle::overwrite_existing;
+ 	constexpr pause_flags_t torrent_handle::graceful_pause;
+ 	constexpr pause_flags_t torrent_handle::clear_disk_cache;
+ 	constexpr deadline_flags_t torrent_handle::alert_when_available;
+ 	constexpr reannounce_flags_t torrent_handle::ignore_min_interval;
+ 	constexpr file_progress_flags_t torrent_handle::piece_granularity;
+ 
+ 	constexpr status_flags_t torrent_handle::query_distributed_copies;
+ 	constexpr status_flags_t torrent_handle::query_accurate_download_counters;
+ 	constexpr status_flags_t torrent_handle::query_last_seen_complete;
+ 	constexpr status_flags_t torrent_handle::query_pieces;
+ 	constexpr status_flags_t torrent_handle::query_verified_pieces;
+ 	constexpr status_flags_t torrent_handle::query_torrent_file;
+ 	constexpr status_flags_t torrent_handle::query_name;
+ 	constexpr status_flags_t torrent_handle::query_save_path;
+#endif
+diff --git a/src/torrent_status.cpp b/src/torrent_status.cpp
+--- a/src/torrent_status.cpp
++++ b/src/torrent_status.cpp
+@@ -38,5 +38,7 @@
++#if __cplusplus < 201703L
+ 	file_index_t constexpr torrent_status::error_file_none;
+ 	file_index_t constexpr torrent_status::error_file_ssl_ctx;
+ 	file_index_t constexpr torrent_status::error_file_exception;
+ 	file_index_t constexpr torrent_status::error_file_partfile;
+ 	file_index_t constexpr torrent_status::error_file_metadata;
+#endif
+diff --git a/src/tracker_manager.cpp b/src/tracker_manager.cpp
+--- a/src/tracker_manager.cpp
++++ b/src/tracker_manager.cpp
+@@ -52,2 +52,4 @@
++#if __cplusplus < 201703L
+ constexpr tracker_request_flags_t tracker_request::scrape_request;
+ constexpr tracker_request_flags_t tracker_request::i2p;
+#endif
+diff --git a/src/udp_socket.cpp b/src/udp_socket.cpp
+--- a/src/udp_socket.cpp
++++ b/src/udp_socket.cpp
+@@ -1068,4 +1068,6 @@
++#if __cplusplus < 201703L
+ constexpr udp_send_flags_t udp_socket::peer_connection;
+ constexpr udp_send_flags_t udp_socket::tracker_connection;
+ constexpr udp_send_flags_t udp_socket::dont_queue;
+ constexpr udp_send_flags_t udp_socket::dont_fragment;
+#endif
+diff --git a/src/torrent.cpp b/src/torrent.cpp
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -153,2 +153,4 @@
++#if __cplusplus < 201703L
+ 	constexpr web_seed_flag_t torrent::ephemeral;
+ 	constexpr web_seed_flag_t torrent::no_local_ips;
+#endif
+diff --git a/src/kademlia/rpc_manager.cpp b/src/kademlia/rpc_manager.cpp
+--- a/src/kademlia/rpc_manager.cpp
++++ b/src/kademlia/rpc_manager.cpp
+@@ -73,8 +73,10 @@
++#if __cplusplus < 201703L
+ constexpr observer_flags_t observer::flag_queried;
+ constexpr observer_flags_t observer::flag_initial;
+ constexpr observer_flags_t observer::flag_no_id;
+ constexpr observer_flags_t observer::flag_short_timeout;
+ constexpr observer_flags_t observer::flag_failed;
+ constexpr observer_flags_t observer::flag_ipv6_address;
+ constexpr observer_flags_t observer::flag_alive;
+ constexpr observer_flags_t observer::flag_done;
+#endif
+diff --git a/src/kademlia/routing_table.cpp b/src/kademlia/routing_table.cpp
+--- a/src/kademlia/routing_table.cpp
++++ b/src/kademlia/routing_table.cpp
+@@ -67,1 +67,3 @@
++#if __cplusplus < 201703L
+ constexpr find_nodes_flags_t routing_table::include_failed;
+#endif
+diff --git a/src/kademlia/traversal_algorithm.cpp b/src/kademlia/traversal_algorithm.cpp
+--- a/src/kademlia/traversal_algorithm.cpp
++++ b/src/kademlia/traversal_algorithm.cpp
+@@ -56,1 +56,3 @@
++#if __cplusplus < 201703L
+ constexpr traversal_flags_t traversal_algorithm::short_timeout;
+#endif
