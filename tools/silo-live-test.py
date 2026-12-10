@@ -593,7 +593,9 @@ def main():
 
         # Keep the local seeder slow enough to observe both reader windows at
         # once, then restore unlimited upload before the Silo portion of the test.
-        seeder.session.apply_settings({"upload_rate_limit": 512 * 1024})
+        # Apply the cap to this torrent handle rather than the whole session:
+        # it remains effective even if session settings are refreshed elsewhere.
+        seeder.handle.set_upload_limit(256 * 1024)
         p2play_stream_started = time.monotonic()
         concurrent_readers_seen = False
         try:
@@ -610,7 +612,7 @@ def main():
                     time.sleep(0.1)
                 results = [future.result(timeout=100) for future in futures]
         finally:
-            seeder.session.apply_settings({"upload_rate_limit": 0})
+            seeder.handle.set_upload_limit(-1)
         p2play_stream_seconds = time.monotonic() - p2play_stream_started
         check(concurrent_readers_seen,
               "P2Play exposes two active reader windows for one torrent at the same time")
