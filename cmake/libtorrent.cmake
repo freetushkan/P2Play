@@ -28,8 +28,18 @@ function(p2p_lt_tree_is out)
     execute_process(COMMAND ${CMAKE_COMMAND} -E env GIT_INDEX_FILE=${index} git read-tree HEAD
             WORKING_DIRECTORY ${P2P_LT_DIR} RESULT_VARIABLE r OUTPUT_QUIET ERROR_QUIET)
     if (r EQUAL 0 AND ARGN)
-        execute_process(COMMAND ${CMAKE_COMMAND} -E env GIT_INDEX_FILE=${index} git apply --cached ${ARGN}
-                WORKING_DIRECTORY ${P2P_LT_DIR} RESULT_VARIABLE r OUTPUT_QUIET ERROR_QUIET)
+        foreach (patch IN LISTS ARGN)
+            execute_process(COMMAND ${CMAKE_COMMAND} -E env GIT_INDEX_FILE=${index} git apply --cached "${patch}"
+                    WORKING_DIRECTORY ${P2P_LT_DIR} RESULT_VARIABLE r
+                    OUTPUT_VARIABLE patch_output ERROR_VARIABLE patch_error)
+            if (NOT r EQUAL 0)
+                message(STATUS "libtorrent patch failed: ${patch}")
+                if (patch_output OR patch_error)
+                    message(STATUS "${patch_output}${patch_error}")
+                endif ()
+                break()
+            endif ()
+        endforeach ()
     endif ()
     if (NOT r EQUAL 0)
         set(${out} -1 PARENT_SCOPE)
