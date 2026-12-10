@@ -236,8 +236,10 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y pacman-package-manager libarchive-tools cmake make curl xz-utils
 
-          # Match the package-owned prefix permissions and avoid repeated pacman warnings.
+          # Keep the package prefix standard while giving the runner its separate Boost cache directory.
           sudo chmod 755 /opt
+          sudo mkdir -p "$BOOST_HEADERS"
+          sudo chown "$(id -un):$(id -gn)" "$BOOST_HEADERS"
           sudo tee -a /etc/pacman.conf > /dev/null <<TEXT
           [pacbrew]
           SigLevel = Optional TrustAll

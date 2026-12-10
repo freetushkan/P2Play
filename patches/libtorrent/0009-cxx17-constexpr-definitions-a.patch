@@ -10,13 +10,13 @@ diff --git a/src/alert.cpp b/src/alert.cpp
  	constexpr alert_category_t alert::tracker_notification;
  	constexpr alert_category_t alert::connect_notification;
  	constexpr alert_category_t alert::status_notification;
-#endif
++#endif
 @@ -83,3 +85,5 @@
 +#if __cplusplus < 201703L
  	constexpr alert_category_t alert::ip_block_notification;
  	constexpr alert_category_t alert::performance_warning;
  	constexpr alert_category_t alert::dht_notification;
-#endif
++#endif
 @@ -89,14 +93,16 @@
 +#if __cplusplus < 201703L
  	constexpr alert_category_t alert::session_log_notification;
@@ -33,7 +33,7 @@ diff --git a/src/alert.cpp b/src/alert.cpp
  	constexpr alert_category_t alert::block_progress_notification;
  
  	constexpr alert_category_t alert::all_categories;
-#endif
++#endif
 @@ -2659,17 +2665,19 @@
 +#if __cplusplus < 201703L
  	constexpr picker_flags_t picker_log_alert::partial_ratio;
@@ -53,7 +53,7 @@ diff --git a/src/alert.cpp b/src/alert.cpp
  	constexpr picker_flags_t picker_log_alert::backup2;
  	constexpr picker_flags_t picker_log_alert::end_game;
  	constexpr picker_flags_t picker_log_alert::extent_affinity;
-#endif
++#endif
 @@ -3193,53 +3201,55 @@
 +#if __cplusplus < 201703L
  	constexpr alert_category_t torrent_removed_alert::static_category;
@@ -109,7 +109,7 @@ diff --git a/src/alert.cpp b/src/alert.cpp
  	constexpr alert_category_t peer_blocked_alert::static_category;
  	constexpr alert_category_t dht_announce_alert::static_category;
  	constexpr alert_category_t dht_get_peers_alert::static_category;
-#endif
++#endif
 @@ -3249,42 +3259,44 @@
 +#if __cplusplus < 201703L
  	constexpr alert_category_t cache_flushed_alert::static_category;
@@ -154,7 +154,7 @@ diff --git a/src/alert.cpp b/src/alert.cpp
  	constexpr alert_category_t piece_info_alert::static_category;
  	constexpr alert_category_t piece_availability_alert::static_category;
  	constexpr alert_category_t tracker_list_alert::static_category;
-#endif
++#endif
 diff --git a/src/disk_interface.cpp b/src/disk_interface.cpp
 --- a/src/disk_interface.cpp
 +++ b/src/disk_interface.cpp
@@ -165,7 +165,7 @@ diff --git a/src/disk_interface.cpp b/src/disk_interface.cpp
  constexpr disk_job_flags_t disk_interface::volatile_read;
  constexpr disk_job_flags_t disk_interface::v1_hash;
  constexpr disk_job_flags_t disk_interface::flush_piece;
-#endif
++#endif
 diff --git a/src/create_torrent.cpp b/src/create_torrent.cpp
 --- a/src/create_torrent.cpp
 +++ b/src/create_torrent.cpp
@@ -173,7 +173,7 @@ diff --git a/src/create_torrent.cpp b/src/create_torrent.cpp
 +#if __cplusplus < 201703L
  	constexpr create_flags_t create_torrent::modification_time;
  	constexpr create_flags_t create_torrent::symlinks;
-#endif
++#endif
 @@ -76,6 +78,8 @@
 +#if __cplusplus < 201703L
  	constexpr create_flags_t create_torrent::v2_only;
@@ -182,7 +182,7 @@ diff --git a/src/create_torrent.cpp b/src/create_torrent.cpp
  	constexpr create_flags_t create_torrent::no_attributes;
  	constexpr create_flags_t create_torrent::canonical_files_no_tail_padding;
  	constexpr create_flags_t create_torrent::allow_odd_piece_size;
-#endif
++#endif
 diff --git a/src/file_storage.cpp b/src/file_storage.cpp
 --- a/src/file_storage.cpp
 +++ b/src/file_storage.cpp
@@ -192,12 +192,12 @@ diff --git a/src/file_storage.cpp b/src/file_storage.cpp
  	constexpr file_flags_t file_storage::flag_hidden;
  	constexpr file_flags_t file_storage::flag_executable;
  	constexpr file_flags_t file_storage::flag_symlink;
-#endif
++#endif
 @@ -113,2 +115,4 @@
 +#if __cplusplus < 201703L
  constexpr aux::path_index_t aux::file_entry::no_path;
  constexpr aux::path_index_t aux::file_entry::path_is_absolute;
-#endif
++#endif
 diff --git a/src/mmap_disk_job.cpp b/src/mmap_disk_job.cpp
 --- a/src/mmap_disk_job.cpp
 +++ b/src/mmap_disk_job.cpp
@@ -206,7 +206,7 @@ diff --git a/src/mmap_disk_job.cpp b/src/mmap_disk_job.cpp
  	constexpr disk_job_flags_t mmap_disk_job::fence;
  	constexpr disk_job_flags_t mmap_disk_job::in_progress;
  	constexpr disk_job_flags_t mmap_disk_job::aborted;
-#endif
++#endif
 diff --git a/src/peer_info.cpp b/src/peer_info.cpp
 --- a/src/peer_info.cpp
 +++ b/src/peer_info.cpp
@@ -221,7 +221,7 @@ diff --git a/src/peer_info.cpp b/src/peer_info.cpp
  	constexpr peer_flags_t peer_info::outgoing_connection;
  	constexpr peer_flags_t peer_info::handshake;
  	constexpr peer_flags_t peer_info::connecting;
-#endif
++#endif
 @@ -56,24 +58,26 @@
 +#if __cplusplus < 201703L
  	constexpr peer_flags_t peer_info::on_parole;
@@ -248,20 +248,20 @@ diff --git a/src/peer_info.cpp b/src/peer_info.cpp
  	constexpr bandwidth_state_flags_t peer_info::bw_limit;
  	constexpr bandwidth_state_flags_t peer_info::bw_network;
  	constexpr bandwidth_state_flags_t peer_info::bw_disk;
-#endif
++#endif
 @@ -86,3 +90,5 @@
 +#if __cplusplus < 201703L
  	constexpr connection_type_t peer_info::standard_bittorrent;
  	constexpr connection_type_t peer_info::web_seed;
  	constexpr connection_type_t peer_info::http_seed;
-#endif
++#endif
 diff --git a/src/peer_list.cpp b/src/peer_list.cpp
 --- a/src/peer_list.cpp
 +++ b/src/peer_list.cpp
 @@ -148,1 +148,3 @@
 +#if __cplusplus < 201703L
  	constexpr erase_peer_flags_t peer_list::force_erase;
-#endif
++#endif
 diff --git a/src/piece_picker.cpp b/src/piece_picker.cpp
 --- a/src/piece_picker.cpp
 +++ b/src/piece_picker.cpp
@@ -285,7 +285,7 @@ diff --git a/src/piece_picker.cpp b/src/piece_picker.cpp
  	constexpr download_queue_t piece_picker::piece_pos::piece_open;
  	constexpr download_queue_t piece_picker::piece_pos::piece_downloading_reverse;
  	constexpr download_queue_t piece_picker::piece_pos::piece_full_reverse;
-#endif
++#endif
 diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
 --- a/src/peer_connection.cpp
 +++ b/src/peer_connection.cpp
@@ -293,7 +293,7 @@ diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
 +#if __cplusplus < 201703L
  	constexpr request_flags_t peer_connection::time_critical;
  	constexpr request_flags_t peer_connection::busy;
-#endif
++#endif
 @@ -116,5 +118,7 @@
 +#if __cplusplus < 201703L
  	constexpr piece_index_t piece_block_progress::invalid_index;
@@ -301,7 +301,7 @@ diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
  	constexpr disconnect_severity_t peer_connection_interface::normal;
  	constexpr disconnect_severity_t peer_connection_interface::failure;
  	constexpr disconnect_severity_t peer_connection_interface::peer_error;
-#endif
++#endif
 diff --git a/src/session.cpp b/src/session.cpp
 --- a/src/session.cpp
 +++ b/src/session.cpp
@@ -312,7 +312,7 @@ diff --git a/src/session.cpp b/src/session.cpp
  	constexpr feature_flags_t plugin::dht_request_feature;
  	constexpr feature_flags_t plugin::alert_feature;
  	constexpr feature_flags_t plugin::unknown_torrent_feature;
-#endif
++#endif
 @@ -60,8 +62,10 @@
 +#if __cplusplus < 201703L
  	constexpr torrent_list_index_t session_interface::torrent_state_updates;
@@ -323,12 +323,12 @@ diff --git a/src/session.cpp b/src/session.cpp
  	constexpr torrent_list_index_t session_interface::torrent_downloading_auto_managed;
  	constexpr torrent_list_index_t session_interface::torrent_seeding_auto_managed;
  	constexpr torrent_list_index_t session_interface::torrent_checking_auto_managed;
-#endif
++#endif
 @@ -71,2 +75,4 @@
 +#if __cplusplus < 201703L
  constexpr add_peer_flags_t torrent_plugin::first_time;
  constexpr add_peer_flags_t torrent_plugin::filtered;
-#endif
++#endif
 diff --git a/src/resolver.cpp b/src/resolver.cpp
 --- a/src/resolver.cpp
 +++ b/src/resolver.cpp
@@ -336,7 +336,7 @@ diff --git a/src/resolver.cpp b/src/resolver.cpp
 +#if __cplusplus < 201703L
  	constexpr resolver_flags resolver_interface::cache_only;
  	constexpr resolver_flags resolver_interface::abort_on_shutdown;
-#endif
++#endif
 diff --git a/src/session_handle.cpp b/src/session_handle.cpp
 --- a/src/session_handle.cpp
 +++ b/src/session_handle.cpp
@@ -347,16 +347,16 @@ diff --git a/src/session_handle.cpp b/src/session_handle.cpp
  	constexpr peer_class_t session_handle::local_peer_class_id;
  
  	constexpr save_state_flags_t session_handle::save_settings;
-#endif
++#endif
 @@ -63,1 +65,3 @@
 +#if __cplusplus < 201703L
  	constexpr save_state_flags_t session_handle::save_dht_state;
-#endif
++#endif
 @@ -74,2 +78,4 @@
 +#if __cplusplus < 201703L
  	constexpr save_state_flags_t session_handle::save_extension_state;
  	constexpr save_state_flags_t session_handle::save_ip_filter;
-#endif
++#endif
 @@ -83,6 +89,8 @@
 +#if __cplusplus < 201703L
  	constexpr session_flags_t session_handle::paused;
@@ -365,4 +365,4 @@ diff --git a/src/session_handle.cpp b/src/session_handle.cpp
  	constexpr remove_flags_t session_handle::delete_partfile;
  
  	constexpr reopen_network_flags_t session_handle::reopen_map_ports;
-#endif
++#endif
