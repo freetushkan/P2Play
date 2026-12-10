@@ -591,11 +591,28 @@ def main():
                 timeout=90,
             )
 
+        # Keep the local seeder slow enough to observe both reader windows at
+        # once, then restore unlimited upload before the Silo portion of the test.
+        seeder.session.apply_settings({"upload_rate_limit": 512 * 1024})
         p2play_stream_started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
-            futures = [pool.submit(stream_range, byte_range) for byte_range in ranges]
-            results = [future.result(timeout=100) for future in futures]
+        concurrent_readers_seen = False
+        try:
+            with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+                futures = [pool.submit(stream_range, byte_range) for byte_range in ranges]
+                while not all(future.done() for future in futures):
+                    cache_status, cache_state, _ = subscriber.call(
+                        f"/api/v1/torrents/{infohash}/cache"
+                    )
+                    if cache_status == 200 and len(cache_state.get("readers", [])) >= 2:
+                        concurrent_readers_seen = True
+                        break
+                    time.sleep(0.1)
+                results = [future.result(timeout=100) for future in futures]
+        finally:
+            seeder.session.apply_settings({"upload_rate_limit": 0})
         p2play_stream_seconds = time.monotonic() - p2play_stream_started
+        check(concurrent_readers_seen,
+              "P2Play exposes two active reader windows for one torrent at the same time")
 
         for (start, end), (status, streamed, headers) in zip(ranges, results):
             check(status == 206 and streamed == media_bytes[start:end + 1]
