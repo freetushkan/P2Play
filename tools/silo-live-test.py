@@ -603,7 +603,8 @@ def main():
                     cache_status, cache_state, _ = subscriber.call(
                         f"/api/v1/torrents/{infohash}/cache"
                     )
-                    if cache_status == 200 and len(cache_state.get("readers", [])) >= 2:
+                    if (cache_status == 200 and isinstance(cache_state, dict)
+                            and len(cache_state.get("readers", [])) >= 2):
                         concurrent_readers_seen = True
                         break
                     time.sleep(0.1)
