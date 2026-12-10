@@ -236,6 +236,8 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y pacman-package-manager libarchive-tools cmake make curl xz-utils
 
+          # Match the package-owned prefix permissions and avoid repeated pacman warnings.
+          sudo chmod 755 /opt
           sudo tee -a /etc/pacman.conf > /dev/null <<TEXT
           [pacbrew]
           SigLevel = Optional TrustAll
@@ -248,6 +250,8 @@ jobs:
           # Fix missing header (as in pPlay)
           sudo mkdir -p /opt/pacbrew/ps4/openorbis/include/sys
           echo '#include <endian.h>' | sudo tee /opt/pacbrew/ps4/openorbis/include/sys/endian.h > /dev/null
+          export OPENORBIS=/opt/pacbrew/ps4/openorbis
+          bash ci/patch-openorbis-toolchain.sh
 
       - name: Restore Boost headers cache
         id: boost-headers-cache
@@ -389,6 +393,7 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y pacman-package-manager libarchive-tools cmake make
 
+          sudo chmod 755 /opt
           sudo tee -a /etc/pacman.conf > /dev/null <<TEXT
           [pacbrew]
           SigLevel = Optional TrustAll
@@ -408,11 +413,12 @@ jobs:
         run: |
           exec > >(tee -a job.log) 2>&1
           export OPENORBIS=/opt/pacbrew/ps4/openorbis
+          bash ci/patch-openorbis-toolchain.sh
           cmake -S src/app/ps5/launcher -B build-ps5pkg \
             -DCMAKE_TOOLCHAIN_FILE=${OPENORBIS}/cmake/ps4.cmake \
             -DCMAKE_BUILD_TYPE=Release \
             -DP2PLAY_ELF="$PWD/ps5-input/p2play/p2play.elf"
-          cmake --build build-ps5pkg --verbose
+          cmake --build build-ps5pkg
           bash ci/ps4-check-sections.sh build-ps5pkg/p2play_launcher
           mkdir -p release
           cp build-ps5pkg/*.pkg release/
