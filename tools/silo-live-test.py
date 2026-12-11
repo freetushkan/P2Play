@@ -252,15 +252,30 @@ class LocalTracker:
 
 
 class Seeder:
-    def __init__(self, torrent_info, save_path, port):
-        self.session = lt.session({
-            "listen_interfaces": f"127.0.0.1:{port}",
-            "enable_dht": False,
+    def __init__(self, torrent_info, save_path, port,
+                 bind_address="127.0.0.1", dht_bootstrap=""):
+        dht_enabled = bool(dht_bootstrap)
+        settings = {
+            "listen_interfaces": f"{bind_address}:{port}",
+            "enable_dht": dht_enabled,
             "enable_lsd": False,
             "enable_upnp": False,
             "enable_natpmp": False,
             "allow_multiple_connections_per_ip": True,
-        })
+        }
+        if dht_enabled:
+            # Join the test's private DHT graph. Match the P2Play nodes' explicit
+            # private-address policy so this remains isolated from public routers.
+            settings.update({
+                "dht_bootstrap_nodes": dht_bootstrap,
+                "dht_restrict_routing_ips": False,
+                "dht_restrict_search_ips": False,
+                "dht_ignore_dark_internet": False,
+                "dht_prefer_verified_node_ids": False,
+                "dht_block_ratelimit": 100000,
+                "dht_block_timeout": 0,
+            })
+        self.session = lt.session(settings)
         params = lt.add_torrent_params()
         params.ti = torrent_info
         params.save_path = str(save_path)
@@ -268,6 +283,10 @@ class Seeder:
         wait_for("local libtorrent seeder", lambda: (
             self.handle.status().state == lt.torrent_status.seeding
         ), 15)
+        if dht_enabled:
+            announce = getattr(self.handle, "force_dht_announce", None)
+            if callable(announce):
+                announce()
         self.port = port
 
     def close(self):
@@ -437,6 +456,21 @@ def prepare_torrent(root, tracker_url, seed_port):
     return info, data, seeder
 
 
+def prepare_dht_torrent(root, address, bootstrap, seed_port):
+    folder = Path(root) / "seed-dht" / "MediaMesh"
+    folder.mkdir(parents=True)
+    data = bytes((i * 97 + 11) % 256 for i in range(2 * 1024 * 1024))
+    (folder / "dht-fixture.bin").write_bytes(data)
+    files = lt.list_files(str(folder))
+    creator = lt.create_torrent(files, 64 * 1024)
+    # Deliberately do not add a tracker: the only peer discovery path is Mainline DHT.
+    lt.set_piece_hashes(creator, str(folder.parent))
+    info = lt.torrent_info(creator.generate())
+    seeder = Seeder(info, folder.parent, seed_port,
+                    bind_address=address, dht_bootstrap=bootstrap)
+    return info, data, seeder
+
+
 def start_p2p_mesh(daemon, root, used_ports):
     address = local_ip()
     ports = {
@@ -505,6 +539,7 @@ def main():
     silo = None
     tracker = None
     seeder = None
+    dht_seeder = None
     success = False
     used_ports = set()
     try:
@@ -543,6 +578,34 @@ def main():
         publisher = p2p_nodes["publisher"]
         subscriber = p2p_nodes["silo-node"]
         second = p2p_nodes["second-holder"]
+
+        dht_bootstrap = ",".join(
+            f"{_mesh_address}:{node.peer_port}" for node in p2p_nodes.values()
+        )
+        dht_info, dht_bytes, dht_seeder = prepare_dht_torrent(
+            work, _mesh_address, dht_bootstrap, free_port(used_ports)
+        )
+        dht_infohash = str(dht_info.info_hashes().v1)
+        dht_magnet = "magnet:?xt=urn:btih:" + dht_infohash
+        check(len(dht_infohash) == 40 and "&tr=" not in dht_magnet,
+              "create a v1 magnet with no tracker URL for the private DHT test")
+        status, dht_added, _ = subscriber.call(
+            "/api/v1/torrents", method="POST",
+            body={"link": dht_magnet, "title": "P2Play DHT-only metadata fixture"},
+        )
+        check(status == 201 and dht_added.get("torrent", {}).get("hash") == dht_infohash,
+              "add the tracker-free magnet to P2Play")
+
+        def dht_metadata():
+            response_status, response, _ = subscriber.call(f"/api/v1/torrents/{dht_infohash}")
+            details = response.get("details", {}) if isinstance(response, dict) else {}
+            return details if response_status == 200 and details.get("file_stats") else None
+
+        dht_details = wait_for("P2Play DHT-only magnet metadata", dht_metadata, 90)
+        check(len(dht_details["file_stats"]) == 1
+              and dht_details["file_stats"][0].get("path") == "dht-fixture.bin"
+              and isinstance(dht_details["file_stats"][0].get("index"), int),
+              "P2Play retrieves file metadata from DHT without a tracker")
 
         # Exercise P2Play's own HTTP Range streamer, not only Silo's separate
         # torrent engine. The configured stream cache must remain RAM-backed.
@@ -792,6 +855,8 @@ def main():
             node.stop()
         if silo:
             silo.stop()
+        if dht_seeder:
+            dht_seeder.close()
         if seeder:
             seeder.close()
         if tracker:
