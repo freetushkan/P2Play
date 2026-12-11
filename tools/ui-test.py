@@ -1110,6 +1110,18 @@ def covers(workdir):
               "a refresh asks the server to extract the cover again")
         headers, body = wait_cover(seeded)
         check(body == picture, "the cover is extracted again after a refresh")
+        status, cover_detail = api_v1("GET", "/api/v1/torrents/" + seeded)
+        check(status == 200 and cover_detail.get("can_delete_poster") is True,
+              "an automatically extracted cover is offered to administrators for deletion")
+        status, removed_auto = api_v1("DELETE", "/api/v1/torrents/" + seeded + "/poster")
+        check(status == 200 and removed_auto.get("status") == "removed",
+              "the unified poster delete route also removes an automatic torrent cover")
+        check(cover_response("/api/v1/torrents/" + seeded + "/cover")[0] == 404,
+              "deleting an automatic poster removes its cached image without recreating it")
+        status, after_delete = api_v1("GET", "/api/v1/torrents/" + seeded)
+        check(status == 200 and after_delete.get("can_delete_poster") is False,
+              "the poster manager hides delete when the torrent has no poster")
+
         status, refused = api_v1("POST", "/api/v1/torrents/" + explicit + "/cover", {})
         check(status == 409, "a torrent with a poster of its own is not given a server cover")
 

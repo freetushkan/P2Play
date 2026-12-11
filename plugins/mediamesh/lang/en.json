@@ -447,5 +447,13 @@
   "Restart required for network transport changes.": "Restart required for network transport changes.",
   "Enable IPv6 peer connections (restart required)": "Enable IPv6 peer connections (restart required)",
   "Enable IPv6 local peer discovery (LPD IPv6)": "Enable IPv6 local peer discovery (LPD IPv6)",
-  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes."
+  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.",
+  "Manage poster": "Manage poster",
+  "Hide poster controls": "Hide poster controls",
+  "Poster management": "Poster management",
+  "Find poster automatically": "Find poster automatically",
+  "Remove the current poster and its cached image? You can search automatically again afterwards.": "Remove the current poster and its cached image? You can search automatically again afterwards.",
+  "Poster deleted.": "Poster deleted.",
+  "Looking up posters from provider IDs…": "Looking up posters from provider IDs…",
+  "Automatic poster lookup completed.": "Automatic poster lookup completed."
 }

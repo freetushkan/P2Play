@@ -744,10 +744,12 @@ namespace p2p {
                 }
                 if (method == "DELETE") {
                     if (user.rank < 50) return apiError(res, 403, "administrator rank is required to delete a shared poster");
+                    // Clear either the explicitly selected poster or the automatic image
+                    // cached for this infohash. Do not silently regenerate it: the operator
+                    // can choose when to run the provider-first automatic lookup again.
                     { std::lock_guard<std::mutex> lock(m_mutex); torrent->rec.poster.clear(); }
                     save(torrent);
                     coverForget(hash);
-                    coverRequest(hash);
                     return apiOk(res, 200, {{"status", "removed"}, {"hash", hash}});
                 }
                 return apiError(res, 405, "method not allowed");
@@ -759,8 +761,9 @@ namespace p2p {
                     std::lock_guard<std::mutex> lock(m_mutex);
                     selectedPoster = torrent->rec.poster;
                 }
-                const std::string posterPath = m_config.httpPrefix + "/api/v1/torrents/" + hash + "/poster";
-                const bool canDeletePoster = user.rank >= 50 && selectedPoster == posterPath;
+                std::string automaticCoverSource;
+                const bool hasAutomaticCover = selectedPoster.empty() && coverInfo(hash, automaticCoverSource);
+                const bool canDeletePoster = user.rank >= 50 && (!selectedPoster.empty() || hasAutomaticCover);
                 return apiOk(res, 200, {{"torrent", item(torrent)}, {"details", torrentStatus(torrent, user.id)},
                                        {"can_delete_poster", canDeletePoster}});
             }

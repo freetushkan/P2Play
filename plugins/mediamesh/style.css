@@ -222,10 +222,14 @@ select{
 #torrent-detail .detail-cover{align-items:center;gap:18px;margin:0;min-width:0}
 #torrent-detail .detail-cover>div{display:grid;flex:1 1 260px;gap:10px;min-width:0}
 #torrent-detail #detail-cover-source{margin:0;line-height:1.45}
-#torrent-detail .detail-cover-actions{align-items:center;gap:9px}
-#torrent-detail .detail-cover-actions button{min-height:36px;padding:8px 12px}
+#torrent-detail .detail-poster-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;justify-self:start;min-height:36px;padding:8px 12px}
+#torrent-detail .detail-poster-toggle .button-icon{transition:transform .16s ease}
+#torrent-detail .detail-poster-toggle[aria-expanded="true"] .button-icon{transform:rotate(180deg)}
 #torrent-detail .detail-poster-admin{display:grid;gap:14px;margin:0;padding:18px}
+#torrent-detail .poster-admin-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #torrent-detail .detail-poster-admin h4{margin:0;line-height:1.35}
+#torrent-detail .poster-admin-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#torrent-detail .poster-admin-actions button{min-height:36px;padding:8px 12px}
 #torrent-detail .detail-poster-form{gap:14px}
 #torrent-detail .provider-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0;padding:18px}
 #torrent-detail .provider-editor h4{margin:0;line-height:1.35}
@@ -252,6 +256,9 @@ input[type=checkbox]{display:inline-block;flex:none;width:18px;height:18px;min-w
 .imdb-match-field{display:grid;grid-template-columns:minmax(180px,.4fr) minmax(0,1fr);align-items:center;gap:14px;min-width:0}
 .imdb-match-field select{width:100%;min-width:0}
 @media(max-width:620px){
+ #torrent-detail .poster-admin-header{align-items:flex-start;flex-direction:column}
+ #torrent-detail .poster-admin-actions{width:100%}
+ #torrent-detail .poster-admin-actions button{flex:1 1 auto}
  #torrent-detail{gap:14px;padding:16px}
  #torrent-detail .detail-cover{align-items:flex-start;flex-wrap:wrap}
  #torrent-detail .detail-cover>div{flex:1 1 100%;gap:9px}

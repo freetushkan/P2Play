@@ -60,6 +60,7 @@ var SILO=location.pathname.indexOf("/plugins/")===0, HOST=SILO?"Silo":"P2Play", 
 if(!SILO){var uiMarker=location.pathname.lastIndexOf("/ui");if(uiMarker>=0)appPrefix=location.pathname.slice(0,uiMarker);}
 function appPath(path){return appPrefix+path;}
 var locale={},language="en",theme="light",userKey="",authEpoch=0,selectedCatalogTags=[];
+var posterManagementExpanded=false;
 var $=function(id){return document.getElementById(id);};
 function tr(value){return typeof value==="string"&&locale[value]?locale[value]:value;}
 function catalogTagLabel(value){
@@ -409,11 +410,24 @@ function configureLibraryRefresh(){
  },seconds*1000);
 }
 function canEnlargePoster(image){return !!image&&image.naturalWidth*image.naturalHeight>=120000&&Math.max(image.naturalWidth,image.naturalHeight)>=400;}
-async function loadDetailCover(hash){var img=$("detail-cover-image"),note=$("detail-cover-source"),remove=$("detail-cover-delete"),adminPanel=$("detail-poster-admin"),isAdmin=!!session&&Number(session.rank)>=50;img.hidden=true;img.removeAttribute("src");img.classList.remove("clickable-poster");note.textContent=tr("No cover available.");if(remove)remove.hidden=true;if(adminPanel)adminPanel.hidden=!isAdmin;try{var d=await native("/torrents/"+encodeURIComponent(hash));var t=d.torrent||{};renderRatingMetadata(t);if(remove)remove.hidden=!d.can_delete_poster;if(t.poster&&t.poster.indexOf(appPath("/api/v1/torrents/"))===0){img.src=t.poster;img.hidden=false;note.textContent=tr("Custom poster");}else if(t.cover){img.src=coverUrl(hash);img.hidden=false;note.textContent=tr("Automatic poster");}else if(t.poster){note.textContent=tr("Poster URL: ")+t.poster;}else{note.textContent=tr("No cover available.");}if(!img.hidden){img.onload=function(){img.classList.toggle("clickable-poster",canEnlargePoster(img));};if(img.complete)img.classList.toggle("clickable-poster",canEnlargePoster(img));}return t;}catch(e){note.textContent=e.message;return null;}}
+function setPosterManagementExpanded(expanded){
+ var isAdmin=!!session&&Number(session.rank)>=50;
+ posterManagementExpanded=!!expanded&&isAdmin;
+ var panel=$("detail-poster-admin"),toggle=$("detail-poster-toggle"),label=$("detail-poster-toggle-label");
+ if(panel)panel.hidden=!posterManagementExpanded;
+ if(toggle){
+  toggle.hidden=!isAdmin;
+  toggle.setAttribute("aria-expanded",String(posterManagementExpanded));
+  toggle.setAttribute("aria-label",tr(posterManagementExpanded?"Hide poster controls":"Manage poster"));
+ }
+ if(label)label.textContent=tr(posterManagementExpanded?"Hide poster controls":"Manage poster");
+}
+
+async function loadDetailCover(hash){var img=$("detail-cover-image"),note=$("detail-cover-source"),remove=$("detail-cover-delete"),adminPanel=$("detail-poster-admin"),toggle=$("detail-poster-toggle"),isAdmin=!!session&&Number(session.rank)>=50;img.hidden=true;img.removeAttribute("src");img.classList.remove("clickable-poster");note.textContent=tr("No cover available.");if(remove)remove.hidden=true;if(adminPanel)adminPanel.hidden=!isAdmin||!posterManagementExpanded;if(toggle){toggle.hidden=!isAdmin;toggle.setAttribute("aria-expanded",String(isAdmin&&posterManagementExpanded));}try{var d=await native("/torrents/"+encodeURIComponent(hash));var t=d.torrent||{};renderRatingMetadata(t);if(remove)remove.hidden=!d.can_delete_poster;if(t.poster&&t.poster.indexOf(appPath("/api/v1/torrents/"))===0){img.src=t.poster;img.hidden=false;note.textContent=tr("Custom poster");}else if(t.cover){img.src=coverUrl(hash);img.hidden=false;note.textContent=tr("Automatic poster");}else if(t.poster){note.textContent=tr("Poster URL: ")+t.poster;}else{note.textContent=tr("No cover available.");}if(!img.hidden){img.onload=function(){img.classList.toggle("clickable-poster",canEnlargePoster(img));};if(img.complete)img.classList.toggle("clickable-poster",canEnlargePoster(img));}return t;}catch(e){note.textContent=e.message;return null;}}
 function setDetailPoster(){return run(async function(){if(!currentHash)throw new Error("Select a torrent first.");if(!session||Number(session.rank)<50)throw new Error("Administrator rank is required to set a shared poster.");var file=$("detail-poster-file").files[0],url=$("detail-poster-url").value.trim();if(!!file===!!url)throw new Error("Choose either an image file or a poster URL.");if(file){if(!file.size)throw new Error("The selected poster file is empty.");if(file.size>2*1024*1024)throw new Error("Poster image must not exceed 2 MiB.");var form=new FormData();form.append("poster_file",file,file.name);await native("/torrents/"+encodeURIComponent(currentHash)+"/poster",form,"POST");}else{if(!/^https?:\/\//i.test(url))throw new Error("Poster URL must start with http:// or https://.");await native("/torrents/"+encodeURIComponent(currentHash)+"/poster",{url:url},"POST");}$("detail-poster-form").reset();await loadDetailCover(currentHash);await loadLibrary();status("Torrent poster updated.");});}
 function openPosterPreview(source){if(!canEnlargePoster(source)||!source.src)return;var modal=$("poster-preview-modal"),image=$("poster-preview-image");image.src=source.currentSrc||source.src;image.alt=source.alt||tr("Poster preview");modal.hidden=false;syncModalState();$("poster-preview-close").focus();}
 function closePosterPreview(){var modal=$("poster-preview-modal");if(modal.hidden)return;modal.hidden=true;$("poster-preview-image").removeAttribute("src");syncModalState();}
-function deleteDetailPoster(){return run(async function(){if(!currentHash)return;if(!await showDialog({kind:"confirm",title:"Delete poster?",message:"Remove the selected poster and return to automatic poster lookup?",acceptLabel:"Delete"}))return;await native("/torrents/"+encodeURIComponent(currentHash)+"/poster",undefined,"DELETE");await loadDetailCover(currentHash);await loadLibrary();status("Torrent poster deleted.");});}
+function deleteDetailPoster(){return run(async function(){if(!currentHash)return;if(!await showDialog({kind:"confirm",title:"Delete poster?",message:"Remove the current poster and its cached image? You can search automatically again afterwards.",acceptLabel:"Delete"}))return;await native("/torrents/"+encodeURIComponent(currentHash)+"/poster",undefined,"DELETE");await loadDetailCover(currentHash);await loadLibrary();status("Poster deleted.");});}
 async function waitForProviderMetadata(hash,before,beforeRatings){
  var until=Date.now()+90000,updated=false;
  while(Date.now()<until){
@@ -431,9 +445,9 @@ function refreshDetailCover(){return run(async function(){
  var before=0,beforeRatings="";
  try{var current=await native("/torrents/"+encodeURIComponent(currentHash));var currentTorrent=current.torrent||{};before=Number(currentTorrent.metadata_updated)||0;beforeRatings=ratingSummary(currentTorrent);}catch(_){}
  await native("/torrents/"+encodeURIComponent(currentHash)+"/metadata",{},"POST");
- status("Updating metadata from provider IDs…");
+ status("Looking up posters from provider IDs…");
  var updated=await waitForProviderMetadata(currentHash,before,beforeRatings);
- status(updated?"Metadata updated.":"Metadata lookup finished without new provider data.");
+ status(updated?"Automatic poster lookup completed.":"Metadata lookup finished without new provider data.");
 });}
 function populateProviderEditor(torrent){
  var tags=Array.isArray(torrent&&torrent.tags)?torrent.tags:[];
@@ -499,7 +513,7 @@ async function saveProviderMetadata(hash){
  }
 }
 async function openDetails(hash){
- currentHash=hash;showView("library");$("torrent-detail").hidden=false;
+ currentHash=hash;setPosterManagementExpanded(false);showView("library");$("torrent-detail").hidden=false;
  $("detail-heading").textContent=tr("Torrent details");
  $("detail-summary").replaceChildren();
  var libraryTorrent=await loadDetailCover(hash);
@@ -765,6 +779,7 @@ async function loadUsers(){
 $("library-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var link=$("library-link").value.trim(),file=$("library-file").files[0],posterUrl=$("library-poster-url").value.trim(),posterFile=$("library-poster-file").files[0],imdb=$("library-imdb-id").value.trim(),kp=$("library-kinopoisk-id").value.trim();if(!!link===!!file)throw new Error("Choose exactly one magnet/link or one .torrent file.");if(file&&!file.size)throw new Error("The selected file is empty.");if(posterUrl&&posterFile)throw new Error("Choose either a poster URL or an image file.");if(posterFile&&!posterFile.size)throw new Error("The selected poster file is empty.");var tags=selectedCatalogTags.filter(function(tag){var id=window.MediaMeshIdentifierTags.parse(tag);return !id||(id.provider!=="imdb"&&id.provider!=="kinopoisk");});if(imdb){if(!/^tt[0-9]+$/i.test(imdb))throw new Error("IMDb ID must start with tt and contain digits only.");tags.push("id:imdb:"+imdb.toLowerCase());}if(kp){if(!/^[0-9]{1,12}$/.test(kp)||Number(kp)<=0)throw new Error("Kinopoisk ID must be a positive number.");tags.push("id:kinopoisk:"+String(Number(kp)));}tags=Array.from(new Set(tags));var form=new FormData();if(file)form.append("file",file,file.name);else form.append("link",link);form.append("title",$("library-title").value.trim());form.append("original_title",$("library-original-title").value.trim());form.append("marks",$("library-new-mark").value.trim());if(tags.length)form.append("tags",JSON.stringify(tags));if(posterFile)form.append("poster_file",posterFile,posterFile.name);else if(posterUrl)form.append("poster_url",posterUrl);await native("/torrents",form,"POST");selectedCatalogTags=[];$("library-add-form").reset();closeModal("add-modal");await loadLibrary();status("Torrent added; provider metadata will be updated in the background.");});});
 $("library-import-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var f=$("library-import-file").files[0];if(!f)throw new Error("Choose a .torrs file.");var form=new FormData();form.append("file",f,f.name);var d=await native("/library/import",form,"POST");$("library-import-form").reset();await loadLibrary();status(tr("Import complete: ")+d.added+tr(" added, ")+d.skipped+tr(" already present, ")+d.rejected+tr(" rejected."));});});
 $("library-filter-form").addEventListener("submit",function(e){e.preventDefault();pageOffset=0;run(loadLibrary);});$("library-refresh-interval").addEventListener("change",configureLibraryRefresh);$("library-prev").addEventListener("click",function(){pageOffset=Math.max(0,pageOffset-pageLimit);run(loadLibrary);});$("library-next").addEventListener("click",function(){pageOffset+=pageLimit;run(loadLibrary);});
+$("detail-poster-toggle").addEventListener("click",function(){setPosterManagementExpanded(!posterManagementExpanded);});
 $("detail-cover-refresh").addEventListener("click",function(){refreshDetailCover();});
 $("detail-cover-delete").addEventListener("click",function(){deleteDetailPoster();});
 $("detail-poster-form").addEventListener("submit",function(event){event.preventDefault();setDetailPoster();});

@@ -1742,16 +1742,24 @@ namespace p2p {
                 // Provider ratings/posters use the same background worker and infohash-owned
                 // cover cache as in-torrent artwork. HTTP requests never wait for these sources.
                 if (forceMetadata) {
-                    // Older releases could have cached a representative video frame before
-                    // attached-picture probing was available. Re-extract only that automatic
-                    // fallback; named torrent artwork, provider posters and user images stay.
-                    std::string cachedSource;
-                    if (record.poster.empty() && coverInfo(hash, cachedSource) && cachedSource == "probe") {
+                    // A forced lookup with a supported provider ID must outrank every
+                    // automatically extracted cover (torrent image, embedded artwork or
+                    // video frame). Explicit user posters remain protected.
+                    if (CoverPolicy::shouldPrioritizeImdbPoster(
+                            forceMetadata, record.tags, !record.poster.empty())) {
                         coverForget(hash);
                     } else {
-                        std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
-                        const std::string noCover = coverPath(m_store.dir(), hash) + ".none";
-                        std::remove(noCover.c_str());
+                        // Older releases could have cached a representative video frame
+                        // before attached-picture probing was available. Refresh that
+                        // fallback even when no supported provider ID is attached.
+                        std::string cachedSource;
+                        if (record.poster.empty() && coverInfo(hash, cachedSource) && cachedSource == "probe") {
+                            coverForget(hash);
+                        } else {
+                            std::lock_guard<std::mutex> cacheLock(g_coverCacheMutex);
+                            const std::string noCover = coverPath(m_store.dir(), hash) + ".none";
+                            std::remove(noCover.c_str());
+                        }
                     }
                 }
                 if (forceMetadata || record.metadataUpdated == 0 ||

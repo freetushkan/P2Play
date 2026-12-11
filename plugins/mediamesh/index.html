@@ -94,10 +94,23 @@
         <div class="section-heading"><h3 id="detail-heading">Torrent details</h3><button id="detail-close" type="button" class="secondary">Close</button></div>
         <div class="detail-cover">
           <img id="detail-cover-image" alt="" hidden>
-          <div><p id="detail-cover-source" class="hint">No cover yet.</p><div class="detail-cover-actions"><button id="detail-cover-refresh" type="button" class="secondary">Update metadata</button><button id="detail-cover-delete" type="button" class="secondary" hidden>Delete poster</button></div></div>
+          <div>
+            <p id="detail-cover-source" class="hint">No cover yet.</p>
+            <button id="detail-poster-toggle" type="button" class="secondary detail-poster-toggle"
+                    aria-expanded="false" aria-controls="detail-poster-admin" aria-label="Manage poster">
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"></path></svg>
+              <span id="detail-poster-toggle-label">Manage poster</span>
+            </button>
+          </div>
         </div>
-        <section id="detail-poster-admin" class="panel detail-poster-admin" hidden aria-label="Set torrent poster">
-          <h4>Set custom poster</h4>
+        <section id="detail-poster-admin" class="panel detail-poster-admin" hidden aria-label="Poster management">
+          <div class="poster-admin-header">
+            <h4>Poster management</h4>
+            <div class="poster-admin-actions">
+              <button id="detail-cover-refresh" type="button" class="secondary">Find poster automatically</button>
+              <button id="detail-cover-delete" type="button" class="secondary danger" hidden>Delete poster</button>
+            </div>
+          </div>
           <form id="detail-poster-form" class="detail-poster-form">
             <label>Image file<input id="detail-poster-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
             <div class="form-divider">or</div>

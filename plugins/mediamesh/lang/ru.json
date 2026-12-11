@@ -447,5 +447,13 @@
   "Restart required for network transport changes.": "Для применения сетевых параметров требуется перезапуск сервера.",
   "Enable IPv6 peer connections (restart required)": "Включить IPv6-подключения пиров (требуется перезапуск)",
   "Enable IPv6 local peer discovery (LPD IPv6)": "Включить локальное обнаружение пиров по IPv6 (LPD IPv6)",
-  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Настройки сохранены. Для применения IPv6 listener, хранилища, порта или bootstrap-узлов перезапустите сервер."
+  "Settings saved. Restart the server to apply IPv6 listener, storage, port or bootstrap changes.": "Настройки сохранены. Для применения IPv6 listener, хранилища, порта или bootstrap-узлов перезапустите сервер.",
+  "Manage poster": "Управление постером",
+  "Hide poster controls": "Скрыть управление постером",
+  "Poster management": "Управление постером",
+  "Find poster automatically": "Найти обложку автоматически",
+  "Remove the current poster and its cached image? You can search automatically again afterwards.": "Удалить текущий постер и его копию из кэша? После этого можно запустить автоматический поиск заново.",
+  "Poster deleted.": "Постер удалён.",
+  "Looking up posters from provider IDs…": "Поиск обложки по ID провайдеров…",
+  "Automatic poster lookup completed.": "Автоматический поиск обложки завершён."
 }
