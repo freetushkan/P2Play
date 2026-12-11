@@ -199,16 +199,6 @@ jobs:
           cmake --build build --target p2play_release -j$(nproc) -- -k 2>&1 | tee build.log
           /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -S build/symbols/p2play.elf | grep -q "\.debug_info"
 
-      - name: Android file-selection regression
-        run: |
-          exec > >(tee -a job.log) 2>&1
-          test_dir="$RUNNER_TEMP/p2play-android-tests"
-          mkdir -p "$test_dir"
-          javac -d "$test_dir" \
-            android/app/src/main/java/com/freetushkan/p2play/TorrentFileSelection.java \
-            tools/AndroidFileSelectionTest.java
-          java -cp "$test_dir" com.freetushkan.p2play.AndroidFileSelectionTest
-
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v7
@@ -515,6 +505,16 @@ jobs:
           echo "NDK: $ANDROID_NDK_HOME"
           set -o pipefail
           bash ci/android-apk.sh "$BOOST_HEADERS" 2>&1 | tee build.log
+
+      - name: Android file-selection regression
+        run: |
+          exec > >(tee -a job.log) 2>&1
+          test_dir="$RUNNER_TEMP/p2play-android-tests"
+          mkdir -p "$test_dir"
+          javac -d "$test_dir" \
+            android/app/src/main/java/com/freetushkan/p2play/TorrentFileSelection.java \
+            tools/AndroidFileSelectionTest.java
+          java -cp "$test_dir" com.freetushkan.p2play.AndroidFileSelectionTest
 
       - name: Upload build log
         if: always()
