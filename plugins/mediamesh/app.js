@@ -315,12 +315,30 @@ async function loadConnection(){var cfg=await host.settings();$("daemon-url").va
 function markOptions(values){var s=$("library-mark"),old=s.value;s.replaceChildren();var safe=Array.isArray(values)?values.filter(function(x){return typeof x==="string"&&x.length>0;}):[];[["","All tags"],["none","Untagged"]].concat(safe.map(function(x){return[x,x];})).forEach(function(x){var o=el("option",x[1]);o.value=x[0];s.append(o);});if(Array.from(s.options).some(function(o){return o.value===old;}))s.value=old;}
 function coverUrl(hash){return appPath("/api/v1/torrents/"+encodeURIComponent(hash)+"/cover");}
 function coverThumb(item){var src=item.poster&&item.poster.indexOf(appPath("/api/v1/torrents/"))===0?item.poster:(item.cover?coverUrl(item.hash):"");if(!src)return el("div",undefined,"cover-placeholder");var img=el("img",undefined,"cover-thumb");img.src=src;img.alt="";img.loading="lazy";return img;}
+function marksText(value){
+ if(Array.isArray(value))return value.filter(function(x){return typeof x==="string"&&x.trim();}).join(", ");
+ return typeof value==="string"?value:"";
+}
+function marksFromText(value){
+ var seen=Object.create(null),out=[];
+ String(value==null?"":value).split(",").forEach(function(part){
+  var mark=part.trim();if(!mark)return;
+  var key=mark.toLocaleLowerCase();if(seen[key])return;
+  seen[key]=true;out.push(mark);
+ });
+ return out;
+}
 function saveLibraryField(item,key,value,restore){
- value=String(value==null?"":value).trim();var previous=String(item[key]||"");
- if(value===previous){if(restore)restore(previous);return;}
- var patch={};patch[key]=value;
+ value=String(value==null?"":value).trim();
+ var isMarks=key==="marks",previous=isMarks?marksText(item[key]):String(item[key]||"");
+ var next=isMarks?marksFromText(value):value;
+ var unchanged=isMarks?JSON.stringify(next)===JSON.stringify(Array.isArray(item[key])?item[key]:marksFromText(previous)):value===previous;
+ if(unchanged){if(restore)restore(previous);return;}
+ var patch={};patch[key]=next;
  native("/torrents/"+encodeURIComponent(item.hash),patch,"PUT").then(function(){
-  item[key]=value;if(restore)restore(value);status("Changes saved.");
+  item[key]=next;
+  if(isMarks){status("Changes saved.");return loadLibrary();}
+  if(restore)restore(value);status("Changes saved.");
  }).catch(function(e){if(restore)restore(previous);status(e.message||"Could not save changes.",true);});
 }
 function editTorrentTitle(item,heading){
@@ -369,10 +387,11 @@ function renderLibrary(items){
   meta.append(document.createTextNode(bytes(item.size)+" · "+tr("Files: ")+Number(item.file_count||0)));
   var rating=ratingSummary(item);if(rating)meta.append(document.createTextNode(" · "+rating));
   copy.append(title,meta);
-  var mark=el("input",undefined,"mark-editor");mark.type="text";mark.maxLength=128;mark.dataset.rawValue=item.marks||"";mark.value=item.marks||"";mark.placeholder=tr("Tag");mark.title=item.marks||"";mark.setAttribute("aria-label",tr("Tag")+": "+(item.marks||""));
+  var currentMarks=marksText(item.marks);
+  var mark=el("input",undefined,"mark-editor");mark.type="text";mark.maxLength=8192;mark.dataset.rawValue=currentMarks;mark.value=currentMarks;mark.placeholder=tr("Comma-separated marks");mark.title=currentMarks;mark.setAttribute("aria-label",tr("Tags")+": "+currentMarks);
   mark.addEventListener("focus",function(){mark.value=mark.dataset.rawValue||"";});
   mark.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();mark.blur();}});
-  mark.addEventListener("blur",function(){saveLibraryField(item,"marks",mark.value,function(value){mark.dataset.rawValue=value;mark.value=value;mark.title=value;mark.setAttribute("aria-label",tr("Tag")+": "+value);});});
+  mark.addEventListener("blur",function(){saveLibraryField(item,"marks",mark.value,function(value){mark.dataset.rawValue=value;mark.value=value;mark.title=value;mark.setAttribute("aria-label",tr("Tags")+": "+value);});});
   copy.append(mark);row.append(copy);
   var actions=el("div",undefined,"library-actions");
   actions.append(button("Remove",async function(){

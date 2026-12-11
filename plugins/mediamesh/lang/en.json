@@ -455,5 +455,6 @@
   "Remove the current poster and its cached image? You can search automatically again afterwards.": "Remove the current poster and its cached image? You can search automatically again afterwards.",
   "Poster deleted.": "Poster deleted.",
   "Looking up posters from provider IDs…": "Looking up posters from provider IDs…",
-  "Automatic poster lookup completed.": "Automatic poster lookup completed."
+  "Automatic poster lookup completed.": "Automatic poster lookup completed.",
+  "Comma-separated marks": "Comma-separated marks"
 }

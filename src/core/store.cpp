@@ -1,5 +1,6 @@
 #include "store.hpp"
 #include "torrent_tags.hpp"
+#include "torrent_marks.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -158,7 +159,12 @@ namespace p2p {
                 r.title = str(item, "title");
                 r.originalTitle = str(item, "original_title");
                 r.poster = str(item, "poster");
-                r.marks = item.contains("marks") ? str(item, "marks") : str(item, "category");
+                const auto savedMarks = item.find("marks");
+                const auto legacyCategory = item.find("category");
+                const json marksValue = savedMarks != item.end() ? *savedMarks
+                    : legacyCategory != item.end() ? *legacyCategory : json::array();
+                std::string ignoredMarksError;
+                TorrentMarks::fromJson(marksValue, r.marks, &ignoredMarksError);
                 r.imdbRating = item.value("imdb_rating", 0.0);
                 r.imdbVotes = num(item, "imdb_votes");
                 r.kinopoiskRating = item.value("kinopoisk_rating", 0.0);

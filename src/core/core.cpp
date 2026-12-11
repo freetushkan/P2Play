@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "torrent_marks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1214,6 +1215,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
         if (!torrsUnpack(link, th)) {
             return false;
         }
+        std::vector<std::string> marks;
+        std::string marksError;
+        if (!TorrentMarks::parseText(th.marks, marks, &marksError)) return false;
         TorrentPtr t;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -1222,7 +1226,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 t = it->second;
                 if (t->rec.title.empty()) t->rec.title = th.title;
                 if (t->rec.poster.empty()) t->rec.poster = th.poster;
-                if (t->rec.marks.empty()) t->rec.marks = th.marks;
+                if (t->rec.marks.empty()) t->rec.marks = marks;
             } else {
                 t = std::make_shared<Torrent>();
                 t->rec.hash = th.hash;
@@ -1235,7 +1239,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 }
                 t->rec.title = th.title;
                 t->rec.poster = th.poster;
-                t->rec.marks = th.marks;
+                t->rec.marks = marks;
                 t->rec.size = th.size;
                 t->rec.timestamp = static_cast<int64_t>(time(nullptr));
                 m_torrents[th.hash] = t;
@@ -1256,7 +1260,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         th.hash = rec.hash.substr(0, 40);
         th.title = rec.title == rec.name ? "" : rec.title;  // the name is in the metadata
         th.poster = rec.poster;
-        th.marks = rec.marks;
+        th.marks = TorrentMarks::join(rec.marks);
         th.size = rec.size;
         // the magnet's trackers
         size_t pos = 0;
@@ -1459,6 +1463,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
             if (poster2.empty()) poster2 = th.poster;
             if (marks2.empty()) marks2 = th.marks;
         }
+        std::vector<std::string> marksValues;
+        if (!TorrentMarks::parseText(marks2, marksValues, &error)) return nullptr;
         std::string magnet = link;
         if (isHex40(link) || isBase32(link)) {
             magnet = "magnet:?xt=urn:btih:" + link;
@@ -1500,7 +1506,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 const TorrentRecord before = t->rec;
                 if (!title2.empty() && (t->rec.title.empty() || t->rec.title == atp.name)) t->rec.title = title2;
                 if (!poster2.empty() && t->rec.poster.empty()) t->rec.poster = poster2;
-                if (!marks2.empty() && t->rec.marks.empty()) t->rec.marks = marks2;
+                if (!marksValues.empty() && t->rec.marks.empty()) t->rec.marks = marksValues;
                 if (!data.empty() && t->rec.data.empty()) t->rec.data = data;
                 filled = t->saved && (before.title != t->rec.title || before.poster != t->rec.poster ||
                                       before.marks != t->rec.marks || before.data != t->rec.data);
@@ -1924,7 +1930,7 @@ return "P2Play/" P2P_NATIVE_VERSION;
         json j = {
                 {"title", rec.title},
                 {"marks", rec.marks},
-                {"category", rec.marks},
+                {"category", TorrentMarks::join(rec.marks)},
                 {"poster", rec.poster},
                 {"data", data},
                 {"timestamp", rec.timestamp},

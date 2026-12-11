@@ -551,6 +551,14 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(list(cache.glob("*.part")), [])
         self.assertEqual(list(cache.glob(".*.part")), [])
 
+        # A completed grabber run remains pending until publisher acknowledgement.
+        # Acknowledge this fixture run so its checkpoints are committed before
+        # verifying that the cached snapshots make the next run unchanged.
+        acknowledged = g.ack_run(
+            self.state, first["run_id"], self.full, first["counts"]["delta"], mode="delta"
+        )
+        self.assertEqual(acknowledged["status"], "acknowledged")
+
         effective, cfg, _, _ = materialize()
         by_id = {source["id"]: source for source in cfg["sources"]}
         self.assertEqual(by_id["rutor"]["path"], str(cache / "rutor.ls"))

@@ -455,5 +455,6 @@
   "Remove the current poster and its cached image? You can search automatically again afterwards.": "Удалить текущий постер и его копию из кэша? После этого можно запустить автоматический поиск заново.",
   "Poster deleted.": "Постер удалён.",
   "Looking up posters from provider IDs…": "Поиск обложки по ID провайдеров…",
-  "Automatic poster lookup completed.": "Автоматический поиск обложки завершён."
+  "Automatic poster lookup completed.": "Автоматический поиск обложки завершён.",
+  "Comma-separated marks": "Метки через запятую"
 }

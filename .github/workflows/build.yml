@@ -97,6 +97,8 @@ jobs:
           /tmp/mesh-queue-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/mesh-identifier-tag-test.cpp -o /tmp/mesh-identifier-tag-test
           /tmp/mesh-identifier-tag-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/torrent-marks-test.cpp -o /tmp/torrent-marks-test
+          /tmp/torrent-marks-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/provider-metadata-test.cpp -o /tmp/provider-metadata-test
           /tmp/provider-metadata-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/cover-cache-cleanup-test.cpp -o /tmp/cover-cache-cleanup-test

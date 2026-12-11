@@ -179,7 +179,7 @@ def native_library():
     status, added = api_v1("POST", "/api/v1/torrents", {
         "link": magnet, "title": "Ёжик", "marks": "Animation"
     })
-    check(status == 201 and added["torrent"]["hash"] == magnet_hash and added["torrent"]["marks"] == "Animation",
+    check(status == 201 and added["torrent"]["hash"] == magnet_hash and added["torrent"]["marks"] == ["Animation"],
           "native API adds a magnet and stores a separate manual mark")
     status, active_library = api_v1("GET", "/api/v1/library/torrents?q=%D1%91%D0%B6%D0%B8%D0%BA")
     active_items = [item for item in active_library.get("items", [])
@@ -216,7 +216,7 @@ def native_library():
         "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only", "tags": preview_tags
     })
     check(status == 200 and preview["preview"] and preview["torrent"]["hash"] == preview_hash and
-          preview["torrent"].get("tags") == preview_tags and preview["torrent"].get("marks", "") == "",
+          preview["torrent"].get("tags") == preview_tags and preview["torrent"].get("marks", []) == [],
           "native preview route returns a transient torrent and keeps typed IDs in memory")
     status, preview_library = api_v1("GET", "/api/v1/library/torrents?q=Preview%20only")
     check(status == 200 and all(item["hash"] != preview_hash for item in preview_library["items"]),
@@ -241,16 +241,16 @@ def native_library():
 
     status, added_second = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + second_hash,
-        "title": "Alpha", "marks": "Drama"
+        "title": "Alpha", "marks": "Drama, Mystery"
     })
-    check(status == 201 and added_second["torrent"]["marks"] == "Drama",
+    check(status == 201 and added_second["torrent"]["marks"] == ["Drama", "Mystery"],
           "native API accepts a second magnet and its user mark")
     fallback_hash = "c" * 40
     status, default_mark = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + fallback_hash, "title": "Auto-mark",
         "tags": ["category:Documentary"]
     })
-    check(status == 201 and default_mark["torrent"]["marks"] == "Documentary",
+    check(status == 201 and default_mark["torrent"]["marks"] == ["Documentary"],
           "the first ordinary catalog tag fills an unset user mark")
     # Keep this fixture separate from preview_hash above: preview tags are merged per infohash.
     explicit_hash = "9" * 40
@@ -258,7 +258,7 @@ def native_library():
         "link": "magnet:?xt=urn:btih:" + explicit_hash, "title": "Explicit mark",
         "marks": "Personal", "tags": ["category:Documentary"]
     })
-    check(status == 201 and explicit_mark["torrent"]["marks"] == "Personal" and
+    check(status == 201 and explicit_mark["torrent"]["marks"] == ["Personal"] and
           explicit_mark["torrent"]["tags"] == ["category:Documentary"],
           "an explicit user mark stays independent from catalog tags")
     api_v1("DELETE", "/api/v1/torrents/" + fallback_hash)
@@ -274,7 +274,7 @@ def native_library():
                                     "poster": "fixture-poster"}, "uploaded.torrent", torrent_file)
     status, uploaded = api_v1("POST", "/api/v1/torrents", body, content_type=content_type)
     file_hash = uploaded["torrent"]["hash"] if uploaded and uploaded.get("torrent") else ""
-    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["marks"] == "Files",
+    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["marks"] == ["Files"],
           "native API accepts a binary multipart .torrent upload")
 
     status, searched = api_v1("GET", "/api/v1/library/torrents?q=%D0%B5%D0%B6%D0%B8%D0%BA")
@@ -283,6 +283,10 @@ def native_library():
     status, mark_filtered = api_v1("GET", "/api/v1/library/torrents?mark=drama")
     check(status == 200 and len(mark_filtered["items"]) == 1 and mark_filtered["items"][0]["hash"] == second_hash,
           "library mark filtering is case-insensitive")
+    status, second_mark_filter = api_v1("GET", "/api/v1/library/torrents?mark=mystery")
+    check(status == 200 and len(second_mark_filter["items"]) == 1
+          and second_mark_filter["items"][0]["hash"] == second_hash,
+          "a comma-separated input is split into independently searchable marks")
     status, uncategorized = api_v1("GET", "/api/v1/library/torrents?mark=none")
     check(status == 200 and len(uncategorized["items"]) == 0,
           "library supports the unmarked filter")
@@ -295,10 +299,15 @@ def native_library():
           "library pagination is applied after sorting and reports the full total")
 
     status, changed = api_v1("PUT", "/api/v1/torrents/" + second_hash,
-                             {"title": "Updated Alpha", "marks": "Series"})
+                             {"title": "Updated Alpha", "marks": ["Series", "Documentary"]})
     check(status == 200 and changed["torrent"]["title"] == "Updated Alpha" and
-          changed["torrent"]["marks"] == "Series",
+          changed["torrent"]["marks"] == ["Series", "Documentary"],
           "library title and user mark can be updated via the native REST route")
+    for mark_name in ("Series", "Documentary"):
+        status, updated_mark_filter = api_v1(
+            "GET", "/api/v1/library/torrents?mark=" + mark_name.lower())
+        check(status == 200 and [item["hash"] for item in updated_mark_filter["items"]] == [second_hash],
+              "updated marks remain independently filterable: " + mark_name)
     status, detail = api_v1("GET", "/api/v1/torrents/" + file_hash)
     check(status == 200 and "file_stats" in detail["details"],
           "native detailed torrent route exposes file metadata and per-user playback state")
@@ -495,7 +504,7 @@ def native_library():
           "native UI preferences can be restored to defaults")
 
     status, marks = api_v1("GET", "/api/v1/library/marks")
-    check(status == 200 and set(marks["marks"]) == {"Animation", "Files", "Series"},
+    check(status == 200 and set(marks["marks"]) == {"Animation", "Files", "Series", "Documentary"},
           "library marks endpoint returns the current user's distinct marks")
     status_legacy, legacy_marks = api_v1("GET", "/api/v1/library/categories")
     check(status_legacy == 200 and set(legacy_marks["categories"]) == set(marks["marks"]),
@@ -600,7 +609,7 @@ def native_library():
         token=user_token)
     check(status == 200 and filtered_tail["total"] == 1005 and
           len(filtered_tail["items"]) == 5 and
-          all(item["marks"] == "Bulk" for item in filtered_tail["items"]),
+          all(item["marks"] == ["Bulk"] for item in filtered_tail["items"]),
           "mark filtering runs before pagination and keeps the final partial page")
     status, uncategorized_page = api_v1(
         "GET", "/api/v1/library/torrents?mark=none", token=user_token)
@@ -1990,7 +1999,7 @@ def browser():
             title_editor.press("Enter")
         edited_row = page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry")
         mark_editor = edited_row.locator("input.mark-editor")
-        mark_editor.fill("Edited mark")
+        mark_editor.fill("Edited mark, Another mark")
         with page.expect_response(lambda response: response.request.method == "PUT" and "/api/v1/torrents/" in response.url):
             mark_editor.press("Tab")
         check(wait_text(page, "#library-rows", "Edited Browser Entry"),
@@ -2000,8 +2009,17 @@ def browser():
               edited_row.locator("button").nth(0).inner_text() == "Remove" and
               edited_row.locator("button").nth(1).inner_text() == "Details / files",
               "the compact torrent card keeps only Remove and Details actions")
-        check(edited_row.locator("input.mark-editor").input_value() == "Edited mark",
+        check(edited_row.locator("input.mark-editor").input_value() == "Edited mark, Another mark",
               "user marks are saved on blur or Enter without a save button")
+        page.wait_for_function("""() => {
+            const values = Array.from(document.querySelectorAll("#library-mark option"))
+                .map(option => option.value);
+            return values.includes("Edited mark") && values.includes("Another mark");
+        }""")
+        filter_values = page.locator("#library-mark option").evaluate_all(
+            "(options) => options.map(option => option.value)")
+        check("Edited mark" in filter_values and "Another mark" in filter_values,
+              "editing one torrent's marks refreshes the library filter options")
         page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry").locator("button").filter(has_text="Details / files").click()
         page.wait_for_selector("#torrent-detail:not([hidden])")
         page.wait_for_selector("#torrent-files")
