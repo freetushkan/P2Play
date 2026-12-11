@@ -23,6 +23,6 @@ for abi in $ABIS; do
 done
 
 cd "$ROOT/android"
-bash ./gradlew --no-daemon assembleRelease
+bash ./gradlew --no-daemon --warning-mode all assembleRelease
 cp app/build/outputs/apk/release/app-release.apk "$ROOT/release/p2play-android.apk"
 ls -lR "$ROOT/release"
