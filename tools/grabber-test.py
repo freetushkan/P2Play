@@ -650,6 +650,62 @@ class GrabberTests(unittest.TestCase):
         self.assertEqual(set(source["forum_include_ids"]),
                          {i for ids in source["category_groups"].values() for i in ids})
 
+    def test_inventory_cross_source_lookups_use_hash_index(self):
+        state = g.State(self.root / "inventory-hash-index.sqlite3")
+        try:
+            sources = {
+                "alpha": set(f"shared-{i:05d}" for i in range(2500)) |
+                         set(f"alpha-only-{i:05d}" for i in range(500)),
+                "beta": set(f"shared-{i:05d}" for i in range(2000)) |
+                        set(f"beta-only-{i:05d}" for i in range(1000)),
+                "gamma": set(f"shared-{i:05d}" for i in range(1000, 2500)) |
+                         set(f"gamma-only-{i:05d}" for i in range(500)),
+            }
+            for source_id, hashes in sources.items():
+                state.db.executemany(
+                    "INSERT INTO observations(source_id,ih,priority,record_json,categories_json,source_ref,revision,provenance_json) "
+                    "VALUES(?,?,0,?,?,?,?,'{}')",
+                    ((source_id, ih, g._json({"ih": ih, "title": ih, "shard": "default"}),
+                      "[]", ih, "fixture") for ih in hashes),
+                )
+            state.db.execute(
+                "INSERT INTO observations(source_id,ih,priority,record_json,categories_json,source_ref,revision,provenance_json) "
+                "VALUES('alpha','deleted-hash',0,'{\"del\":\"deleted-hash\"}','[]','deleted','fixture','{}')"
+            )
+            gi._build_publishable_hashes(state)
+            intersections = {
+                (row["source_a"], row["source_b"]): row["shared_infohashes"]
+                for row in gi._intersections(state.db)
+            }
+            self.assertEqual(intersections, {
+                ("alpha", "beta"): 2000,
+                ("alpha", "gamma"): 1500,
+                ("beta", "gamma"): 1000,
+            })
+            coverage = {
+                row["source_id"]: (row["active_infohashes"], row["covered_by_other_sources"],
+                                   row["exclusive_infohashes"])
+                for row in gi._source_coverage(state.db, list(sources))
+            }
+            self.assertEqual(coverage, {
+                "alpha": (3000, 2500, 500),
+                "beta": (3000, 2000, 1000),
+                "gamma": (2000, 1500, 500),
+            })
+            join_plan = [row["detail"] for row in state.db.execute(
+                "EXPLAIN QUERY PLAN SELECT a.source_id,b.source_id FROM inventory_publishable_hashes a "
+                "JOIN inventory_publishable_hashes b ON a.ih=b.ih AND a.source_id < b.source_id"
+            )]
+            coverage_plan = [row["detail"] for row in state.db.execute(
+                "EXPLAIN QUERY PLAN SELECT a.source_id FROM inventory_publishable_hashes a "
+                "WHERE EXISTS (SELECT 1 FROM inventory_publishable_hashes b "
+                "WHERE b.ih=a.ih AND b.source_id!=a.source_id)"
+            )]
+            self.assertTrue(any("inventory_publishable_hashes_by_hash" in detail for detail in join_plan))
+            self.assertTrue(any("inventory_publishable_hashes_by_hash" in detail for detail in coverage_plan))
+        finally:
+            state.close()
+
     def test_inventory_runs_sources_separately_and_reports_categories_and_overlap(self):
         config = json.loads(self.profile.read_text(encoding="utf-8"))
         csv_source = next(item for item in config["sources"] if item["id"] == "torrents-csv-data")
