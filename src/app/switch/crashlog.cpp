@@ -156,10 +156,11 @@ extern "C" void __libnx_exception_handler(ThreadExceptionDump *ctx) {
         fp = previous;
     }
 
-    snprintf(line, sizeof(line),
+    char reportLine[sizeof(crashPath) + 64];
+    snprintf(reportLine, sizeof(reportLine),
              "Crash report: %s\n========== end crash report ==========\n",
              crashPath[0] ? crashPath : "(unavailable)");
-    logLine(line);
+    logLine(reportLine);
     if (crashFd >= 0) {
         fsync(crashFd);
     }
