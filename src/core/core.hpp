@@ -35,7 +35,6 @@ namespace p2p {
 
     struct CoreConfig {
         std::string dataDir;
-        std::string logPath;      // host-owned active log file; falls back to <dataDir>/p2play.log
         uint16_t httpPort = 8660;   // P2Play's default HTTP port
         bool httpLoopbackOnly = false; // embedded hosts can keep the Web UI/API on localhost
         std::string httpPrefix;     // optional URL path prefix, e.g. /media/p2play

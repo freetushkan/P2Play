@@ -959,7 +959,8 @@ return "P2Play/" P2P_NATIVE_VERSION;
                           },
                           [this](const std::string &line) {
                               log("%s", line.c_str());
-                          })) {
+                          }, m_config.embeddedHost ? HttpServer::ShutdownMode::CancelAndJoin
+                                                   : HttpServer::ShutdownMode::DrainConnections)) {
             log("[Web] cannot listen on port %d", m_config.httpPort);
             stop();
             return false;
