@@ -22,7 +22,6 @@ namespace p2p {
     using Clock = std::chrono::steady_clock;
 
     namespace {
-        constexpr auto kInfoTimeout = std::chrono::seconds(60);
         constexpr double kViewedAt = 0.9;   // position / duration that marks a file viewed
 
         bool error(HttpResponse &res, int status, const std::string &message) {
@@ -31,35 +30,6 @@ namespace p2p {
 
         bool ok(HttpResponse &res, int status, const json &j) {
             return res.json(status, j.dump());
-        }
-
-        std::vector<std::string> split(const std::string &path) {
-            std::vector<std::string> parts;
-            size_t pos = 0;
-            while (pos < path.size()) {
-                size_t end = path.find('/', pos);
-                if (end == std::string::npos) {
-                    end = path.size();
-                }
-                if (end > pos) {
-                    parts.push_back(path.substr(pos, end - pos));
-                }
-                pos = end + 1;
-            }
-            return parts;
-        }
-
-        bool number(const std::string &s, int &out) {
-            if (s.empty() || s.size() > 9 || !std::all_of(s.begin(), s.end(), ::isdigit)) {
-                return false;
-            }
-            out = std::atoi(s.c_str());
-            return true;
-        }
-
-        std::string lower(std::string s) {
-            std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
-            return s;
         }
 
         std::string baseName(const std::string &path) {

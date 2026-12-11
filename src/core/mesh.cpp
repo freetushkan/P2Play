@@ -27,6 +27,15 @@
 namespace p2p {
     using nlohmann::json;
     namespace {
+        struct MeshMediaRefField {
+            const char *kind;
+            MeshMediaRef *ref;
+        };
+
+        std::array<MeshMediaRefField, 2> mediaRefFields(MeshRecord &record) {
+            return {{{"description", &record.descriptionRef},
+                     {"poster", &record.posterRef}}};
+        }
         constexpr int64_t kMaxBudget = 16ll << 30;
         constexpr size_t kMaxManifest = 4u << 20;
         constexpr size_t kMaxRecords = 1000000;
@@ -493,12 +502,12 @@ namespace p2p {
                 else if (retainRecords) records.erase(removed);
                 return "";
             }
-            for (auto item : {std::make_pair("description", &r.descriptionRef),
-                              std::make_pair("poster", &r.posterRef)}) {
-                const auto &ref = *item.second;
+            const auto mediaRefs = mediaRefFields(r);
+            for (const auto &item : mediaRefs) {
+                const auto &ref = *item.ref;
                 if (ref.empty()) continue;
                 auto f = media.find(ref.pack);
-                if (f == media.end() || f->second.kind != item.first ||
+                if (f == media.end() || f->second.kind != item.kind ||
                     ref.offset > f->second.bytes - ref.length) return "media reference outside signed pack";
             }
             r.lists.insert(out.card.pubkey);
@@ -1063,9 +1072,10 @@ namespace p2p {
             std::map<std::string, MeshMediaRef> dedup;
             std::string lastName, lastPack;
             for (auto r : old.records) {
-                for (auto item : {std::make_pair("description", &r.descriptionRef), std::make_pair("poster", &r.posterRef)}) {
-                    auto &ref = *item.second; if (ref.empty()) continue;
-                    const std::string key = std::string(item.first) + "\n" + ref.sha256 + "\n" + ref.type;
+                const auto mediaRefs = mediaRefFields(r);
+                for (const auto &item : mediaRefs) {
+                    auto &ref = *item.ref; if (ref.empty()) continue;
+                    const std::string key = std::string(item.kind) + "\n" + ref.sha256 + "\n" + ref.type;
                     auto reused = dedup.find(key);
                     if (reused != dedup.end()) { ref = reused->second; continue; }
                     if (lastName != ref.pack) {
@@ -1106,10 +1116,11 @@ namespace p2p {
             std::istringstream lines(t.second); std::string line;
             while (std::getline(lines, line)) {
                 MeshRecord r; std::string del; err = parseRecord(json::parse(line, nullptr, false), r, del); if (!err.empty()) return err;
-                for (auto item : {std::make_pair("description", &r.descriptionRef), std::make_pair("poster", &r.posterRef)}) {
-                    const auto &ref = *item.second; if (ref.empty()) continue;
-                    if (packKinds.count(ref.pack) && packKinds[ref.pack] != item.first) return "mixed media pack kinds";
-                    referenced.insert(ref.pack); packKinds[ref.pack] = item.first;
+                const auto mediaRefs = mediaRefFields(r);
+                for (const auto &item : mediaRefs) {
+                    const auto &ref = *item.ref; if (ref.empty()) continue;
+                    if (packKinds.count(ref.pack) && packKinds[ref.pack] != item.kind) return "mixed media pack kinds";
+                    referenced.insert(ref.pack); packKinds[ref.pack] = item.kind;
                     std::string pack;
                     auto source = fileSize(dir + "/media/" + ref.pack) >= 0 ? dir + "/media/" + ref.pack : staging + "/" + ref.pack;
                     if (!readFile(source, pack, kMaxPackBytes) || ref.offset > static_cast<int64_t>(pack.size())-ref.length) return "missing media referenced by record";
