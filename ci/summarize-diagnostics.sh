@@ -14,6 +14,8 @@ normalise() {
     -e 's#^.*/(third_party|src|compat|android|include|libcross2d|libsmb2)/#\1/#'
 }
 
+libtorrent_path='(^|/)third_party/libtorrent(/|:|[[:space:]])'
+
 emit_group() {
   local label="$1" pattern="$2" scope="$3"
   : > "$matches"
@@ -22,13 +24,10 @@ emit_group() {
     { grep -E "$pattern" "$log_file" || true; } > "$matches"
     case "$scope" in
       libtorrent)
-        { grep -E 'third_party/libtorrent(/|:|[[:space:]])|libtorrent::' "$matches" || true; } > "$scoped"
+        { grep -E "$libtorrent_path" "$matches" || true; } > "$scoped"
         ;;
-      project)
-        { grep -Ev 'third_party/libtorrent(/|:|[[:space:]])|libtorrent::' "$matches" || true; } > "$scoped"
-        ;;
-      all)
-        cp "$matches" "$scoped"
+      general)
+        { grep -Ev "$libtorrent_path" "$matches" || true; } > "$scoped"
         ;;
       *)
         printf 'Unknown diagnostics scope: %s\n' "$scope" >&2
@@ -42,18 +41,22 @@ emit_group() {
   normalise < "$scoped" | sort | uniq -c | sort -nr > "$unique_file"
   unique="$(wc -l < "$unique_file" | tr -d ' ')"
 
+  # Empty sections add noise and make a quiet platform look as if it has a
+  # meaningful diagnostics category. Only render groups with real matches.
+  if [[ "$total" -eq 0 || "$unique" -eq 0 ]]; then
+    return 0
+  fi
+
   printf '<details>\n<summary>%s — %s occurrences, %s unique</summary>\n\n' \
     "$label" "$total" "$unique" >> "$summary"
-  if [[ "$unique" -gt 0 ]]; then
-    sed 's/^/    /' "$unique_file" >> "$summary"
-    printf '\n\n' >> "$summary"
-  else
-    printf '_None found._\n\n' >> "$summary"
-  fi
-  printf '</details>\n\n' >> "$summary"
+  sed 's/^/    /' "$unique_file" >> "$summary"
+  printf '\n\n</details>\n\n' >> "$summary"
 }
 
-warning_pattern='(^|[[:space:]])warning:|##[[]warning[]]|(^|[[:space:]])DeprecationWarning:|(^|[[:space:]])WARNING:|(^|[[:space:]])CMake (Deprecation )?Warning([[:space:]]|:)|Deprecated Gradle features were used'
+# Keep compiler continuation/caret lines out of the inventory. A compiler
+# diagnostic must identify a file/line, while explicit CMake, Gradle and
+# Actions warnings are retained as standalone diagnostics.
+warning_pattern='(^|[[:space:]])[^[:space:]]+:[0-9]+(:[0-9]+)?:[[:space:]]warning:|(^|[[:space:]])[^[:space:]]+:[[:space:]]warning:|##[[]warning[]]|(^|[[:space:]])DeprecationWarning:|(^|[[:space:]])WARNING:|CMake (Deprecation )?Warning([[:space:]]|:)|Deprecated Gradle features were used'
 error_pattern='(^|[[:space:]])[^[:space:]]+:[0-9]+(:[0-9]+)?: (fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(ld[.]lld|ld|clang[^: ]*|cmake|ninja): (fatal )?error:|(^|[[:space:]])CMake Error([[:space:]]|:)|##[[]error[]]|FAILURE: Build failed|What went wrong:|(^|[[:space:]])FAILED([[:space:]]|$)|Traceback [(]most recent call last[)]|RuntimeError:|TimeoutError:|AssertionError:|subcommand failed|(^|[[:space:]])ERROR:'
 
 {
@@ -61,8 +64,8 @@ error_pattern='(^|[[:space:]])[^[:space:]]+:[0-9]+(:[0-9]+)?: (fatal )?error:|^(
   if [[ ! -f "$log_file" ]]; then
     printf '_No captured build log (%s)._ \n\n' "$log_file"
   else
-    emit_group "Project / non-libtorrent warnings" "$warning_pattern" project
-    emit_group "Project / non-libtorrent errors" "$error_pattern" project
+    emit_group "General warnings" "$warning_pattern" general
+    emit_group "General errors" "$error_pattern" general
     emit_group "libtorrent warnings" "$warning_pattern" libtorrent
     emit_group "libtorrent errors" "$error_pattern" libtorrent
   fi

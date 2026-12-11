@@ -39,6 +39,9 @@ elseif (PLATFORM_LINUX)
     target_link_options(p2play PRIVATE -rdynamic)
 endif ()
 target_compile_options(p2play PRIVATE -g)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(p2play PRIVATE -Wall -Wextra -Wpedantic)
+endif ()
 
 # Standalone outbound HTTPS transport. Android uses its system SSLSocket bridge; all
 # other targets use libcurl, with OS trust on Linux and the platform CA source elsewhere.
