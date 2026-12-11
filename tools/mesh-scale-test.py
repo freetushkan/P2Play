@@ -176,10 +176,12 @@ def build_records(description_ref, poster_ref):
 
 def metrics_summary(metrics):
     return (
-        "## MediaMesh large-catalog profile\n\n"
+        "<details>\n"
+        "<summary>MediaMesh large-catalog profile</summary>\n\n"
         "| Measurement | Result |\n|---|---:|\n"
         + "".join(f"| {key.replace('_', ' ')} | {value} |\n"
                   for key, value in metrics.items())
+        + "\n</details>\n\n"
     )
 
 
