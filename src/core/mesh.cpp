@@ -1084,11 +1084,11 @@ namespace p2p {
                         lastName = ref.pack;
                     }
                     auto slice = lastPack.substr(static_cast<size_t>(ref.offset), static_cast<size_t>(ref.length));
-                    if (hashHex(slice) != ref.sha256 || !validMedia(item.first, ref.type, slice)) return "snapshot media hash mismatch";
-                    auto &name = active[item.first]; auto n = name.empty() ? -1 : fileSize(staging + "/" + name);
+                    if (hashHex(slice) != ref.sha256 || !validMedia(item.kind, ref.type, slice)) return "snapshot media hash mismatch";
+                    auto &name = active[item.kind]; auto n = name.empty() ? -1 : fileSize(staging + "/" + name);
                     if (n < 0 || n + ref.length > static_cast<int64_t>(kMaxPackBytes)) {
                         auto random = lt::dht::ed25519_create_seed(); name = "p-" + hex(random.data(), random.size()) + ".bin"; n = 0;
-                        if (!immutableFile(staging + "/" + name + ".kind", item.first, tx) || !immutableFile(staging + "/" + name, "", tx)) return "cannot stage snapshot pack";
+                        if (!immutableFile(staging + "/" + name + ".kind", item.kind, tx) || !immutableFile(staging + "/" + name, "", tx)) return "cannot stage snapshot pack";
                     }
                     FILE *f = std::fopen((staging + "/" + name).c_str(), "ab"); if (!f) return "cannot append snapshot pack";
                     bool ok = std::fwrite(slice.data(), 1, slice.size(), f) == slice.size(); ok = std::fclose(f) == 0 && ok;
@@ -1125,7 +1125,7 @@ namespace p2p {
                     auto source = fileSize(dir + "/media/" + ref.pack) >= 0 ? dir + "/media/" + ref.pack : staging + "/" + ref.pack;
                     if (!readFile(source, pack, kMaxPackBytes) || ref.offset > static_cast<int64_t>(pack.size())-ref.length) return "missing media referenced by record";
                     auto slice = pack.substr(static_cast<size_t>(ref.offset), static_cast<size_t>(ref.length));
-                    if (hashHex(slice) != ref.sha256 || !validMedia(item.first, ref.type, slice)) return "invalid media referenced by record";
+                    if (hashHex(slice) != ref.sha256 || !validMedia(item.kind, ref.type, slice)) return "invalid media referenced by record";
                 }
             }
         }
