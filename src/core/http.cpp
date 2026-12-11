@@ -227,8 +227,9 @@ namespace p2p {
 
     void HttpServer::stopAccepting() {
         if (m_shutdownMode == ShutdownMode::DrainConnections) {
-            if (m_running.exchange(false) && m_fd >= 0) {
-                shutdown(m_fd, SHUT_RDWR);
+            const bool wasRunning = m_running.exchange(false);
+            if (m_fd >= 0) {
+                if (wasRunning) shutdown(m_fd, SHUT_RDWR);
                 close(m_fd);
                 m_fd = -1;
             }
