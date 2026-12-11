@@ -150,8 +150,9 @@ int main() {
     p2play_stop();
 
     config.embedded_host = 0;
+    config.owner_password = nullptr;
     ok &= check(p2play_start(&config) == -1,
-                "standalone C API refuses a host-owned owner token");
+                "standalone C API refuses an embedded owner token");
 
     std::cout << (ok ? "PASS embedded owner token runtime contract\n" : "FAIL embedded owner token runtime contract\n");
     return ok ? 0 : 1;
