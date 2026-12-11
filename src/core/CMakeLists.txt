@@ -50,4 +50,7 @@ if (PLATFORM_LINUX AND NOT P2P_EMBEDDED_ONLY)
 
     add_executable(p2play_http_bind_test ${PROJECT_SOURCE_DIR}/tools/http-bind-test.cpp)
     target_link_libraries(p2play_http_bind_test PRIVATE p2play_core)
+
+    add_executable(p2play_embedded_owner_token_test ${PROJECT_SOURCE_DIR}/tools/embedded-owner-token-test.cpp)
+    target_link_libraries(p2play_embedded_owner_token_test PRIVATE p2play_core)
 endif ()
