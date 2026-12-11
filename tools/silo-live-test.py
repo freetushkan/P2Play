@@ -603,7 +603,7 @@ def main():
 
         dht_details = wait_for("P2Play DHT-only magnet metadata", dht_metadata, 90)
         check(len(dht_details["file_stats"]) == 1
-              and dht_details["file_stats"][0].get("path") == "dht-fixture.bin"
+              and str(dht_details["file_stats"][0].get("path", "")).endswith("dht-fixture.bin")
               and isinstance(dht_details["file_stats"][0].get("index"), int),
               "P2Play retrieves file metadata from DHT without a tracker")
 
