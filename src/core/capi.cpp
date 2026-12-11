@@ -25,6 +25,12 @@ extern "C" int p2play_start(const p2play_config *config) {
     if (config->http_prefix) c.httpPrefix = config->http_prefix;
     c.console = config->console != 0;
     c.embeddedHost = config->embedded_host != 0;
+    if (config->log_path && *config->log_path) {
+        if (!c.embeddedHost) {
+            return -1;
+        }
+        c.logPath = config->log_path;
+    }
     if (config->owner_password) {
         if (!c.embeddedHost || !*config->owner_password) {
             return -1;
