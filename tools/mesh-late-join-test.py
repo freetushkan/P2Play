@@ -359,10 +359,12 @@ def main():
         if summary_path:
             with open(summary_path, "a", encoding="utf-8") as summary:
                 summary.write(
-                    "## MediaMesh late-join test\n\n"
+                    "<details>\n"
+                    "<summary>MediaMesh late-join test</summary>\n\n"
                     "| Measurement | Result |\n|---|---:|\n"
                     + "".join(f"| {key.replace('_', ' ')} | {value} |\n"
                               for key, value in metrics.items())
+                    + "\n</details>\n\n"
                 )
         print("PASS MediaMesh small local-network subscription", flush=True)
     except Exception:
