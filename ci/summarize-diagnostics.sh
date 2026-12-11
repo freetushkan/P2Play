@@ -3,10 +3,11 @@ set -euo pipefail
 title="$1"
 log_file="$2"
 summary="$GITHUB_STEP_SUMMARY"
-tmp="$(mktemp)"
-matches="\${tmp}.matches"
-scoped="\${tmp}.scoped"
-trap 'rm -f "$tmp" "$matches" "$scoped"' EXIT
+tmp="$(mktemp -d)"
+matches="$tmp/matches"
+scoped="$tmp/scoped"
+unique_file="$tmp/unique"
+trap 'rm -rf "$tmp"' EXIT
 
 normalise() {
   sed -E -e 's/^[0-9]{4}-[0-9TZ:.-]+Z //' \
@@ -21,10 +22,10 @@ emit_group() {
     { grep -E "$pattern" "$log_file" || true; } > "$matches"
     case "$scope" in
       libtorrent)
-        { grep -E 'third_party/libtorrent(/|:|[[:space:]])' "$matches" || true; } > "$scoped"
+        { grep -E 'third_party/libtorrent(/|:|[[:space:]])|libtorrent::' "$matches" || true; } > "$scoped"
         ;;
       project)
-        { grep -Ev 'third_party/libtorrent(/|:|[[:space:]])' "$matches" || true; } > "$scoped"
+        { grep -Ev 'third_party/libtorrent(/|:|[[:space:]])|libtorrent::' "$matches" || true; } > "$scoped"
         ;;
       all)
         cp "$matches" "$scoped"
@@ -38,13 +39,13 @@ emit_group() {
 
   local total unique
   total="$(wc -l < "$scoped" | tr -d ' ')"
-  normalise < "$scoped" | sort | uniq -c | sort -nr > "$tmp"
-  unique="$(wc -l < "$tmp" | tr -d ' ')"
+  normalise < "$scoped" | sort | uniq -c | sort -nr > "$unique_file"
+  unique="$(wc -l < "$unique_file" | tr -d ' ')"
 
   printf '<details>\n<summary>%s — %s occurrences, %s unique</summary>\n\n' \
     "$label" "$total" "$unique" >> "$summary"
   if [[ "$unique" -gt 0 ]]; then
-    sed 's/^/    /' "$tmp" >> "$summary"
+    sed 's/^/    /' "$unique_file" >> "$summary"
     printf '\n\n' >> "$summary"
   else
     printf '_None found._\n\n' >> "$summary"
@@ -53,7 +54,7 @@ emit_group() {
 }
 
 warning_pattern='(^|[[:space:]])warning:|##[[]warning[]]|(^|[[:space:]])DeprecationWarning:|(^|[[:space:]])WARNING:|(^|[[:space:]])CMake (Deprecation )?Warning([[:space:]]|:)|Deprecated Gradle features were used'
-error_pattern='(^|[[:space:]])[^[:space:]]+:[0-9]+(:[0-9]+)?: (fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(ld[.]lld|ld|clang[^: ]*|cmake|ninja): (fatal )?error:|(^|[[:space:]])CMake Error([[:space:]]|:)|##[[]error[]]|FAILURE: Build failed|What went wrong:|(^|[[:space:]])FAILED([[:space:]]|$)|Traceback [(]most call last[)]|RuntimeError:|TimeoutError:|AssertionError:|subcommand failed|(^|[[:space:]])ERROR:'
+error_pattern='(^|[[:space:]])[^[:space:]]+:[0-9]+(:[0-9]+)?: (fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(fatal )?error:|^([0-9]{4}-[0-9TZ:.-]+Z )?(ld[.]lld|ld|clang[^: ]*|cmake|ninja): (fatal )?error:|(^|[[:space:]])CMake Error([[:space:]]|:)|##[[]error[]]|FAILURE: Build failed|What went wrong:|(^|[[:space:]])FAILED([[:space:]]|$)|Traceback [(]most recent call last[)]|RuntimeError:|TimeoutError:|AssertionError:|subcommand failed|(^|[[:space:]])ERROR:'
 
 {
   printf '### %s: build diagnostics\n\n' "$title"
