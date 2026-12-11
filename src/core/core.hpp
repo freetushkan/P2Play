@@ -44,6 +44,8 @@ namespace p2p {
         std::string ownerPassword;
         std::function<void(const std::string &)> log;
         std::function<int(const std::string &, const std::string &, size_t, std::string &, std::string &, std::string &, std::string &)> httpGet;
+        std::string ownerToken;      // embedded host: stable API identity of the owner
+        bool embeddedHost = false;  // set by the C API used by embedded hosts
     };
 
     // P2Play's settings (BTSets) the core uses; the others are kept and given back

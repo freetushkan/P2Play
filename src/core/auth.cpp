@@ -210,6 +210,22 @@ namespace p2p {
         return "";
     }
 
+    std::string Auth::setOwnerToken(const std::string &token) {
+        if (token.size() < 32 || token.size() > 256) {
+            return "owner token length is invalid";
+        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        User *o = findLocked(kOwner);
+        if (!o) {
+            return "owner account is missing";
+        }
+        if (o->token != token) {
+            o->token = token;
+            save();
+        }
+        return "";
+    }
+
     void Auth::save() const {
         json users = json::array();
         for (const User &u : m_users) {

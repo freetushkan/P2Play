@@ -847,6 +847,13 @@ return "P2Play/" P2P_NATIVE_VERSION;
                 return false;
             }
         }
+        if (!m_config.ownerToken.empty()) {
+            const std::string authError = m_auth.setOwnerToken(m_config.ownerToken);
+            if (!authError.empty()) {
+                log("[Auth] cannot apply embedded owner token: %s", authError.c_str());
+                return false;
+            }
+        }
         // one BitTorrent port for every socket, chosen once and kept (0: a random port per
         // socket, which the DHT cannot announce)
         if (m_settings.listenPort == 0) {

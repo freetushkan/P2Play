@@ -262,6 +262,11 @@ namespace p2p {
             log("[Web] user %s deleted by %s", id.c_str(), user.name.c_str());
             ok(res, 200, {{"status", "deleted"}});
         } else if (n == 4 && m == "POST" && action == "regenerate-token") {
+            // Embedded pPlay owns the stable owner token used to select its data directory.
+            if (id == Auth::kOwner && m_config.embeddedHost) {
+                error(res, 403, "the embedded owner's token is fixed");
+                return;
+            }
             std::string token;
             std::string err = m_auth.regenerateToken(user, id, token);
             if (!err.empty()) {
