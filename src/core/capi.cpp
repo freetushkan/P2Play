@@ -37,7 +37,7 @@ extern "C" int p2play_start(const p2play_config *config) {
         }
         c.ownerToken = config->owner_token;
     }
-    c.embeddedHost = true;
+    c.embeddedHost = config->embedded_host != 0;
     if (config->platform) {
         c.platform = config->platform;
     }

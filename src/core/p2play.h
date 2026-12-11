@@ -31,6 +31,8 @@ typedef struct p2play_config {
     const char *log_path;    /* optional path to the host's active log file */
     /* Optional: stable API token for the embedded owner's account. */
     const char *owner_token;
+    /* Nonzero only when the caller embeds the core and owns the owner's identity. */
+    int embedded_host;
 } p2play_config;
 
 /* 0 on success; one core per process */
