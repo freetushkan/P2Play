@@ -65,7 +65,7 @@ jobs:
           bash ci/summarize-diagnostics-test.sh
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOOST_INCLUDE_DIR="$BOOST_HEADERS"
           ! grep -q '^P2P_COMPAT_MATRIX:' < <(cmake -LA -N build)
-          cmake --build build --target p2play_release p2play_https_test p2play_fetch_test p2play_http_bind_test -j$(nproc)
+          cmake --build build --target p2play_release p2play_https_test p2play_fetch_test p2play_http_bind_test p2play_embedded_owner_token_test -j$(nproc)
 
       - name: HTTPS transport tests
         run: |
@@ -78,6 +78,7 @@ jobs:
           exec > >(tee -a job.log) 2>&1
           python3 -I tools/ui-test.py build/src/app/p2playd
           python3 -I tools/auth-test.py build/src/app/p2playd
+          build/src/core/p2play_embedded_owner_token_test
           python3 -I tools/mesh-test.py build/src/app/p2playd
           python3 -I tools/mesh-meta-test.py build/src/app/p2playd
           python3 -I tools/meshnet-test.py build/src/app/p2playd
