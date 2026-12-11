@@ -488,6 +488,82 @@ class GrabberTests(unittest.TestCase):
             self.assertIn("incomplete", failed["reason"])
             self.assertEqual(failed["metrics"]["active_records"], first["metrics"]["active_records"])
 
+    def test_local_dir_caches_remote_rutor_and_csv_downloads(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+
+        cache = self.root / "source-cache"
+        config = {
+            "version": 1,
+            "sources": [
+                {"id": "rutor", "type": "rutor", "enabled": True, "priority": 20,
+                 "url": "https://example.test/rutor.ls", "remote_enabled": True},
+                {"id": "torrents-csv-data", "type": "csv", "enabled": True, "priority": 10,
+                 "url": "https://example.test/torrents.csv", "remote_enabled": True},
+            ],
+        }
+        self.profile.write_text(json.dumps(config), encoding="utf-8")
+        args = Namespace(local_dir=cache, keep=None, drop=None, include_unique_ids=True,
+                         include_rutracker_description_ids=True)
+
+        def materialize():
+            return publish_wrapper.build_work_profile(
+                None, self.root / "cache-work", self.profile, args
+            )
+
+        effective, cfg, _, _ = materialize()
+        by_id = {source["id"]: source for source in cfg["sources"]}
+        self.assertEqual(by_id["rutor"]["download_path"], str(cache / "rutor.ls"))
+        self.assertEqual(by_id["torrents-csv-data"]["download_path"], str(cache / "torrents.csv"))
+        self.assertNotIn("path", by_id["rutor"])
+        self.assertNotIn("path", by_id["torrents-csv-data"])
+
+        rutor_payload = self.rutor_path.read_bytes()
+        csv_payload = self.csv_path.read_bytes()
+
+        class Response(io.BytesIO):
+            status = 200
+            chunked = False
+
+            def __init__(self, payload, url):
+                super().__init__(payload)
+                self.headers = {"Content-Length": str(len(payload))}
+                self.url = url
+
+            def geturl(self):
+                return self.url
+
+        def open_source(request, timeout=0):
+            url = getattr(request, "full_url", str(request))
+            if url.endswith("/rutor.ls"):
+                return Response(rutor_payload, url)
+            if url.endswith("/torrents.csv"):
+                return Response(csv_payload, url)
+            raise AssertionError("unexpected URL: " + url)
+
+        with patch.object(g.urllib.request, "urlopen", side_effect=open_source):
+            first = g.run_grabber(effective, self.full, self.delta, self.report, self.state, self.dump)
+
+        self.assertEqual(first["sources"]["rutor"]["status"], "success")
+        self.assertEqual(first["sources"]["torrents-csv-data"]["status"], "success")
+        self.assertEqual((cache / "rutor.ls").read_bytes(), rutor_payload)
+        self.assertEqual((cache / "torrents.csv").read_bytes(), csv_payload)
+        self.assertEqual(list(cache.glob("*.part")), [])
+        self.assertEqual(list(cache.glob(".*.part")), [])
+
+        effective, cfg, _, _ = materialize()
+        by_id = {source["id"]: source for source in cfg["sources"]}
+        self.assertEqual(by_id["rutor"]["path"], str(cache / "rutor.ls"))
+        self.assertEqual(by_id["torrents-csv-data"]["path"], str(cache / "torrents.csv"))
+        self.assertNotIn("download_path", by_id["rutor"])
+        self.assertNotIn("download_path", by_id["torrents-csv-data"])
+
+        with patch.object(g.urllib.request, "urlopen",
+                          side_effect=AssertionError("cached inputs must not be downloaded")):
+            second = g.run_grabber(effective, self.full, self.delta, self.report, self.state, self.dump)
+        self.assertEqual(second["sources"]["rutor"]["status"], "unchanged")
+        self.assertEqual(second["sources"]["torrents-csv-data"]["status"], "unchanged")
+
     def test_csv_first_group_and_policy_refresh(self):
         self.csv_path.write_text("infohash,name\n" + "e" * 40 + ",Film x264 AAC\n" +
                                  "f" * 40 + ",Album AAC\n")
