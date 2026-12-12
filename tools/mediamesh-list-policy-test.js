@@ -18,11 +18,11 @@ const directory = [
     { pubkey: "d".repeat(64), name: "Race: already subscribed", holders: 5, subscribed: true }
 ];
 const merged = lists.mergeListSets(local, directory);
-assert.deepEqual(merged.subscribed.map(x => x.pubkey), ["a".repeat(64), "b".repeat(64), "d".repeat(64)]);
-assert.equal(merged.subscribed[0].name, "Subscribed A");
-assert.equal(lists.holdersIncludingLocal(merged.subscribed[0].holders, true), 4);
-assert.equal(lists.holdersIncludingLocal(merged.subscribed[1].holders, true), 1);
-assert.equal(lists.holdersIncludingLocal(merged.subscribed[2].holders, true), 6);
+assert.deepEqual(merged.subscribed.map(x => x.pubkey), ["d".repeat(64), "a".repeat(64), "b".repeat(64)]);
+assert.equal(merged.subscribed[1].name, "Subscribed A");
+assert.equal(lists.holdersIncludingLocal(merged.subscribed[0].holders, true), 6);
+assert.equal(lists.holdersIncludingLocal(merged.subscribed[1].holders, true), 4);
+assert.equal(lists.holdersIncludingLocal(merged.subscribed[2].holders, true), 1);
 assert.deepEqual(merged.available.map(x => x.pubkey), ["c".repeat(64)]);
 assert.equal(merged.available[0].holders, 9);
 const defaults = lists.defaultSubscriptionShards();
