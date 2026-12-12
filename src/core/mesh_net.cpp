@@ -1175,7 +1175,8 @@ namespace p2p {
             }
         }
         return j;
-    }}
+    }
+}
 
 namespace p2p {
 
