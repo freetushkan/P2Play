@@ -26,16 +26,26 @@
             var key = keyOf(item && item.pubkey);
             if (key) discovered.set(key, item);
         });
-        var subscribed = [];
+        var subscribed = [], subscribedKeys = Object.create(null);
         locals.forEach(function (local, key) {
             var remote = discovered.get(key) || {};
+            subscribedKeys[key] = true;
             subscribed.push(Object.assign({}, remote, local, {
+                pubkey: key, holders: nonNegativeCount(remote.holders), subscribed: true
+            }));
+        });
+        // Discovery can observe our new copy just before /lists includes it.
+        // Keep the list visible in the subscribed section during that API race.
+        discovered.forEach(function (remote, key) {
+            if (subscribedKeys[key] || remote.subscribed !== true) return;
+            subscribedKeys[key] = true;
+            subscribed.push(Object.assign({}, remote, {
                 pubkey: key, holders: nonNegativeCount(remote.holders), subscribed: true
             }));
         });
         var available = [];
         discovered.forEach(function (remote, key) {
-            if (locals.has(key) || remote.subscribed === true) return;
+            if (subscribedKeys[key]) return;
             available.push(Object.assign({}, remote, {
                 pubkey: key, holders: nonNegativeCount(remote.holders), subscribed: false
             }));
