@@ -45,7 +45,8 @@ namespace p2p {
     struct MeshList {
         std::string pubkey, name, desc;
         int64_t seq = 0;
-        int records = 0;
+        int records = 0; // Live records in complete, selected shards on this node.
+        int totalRecords = -1; // Signed live-record total across all shards; -1 for older manifests.
         int64_t updated = 0;
         bool own = false;
         bool meta = false;
@@ -130,6 +131,9 @@ namespace p2p {
             MeshList card;
             std::vector<MeshRecord> records;
             std::vector<MeshFile> files;
+            bool hasShardRecords = false;
+            std::map<std::string, int64_t> shardRecords;
+            std::map<std::string, int64_t> observedShardRecords;
         };
         std::string read(const std::string &dir, Loaded &out, const std::string *manifest = nullptr,
                          const MeshPolicy *policyOverride = nullptr, bool loadRecords = true, bool retainRecords = true,
