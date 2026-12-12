@@ -864,7 +864,14 @@ return "P2Play/" P2P_NATIVE_VERSION;
             m_settings.listenPort = 20000 + static_cast<int>(ticks % 40000ULL);
             json s = m_store.settings();
             s["PeersListenPort"] = m_settings.listenPort;
-            m_store.setSettings(s);
+            try {
+                m_store.setSettings(s);
+            } catch (const std::exception &) {
+                // A failed settings write must stop startup cleanly; embedded hosts must
+                // never unwind through their worker thread into std::terminate.
+                log("[Core] cannot persist the generated BitTorrent listen port; network startup refused");
+                return false;
+            }
         }
 
         const PublisherProxy proxy = m_store.publisherProxy();

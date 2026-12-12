@@ -76,6 +76,8 @@ jobs:
       - name: Core and API tests
         run: |
           exec > >(tee -a job.log) 2>&1
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/store-file-test.cpp -o /tmp/store-file-test
+          /tmp/store-file-test
           python3 -I tools/ui-test.py build/src/app/p2playd
           python3 -I tools/auth-test.py build/src/app/p2playd
           build/src/core/p2play_embedded_owner_token_test

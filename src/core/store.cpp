@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "store_file.hpp"
 #include "torrent_tags.hpp"
 #include "torrent_marks.hpp"
 
@@ -214,8 +215,12 @@ namespace p2p {
                 }
             }
         }
-        // A damaged/unreadable settings file must not silently disable the proxy.
+        // Recover an interrupted settings replacement before parsing any network policy.
         const std::string settingsPath = m_dir + "/settings.json";
+        if (!StoreFile::recoverBackup(settingsPath, settingsPath + ".bak")) {
+            throw std::runtime_error("cannot recover settings.json backup; refusing network startup");
+        }
+        // A damaged/unreadable settings file must not silently disable the proxy.
         struct stat st{};
         const bool exists = stat(settingsPath.c_str(), &st) == 0;
         if (!exists && errno != ENOENT) {
@@ -456,11 +461,12 @@ namespace p2p {
         if (!ok) {
             return false;
         }
-        // some console file systems refuse to rename onto an existing file
+        // Some console file systems refuse to rename onto an existing file.
+        // Keep the last complete settings file recoverable across an interrupted replace.
+        if (name == "settings.json") {
+            return StoreFile::replacePreservingOriginal(tmp, path, path + ".bak");
+        }
         if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-            // Never remove the last valid transport policy to update settings.
-            // A filesystem without replace-by-rename must be edited while stopped.
-            if (name == "settings.json") return false;
             std::remove(path.c_str());
             return std::rename(tmp.c_str(), path.c_str()) == 0;
         }
