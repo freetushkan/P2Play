@@ -661,6 +661,16 @@ namespace p2p {
         } else if (visitLatest) {
             out.card.records = static_cast<int>(std::min<size_t>(
                 liveRecords, static_cast<size_t>(std::numeric_limits<int>::max())));
+            if (!out.hasShardRecords) {
+                const bool completeCatalog = std::all_of(out.files.begin(), out.files.end(),
+                    [](const MeshFile &file) {
+                        return file.kind != "records" || (file.selected && file.present);
+                    });
+                // An older signed manifest has no global live-count summary.
+                // If this node has every shard, the validation scan above can safely
+                // supply the exact total without keeping a persistent catalog index.
+                if (completeCatalog) out.card.totalRecords = out.card.records;
+            }
         } else if (!out.hasShardRecords) {
             // Older manifests have no signed live-record summary. Keep the local
             // fallback bounded to fully present selected shards.
@@ -1382,7 +1392,19 @@ namespace p2p {
         // Keep the prior bytes for rollback if a signed segment is semantically invalid.
         std::string previous; bool had = readFile(dest, previous, f->kind == "records" ? kMaxSegmentBytes : kMaxPackBytes);
         if (!writeFile(dest, bytes)) return "cannot install file";
-        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, false);
+        MeshList held;
+        bool countLegacyCatalog = list(pk, held) && held.totalRecords < 0;
+        if (countLegacyCatalog) {
+            const auto updatedPlan = plan(pk);
+            countLegacyCatalog = std::all_of(updatedPlan.begin(), updatedPlan.end(),
+                [](const MeshFile &file) {
+                    return file.kind != "records" || (file.selected && file.present);
+                });
+        }
+        std::function<void(const MeshRecord &)> countVisitor;
+        if (countLegacyCatalog) countVisitor = [](const MeshRecord &) {};
+        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, false,
+                                    {}, {}, 0, countVisitor);
         if (!err.empty()) { if (had) writeFile(dest, previous); else std::remove(dest.c_str()); return err; }
         { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); ; }
         return "";
