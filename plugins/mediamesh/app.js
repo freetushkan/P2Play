@@ -315,6 +315,22 @@ function renderLists(target,lists,discovery){
   copy.append(el("h3",l.name||tr("Unnamed list")),
       el("p",l.description||tr("No description")),
       el("p",tr("Version ")+String(l.seq||0),"hint"));
+  if(!discovery){
+   var indexedRecords=Math.max(0,Number(l.records)||0),totalRecords=Number(l.total_records);
+   var recordSummary=tr("Indexed records: ")+indexedRecords.toLocaleString();
+   if(Number.isSafeInteger(totalRecords)&&totalRecords>=0)recordSummary+=" / "+totalRecords.toLocaleString();
+   copy.append(el("p",recordSummary,"hint"));
+   var net=l.net&&typeof l.net==="object"?l.net:{};
+   var selectedFiles=Number(net.selected_record_files),presentFiles=Number(net.present_record_files);
+   if(Number.isSafeInteger(selectedFiles)&&selectedFiles>0){
+    var selectedBytes=Math.max(0,Number(net.selected_record_bytes)||0),presentBytes=Math.max(0,Number(net.present_record_bytes)||0);
+    copy.append(el("p",tr("Selected record files: ")+presentFiles+"/"+selectedFiles+" · "+bytes(presentBytes)+" / "+bytes(selectedBytes),"hint"));
+   }else if(Number(net.record_files)>0){
+    copy.append(el("p",tr("No record shards selected."),"hint"));
+   }
+   if(net.records_ready===false)copy.append(el("p",tr("Selected shards are not fully downloaded; search excludes incomplete shards."),"hint"));
+   if(typeof net.error==="string"&&net.error)copy.append(el("p",tr("Mesh error: ")+net.error,"hint"));
+  }
   var count=window.MediaMeshListPolicy.holdersIncludingLocal(l.holders, !discovery);
   copy.append(el("p",tr("Nodes with a copy: ")+count,"hint"));
   copy.append(el("code",l.pubkey||""));
@@ -367,7 +383,14 @@ function renderListPolicyShards(){
    activeListPolicyRequested=window.MediaMeshListPolicy.toggleShardSelection(activeListPolicyRequested,name);
    renderListPolicyShards();
   });
-  label.append(input,document.createTextNode(catalogTagLabel(name))); target.append(label);
+  var shardFiles=activeListPolicyFiles.filter(function(file){return file&&file.kind==="records"&&file.shard===name;});
+  var shardBytes=shardFiles.reduce(function(sum,file){return sum+Math.max(0,Number(file.bytes)||0);},0);
+  var shardPresent=shardFiles.reduce(function(sum,file){return sum+(file.present?Math.max(0,Number(file.bytes)||0):0);},0);
+  var shardReady=shardFiles.length>0&&shardFiles.every(function(file){return file.present===true;});
+  var shardStatus=!window.MediaMeshListPolicy.shardRequested(activeListPolicyRequested,name)?"Not selected":
+   shardFiles.some(function(file){return file.selected===false;})?"Over budget":shardReady?"Ready":"Downloading";
+  var detail=el("span",shardFiles.length?bytes(shardPresent)+" / "+bytes(shardBytes)+" · "+tr(shardStatus):"","hint");
+  label.append(input,document.createTextNode(catalogTagLabel(name)),detail); target.append(label);
  });
 }
 function closeListPolicy(){
@@ -848,7 +871,7 @@ async function loadFiles(){
 }
 
 async function loadDiagnostics(){var results=await Promise.allSettled([native("/torrents/"+encodeURIComponent(currentHash)+"/cache"),native("/torrents/"+encodeURIComponent(currentHash)+"/peers")]);$("torrent-cache").textContent=results[0].status==="fulfilled"?JSON.stringify(results[0].value,null,2):results[0].reason.message;var p=$("torrent-peers");p.replaceChildren();if(results[1].status!=="fulfilled"){p.append(el("p",results[1].reason.message,"hint"));return;}var peers=results[1].value.peers||[];if(!peers.length)p.append(el("p","No connected peers.","empty"));peers.forEach(function(peer){p.append(el("p",peer.address+" · "+(peer.client||"Unknown client")+" · "+Math.round(peer.progress*100)+"% · ↓ "+formatRate(peer.download_speed)+" · ↑ "+formatRate(peer.upload_speed)));});}
-async function loadContinue(){var d=await native("/progress"),t=$("continue-rows");t.replaceChildren();var list=d.progress||[];if(!list.length)t.append(el("p","Nothing to resume yet.","empty"));list.forEach(function(x){var row=el("article",undefined,"row"),copy=el("div",undefined,"row-copy");copy.append(el("h3",x.title||x.hash),el("p",x.file_name+" · "+formatDuration(x.position||0)+" / "+formatDuration(x.duration||0),"hint"));row.append(copy,button("Open",function(){showView("library");return openDetails(x.hash);}));t.append(row);});}
+async function loadContinue(){var d=await native("/history"),t=$("continue-rows");t.replaceChildren();var list=d.history||[];if(!list.length)t.append(el("p","Nothing to resume yet.","empty"));list.forEach(function(x){var row=el("article",undefined,"row"),copy=el("div",undefined,"row-copy");copy.append(el("h3",x.title||x.hash),el("p",x.file_name+" · "+formatDuration(x.position||0)+" / "+formatDuration(x.duration||0),"hint"));row.append(copy,button("Open",function(){showView("library");return openDetails(x.hash);}));t.append(row);});}
 const settingFields={CacheSize:"setting-cache",CacheTtlDays:"setting-cache-ttl",DiskCacheSize:"setting-disk-cache-size",DiskCacheEnabled:"setting-disk-cache-enabled",CoverMode:"setting-cover-mode",CoverFiles:"setting-cover-files",CoverEmbedded:"setting-cover-embedded",CoverProbe:"setting-cover-probe",ReaderReadAHead:"setting-readahead",PreloadCache:"setting-preload",TorrentDisconnectTimeout:"setting-disconnect",ConnectionsLimit:"setting-connections",DownloadRateLimit:"setting-download",UploadRateLimit:"setting-upload",PeersListenPort:"setting-port",TorrentsSavePath:"setting-savepath",P2PDhtBootstrap:"setting-bootstrap",UseDisk:"setting-disk",DisableUpload:"setting-no-upload",DisableTCP:"setting-no-tcp",DisableUTP:"setting-no-utp",DisablePEX:"setting-no-pex",DisableDHT:"setting-no-dht",EnableLPD:"setting-lsd",EnableIPv6:"setting-ipv6",LPDIPv6:"setting-lsd-ipv6",ForceEncrypt:"setting-force-encrypt",AllowPrivateDhtNodes:"setting-private-dht",DisableMeshDirectory:"setting-no-mesh",DisableUPNP:"setting-no-upnp"};
 async function loadServer(){var d=await native("/settings"),s=d.settings;Object.keys(settingFields).forEach(function(k){var n=$(settingFields[k]);if(n.type==="checkbox")n.checked=!!s[k];else if(k==="CacheSize")n.value=Math.round(s[k]/1048576);else if(k==="DiskCacheSize"){n.value=Math.round(s[k]/1073741824);$("setting-disk-cache-size-value").textContent=n.value+" GiB";}else if(k==="DownloadRateLimit"||k==="UploadRateLimit")n.value=(Number(s[k]||0)*8192/1000000).toFixed(2);else n.value=s[k]===undefined?"":s[k];});
 var proxy=s.PublisherProxy||{};
