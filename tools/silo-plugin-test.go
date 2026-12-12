@@ -209,10 +209,10 @@ func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 			t.Errorf("route not whitelisted: %s", route)
 		}
 	}
-	if len(h.reg.handlers) != 12 || len(h.reg.files) != 4 {
+	if len(h.reg.handlers) != 15 || len(h.reg.files) != 5 {
 		t.Fatalf("route inventory: %v %v", h.reg.handlers, h.reg.files)
 	}
-	for _, path := range []string{"/app.js", "/style.css", "/lang/en.json", "/lang/ru.json"} {
+	for _, path := range []string{"/app.js", "/list-policy.js", "/style.css", "/lang/en.json", "/lang/ru.json"} {
 		if _, ok := h.reg.files[path]; !ok {
 			t.Errorf("missing static UI asset route %s", path)
 		}
@@ -439,7 +439,7 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	}
 	writer := zip.NewWriter(f)
 	root := os.Getenv("MEDIAMESH_PLUGIN_DIR")
-	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "identifier-tags.js", "list-policy.js", "style.css", "lang/en.json", "lang/ru.json"} {
+	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "list-policy.js", "style.css", "lang/en.json", "lang/ru.json"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -476,7 +476,7 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	if manager.runtimes["mediamesh"] == nil || reg.handlers["GET /api/search"] == nil {
 		t.Fatal("actual manager did not load plugin")
 	}
-	if reg.files["/list-policy.js"] != "list-policy.js" || reg.files["/identifier-tags.js"] != "identifier-tags.js" {
+	if reg.files["/list-policy.js"] != "list-policy.js" {
 		t.Fatalf("new Web-UI static helpers were not registered from the ZIP: %v", reg.files)
 	}
 }
