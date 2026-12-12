@@ -24,7 +24,8 @@ assert.equal(lists.holdersIncludingLocal(merged.subscribed[0].holders, true), 4)
 assert.equal(lists.holdersIncludingLocal(merged.subscribed[1].holders, true), 1);
 assert.deepEqual(merged.available.map(x => x.pubkey), ["c".repeat(64)]);
 assert.equal(merged.available[0].holders, 9);
-const defaults = ["*", "!anime"];
+const defaults = lists.defaultSubscriptionShards();
+assert.deepEqual(defaults, ["*", "!anime"]);
 assert.equal(lists.allShardsRequested(defaults), true);
 assert.equal(lists.shardRequested(defaults, "movies"), true);
 assert.equal(lists.shardRequested(defaults, "custom-future-shard"), true);

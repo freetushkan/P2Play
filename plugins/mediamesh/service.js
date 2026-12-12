@@ -167,8 +167,15 @@
     route("post", "/api/subscribe", 50, function (req, res) {
         var key = req.body.pubkey;
         if (!PUBKEY.test(key)) fail(400, "A 64-character list public key is required.");
+        daemon("post", "/api/v1/lists/" + key.toLowerCase() + "/policy", { shards: ["*", "!anime"] });
         daemon("post", "/api/v1/lists/" + key.toLowerCase(), {});
         res.status(202).json({ status: "subscribing" });
+    });
+    route("post", "/api/refresh", 50, function (req, res) {
+        var key = req.body.pubkey;
+        if (!PUBKEY.test(key)) fail(400, "A 64-character list public key is required.");
+        daemon("post", "/api/v1/lists/" + key.toLowerCase(), {});
+        res.status(202).json({ status: "refreshing" });
     });
     route("post", "/api/add", 10, function (req, res) {
         var r = record(text(req.body.hash, 64));

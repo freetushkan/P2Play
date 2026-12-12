@@ -107,7 +107,12 @@ var host=SILO?{
  search:async function(q,tag){var d=await core("/catalog/search?q="+encodeURIComponent(q)+"&tag="+encodeURIComponent(tag)+"&limit=50");return{results:(d.results||[]).map(function(r){return Object.assign({},r,{supported:true,tags:r.tags||[]});})};},
  tags:function(){return core("/catalog/tags");},
  lists:function(){return core("/lists");},discover:function(){return core("/lists/discover");},
- subscribe:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),{});},
+ subscribe:async function(pubkey){
+  var path="/lists/"+encodeURIComponent(pubkey.toLowerCase());
+  await core(path+"/policy",{shards:window.MediaMeshListPolicy.defaultSubscriptionShards()},"POST");
+  return core(path,{});
+ },
+ refresh:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),{});},
  unsubscribe:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),undefined,"DELETE");},
  getListPolicy:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase())+"/policy");},
  saveListPolicy:function(pubkey,policy){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase())+"/policy",policy,"POST");},
@@ -322,7 +327,7 @@ function renderLists(target,lists,discovery){
     },undefined,"refresh"));
    }else{
     actions.append(button(tr("Refresh list"),async function(){
-     await host.subscribe(l.pubkey); await loadLists(); status("Refresh requested.");
+     await host.refresh(l.pubkey); await loadLists(); status("Refresh requested.");
     },undefined,"refresh"));
     actions.append(button(tr("Configure"),function(){
      return openListPolicy(l.pubkey,l.name||tr("Unnamed list"));

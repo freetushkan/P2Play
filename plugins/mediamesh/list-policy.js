@@ -49,6 +49,9 @@
         });
         return { subscribed: subscribed, available: available };
     }
+    function defaultSubscriptionShards() {
+        return ["*", "!anime"];
+    }
     function allShardsRequested(requested) {
         return Array.isArray(requested) && requested.indexOf("*") >= 0;
     }
@@ -88,6 +91,7 @@
     }
     return {
         holdersIncludingLocal: holdersIncludingLocal, mergeListSets: mergeListSets,
+        defaultSubscriptionShards: defaultSubscriptionShards,
         allShardsRequested: allShardsRequested, shardRequested: shardRequested,
         toggleAllShards: toggleAllShards, toggleShardSelection: toggleShardSelection,
         shardsFromPlan: shardsFromPlan
