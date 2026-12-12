@@ -2039,6 +2039,51 @@ def browser():
             "(options) => options.map(option => option.value)")
         check("Edited mark" in filter_values and "Another mark" in filter_values,
               "editing one torrent's marks refreshes the library filter options")
+        
+        filter_disclosure = page.locator("#library-filter-disclosure")
+        check(not filter_disclosure.evaluate("(node) => node.open"),
+              "the library filter disclosure starts collapsed")
+        check(page.locator("#library-filter-form button[type=submit]").count() == 0,
+              "the library filters do not require an Apply button")
+        filter_disclosure.locator("summary").click()
+        page.fill("#library-query", "Edited Browser Entry")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(1/2)'")
+        page.select_option("#library-mark", "Edited mark")
+        page.select_option("#library-sort", "title")
+        page.select_option("#library-order", "asc")
+        page.wait_for_function("""() => {
+            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.owner') || '{}');
+            return state.query === 'Edited Browser Entry' &&
+                   state.mark === 'Edited mark' && state.sort === 'title' &&
+                   state.order === 'asc' && state.expanded === true;
+        }""")
+        page.reload()
+        page.wait_for_selector("#library-view:not([hidden])")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(1/2)'")
+        check(page.locator("#library-query").input_value() == "Edited Browser Entry" and
+              page.locator("#library-mark").input_value() == "Edited mark" and
+              page.locator("#library-sort").input_value() == "title" and
+              page.locator("#library-order").input_value() == "asc" and
+              filter_disclosure.evaluate("(node) => node.open"),
+              "the library filter values and expanded state survive a page reload")
+        check("Edited Browser Entry" in page.inner_text("#library-rows"),
+              "the restored library filters are applied without a submit action")
+
+        page.fill("#library-query", "")
+        page.select_option("#library-mark", "")
+        page.select_option("#library-sort", "date")
+        page.select_option("#library-order", "desc")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(2/2)'")
+        filter_disclosure.locator("summary").click()
+        page.reload()
+        page.wait_for_selector("#library-view:not([hidden])")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(2/2)'")
+        check(not filter_disclosure.evaluate("(node) => node.open"),
+              "the collapsed filter state also survives a page reload")
         page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry").locator("button").filter(has_text="Details / files").click()
         page.wait_for_selector("#torrent-detail:not([hidden])")
         page.wait_for_selector("#torrent-files")
