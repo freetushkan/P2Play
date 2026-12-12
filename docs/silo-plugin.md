@@ -208,18 +208,25 @@ responsibility. There is no browser-to-daemon transfer or automatic external pla
   DELETE override, localhost core API workaround, method-tunnelling query, or Go
   patch. Use the daemon's native authorized UI/API for deletion. The plugin does
   not expose a misleading remove button.
+- **Shard policy editing is available to administrators:** Configure reads the native
+  `GET /api/v1/lists/:pubkey/policy` response and saves shard selection and the
+  compressed-record budget through `POST /api/v1/lists/:pubkey/policy`. New
+  subscriptions default to all shards except `anime`; Refresh does not overwrite
+  an existing selection.
 - **Refresh means re-subscribe** through the supported `POST /api/v1/lists/:pubkey`
-  path, not an invented `/refresh` endpoint. Installation/download happens
+  path, not an invented daemon `/refresh` endpoint. Installation/download happens
   asynchronously in the native daemon; reload the list view after it completes.
+- **Remove subscription remains unavailable:** native `DELETE /api/v1/lists/:pubkey`
+  exists, but the pinned Silo JS `ts.http` exposes only GET/POST. The plugin does
+  not expose a misleading remove button; use the daemon's authorized UI/API.
 - v2/64-character torrent hashes cannot be transferred through this pinned Silo
   parser; results remain visible with Add disabled. Hybrid catalogs can use v1.
 - Discovery, subscription and search need the existing native daemon and its
   network connectivity. This plugin does not implement a mesh engine or verify
   signatures itself; verified catalogs remain the native daemon's responsibility.
-- Publishing, filesystem import, media-pack display, subscription deletion,
-  selective-shard policy editing, and automatic playback are not implemented in
-  this plugin. No token is sent to the browser to make those features appear to
-  work around missing host APIs.
+- Publishing, filesystem import, media-pack display, and automatic playback are
+  not implemented in this plugin. No token is sent to the browser to work around
+  missing host APIs.
 
 ## Tests
 
