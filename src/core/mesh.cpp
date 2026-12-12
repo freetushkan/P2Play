@@ -1397,8 +1397,9 @@ namespace p2p {
         if (countLegacyCatalog) {
             const auto updatedPlan = plan(pk);
             countLegacyCatalog = std::all_of(updatedPlan.begin(), updatedPlan.end(),
-                [](const MeshFile &file) {
-                    return file.kind != "records" || (file.selected && file.present);
+                [&](const MeshFile &file) {
+                    return file.kind != "records" ||
+                           (file.selected && (file.present || file.path == path));
                 });
         }
         std::function<void(const MeshRecord &)> countVisitor;
