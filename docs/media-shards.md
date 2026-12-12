@@ -32,6 +32,15 @@ New segment descriptors in `segs` contain:
 * `n`: signed nonblank NDJSON record count, checked while decoding;
 * `s`: shard name, checked against every record in that segment.
 
+New manifests also sign `record_count` and `shard_counts`. The first is the exact number
+of live records in the complete catalog version. The second is a list of `{s, n}` pairs
+with the exact live-record count for each shard; the sum must equal `record_count`.
+These summaries are computed during the publisher's existing version-validation scan, so
+they do not require a separate index or subscriber-side RAM cache. A subscriber's API
+`records` count includes only complete selected shards, while `total_records` reports
+the signed total across all shards. An incomplete selected shard contributes no local
+records until all of its segments, including updates and tombstones, are installed.
+
 New `packs` descriptors contain `f`, `h`, `b` and `k`, where `k` is `description` or `poster`.
 A pack holds only one kind, can hold multiple objects, and is at most 16 MiB. Uploads append
 only to unpublished staging files. Once released, that pack is never appended or rewritten;
