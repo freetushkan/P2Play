@@ -45,6 +45,7 @@ namespace p2p {
                       {"updated", l.updated},
                       {"own", l.own},
                       {"type", l.meta ? "meta" : "catalog"}};
+            if (l.totalRecords >= 0) j["total_records"] = l.totalRecords;
             if (l.meta) {
                 j["items"] = json::array();
                 for (const auto &item : l.items)
