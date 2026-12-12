@@ -276,7 +276,10 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	h := meshNew(t)
 	var mu sync.Mutex
 	var paths []string
-	var policyWrites []struct { Shards []string; RecordBytes int64 }
+	var policyWrites []struct {
+		Shards []string `json:"shards"`
+		RecordBytes int64 `json:"record_bytes"`
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+meshToken {
 			t.Error("missing server-side bearer credential")
