@@ -32,6 +32,7 @@
 #include <libtorrent/posix_disk_io.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session_params.hpp>
+#include <libtorrent/session_stats.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
@@ -1137,7 +1138,9 @@ return "P2Play/" P2P_NATIVE_VERSION;
                     if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
                         host = host.substr(1, host.size() - 2);
                     }
-                    m_session->add_dht_node({host, std::atoi(node.c_str() + colon + 1)});
+                    const int port = std::atoi(node.c_str() + colon + 1);
+                    m_session->add_dht_node({host, port});
+                    log("[DHT] bootstrap submitted: %s:%d", host.c_str(), port);
                 }
                 pos = end == std::string::npos ? m_sessionDhtBootstrap.size() : end + 1;
             }
@@ -2094,8 +2097,13 @@ return "P2Play/" P2P_NATIVE_VERSION;
                     if (t) {
                         onMetadata(t);
                     }
-                } else if (lt::alert_cast<lt::torrent_error_alert>(a) || lt::alert_cast<lt::file_error_alert>(a) ||
-                           lt::alert_cast<lt::listen_failed_alert>(a) || lt::alert_cast<lt::listen_succeeded_alert>(a) ||
+                } else if (lt::alert_cast<lt::udp_error_alert>(a)) {
+                    log("[UDP] %s", a->message().c_str());
+                } else if (lt::alert_cast<lt::listen_failed_alert>(a) ||
+                           lt::alert_cast<lt::listen_succeeded_alert>(a)) {
+                    log("[Listen] %s", a->message().c_str());
+                } else if (lt::alert_cast<lt::torrent_error_alert>(a) ||
+                           lt::alert_cast<lt::file_error_alert>(a) ||
                            lt::alert_cast<lt::metadata_failed_alert>(a)) {
                     log("[Torrent] %s", a->message().c_str());
                 } else if (lt::alert_cast<lt::peer_error_alert>(a) ||
@@ -2103,6 +2111,24 @@ return "P2Play/" P2P_NATIVE_VERSION;
                     log("[Peer] %s", a->message().c_str());
                 } else if (lt::alert_cast<lt::dht_error_alert>(a)) {
                     log("[DHT] %s", a->message().c_str());
+                } else if (auto *stats = lt::alert_cast<lt::session_stats_alert>(a)) {
+                    static const int nodesIdx = lt::find_metric_idx("dht.dht_nodes");
+                    static const int cacheIdx = lt::find_metric_idx("dht.dht_node_cache");
+                    static const int messagesInIdx = lt::find_metric_idx("dht.dht_messages_in");
+                    static const int messagesOutIdx = lt::find_metric_idx("dht.dht_messages_out");
+                    static const int bytesInIdx = lt::find_metric_idx("dht.dht_bytes_in");
+                    static const int bytesOutIdx = lt::find_metric_idx("dht.dht_bytes_out");
+                    static const int droppedInIdx = lt::find_metric_idx("dht.dht_messages_in_dropped");
+                    static const int droppedOutIdx = lt::find_metric_idx("dht.dht_messages_out_dropped");
+                    const auto metricValues = stats->counters();
+                    const auto metric = [&metricValues](int index) -> long long {
+                        return index >= 0 && static_cast<size_t>(index) < metricValues.size()
+                            ? static_cast<long long>(metricValues[index]) : -1LL;
+                    };
+                    log("[DHT] stats nodes=%lld cache=%lld messages_in=%lld messages_out=%lld "
+                        "bytes_in=%lld bytes_out=%lld dropped_in=%lld dropped_out=%lld",
+                        metric(nodesIdx), metric(cacheIdx), metric(messagesInIdx), metric(messagesOutIdx),
+                        metric(bytesInIdx), metric(bytesOutIdx), metric(droppedInIdx), metric(droppedOutIdx));
                 }
             }
         }
@@ -2127,6 +2153,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
             expirePreviewLeases();
             static auto nextPreviewCacheCleanup = Clock::now();
             const auto steadyNow = Clock::now();
+            if (m_session && !m_settings.disableDht && steadyNow >= m_nextDhtDiagnostics) {
+                m_session->post_session_stats();
+                m_nextDhtDiagnostics = steadyNow + std::chrono::seconds(10);
+            }
             if (steadyNow >= nextPreviewCacheCleanup) {
                 PreviewDiskCache::cleanup(m_store.dir(), static_cast<int64_t>(time(nullptr)),
                                           static_cast<int64_t>(m_settings.cacheTtlDays) * 24 * 60 * 60);
