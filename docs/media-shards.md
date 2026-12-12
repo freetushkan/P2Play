@@ -89,7 +89,9 @@ Local policy has `shards`, `record_bytes`, `media_bytes`, `cache_bytes` and `mir
 `mirror_media` defaults to false; true schedules complete media packs within the media budget.
 Defaults for the other fields are
 `["*"]`, 256 MiB of compressed records, 256 MiB of retained packs and 32 MiB of cached
-objects **per list**. Empty `shards` means none, not all. Budgets are nonnegative and bounded
+objects **per list**. Empty `shards` means none, not all. `["*"]` selects all shards;
+`["*", "!anime"]` selects all shards except anime, including custom and future shard names.
+Exclusions require the wildcard selector. Budgets are nonnegative and bounded
 by 16 GiB each; zero is meaningful. Local state is outside `lists/`, so the existing torrent
 builder cannot accidentally publish policy, cache objects or unpublished media.
 

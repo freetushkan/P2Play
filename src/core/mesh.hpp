@@ -53,7 +53,8 @@ namespace p2p {
     };
 
     // Local state, not part of a signed version or its torrent. Empty shards means none;
-    // {"*"} means all. Budgets apply per list, including already-present selected files.
+    // {"*"} means all; {"*", "!anime"} means all except anime. Budgets apply per list,
+    // including already-present selected files.
     struct MeshPolicy {
         std::set<std::string> shards{"*"};
         int64_t recordBytes = 256ll << 20;

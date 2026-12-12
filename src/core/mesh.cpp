@@ -112,6 +112,19 @@ namespace p2p {
                 return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
             });
         }
+        bool shardSelector(const std::string &s) {
+            return s == "*" || shardName(s) ||
+                   (s.size() > 1 && s.front() == '!' && shardName(s.substr(1)));
+        }
+        bool validShardSelection(const std::set<std::string> &selectors) {
+            const bool hasWildcard = selectors.count("*") != 0;
+            return hasWildcard || std::none_of(selectors.begin(), selectors.end(),
+                [](const std::string &s) { return s.size() > 1 && s.front() == '!'; });
+        }
+        bool shardSelected(const std::set<std::string> &selectors, const std::string &shard) {
+            if (selectors.count("*")) return selectors.count("!" + shard) == 0;
+            return selectors.count(shard) != 0;
+        }
         bool packName(const std::string &s) {
             return s.size() == 70 && s.substr(0, 2) == "p-" && s.substr(66) == ".bin" && hexString(s.substr(2, 64), 64);
         }
@@ -256,7 +269,8 @@ namespace p2p {
             auto j = json::parse(raw, nullptr, false);
             if (!j.is_object() || !j.contains("shards") || !j["shards"].is_array()) return p;
             MeshPolicy x; x.shards.clear();
-            for (const auto &v : j["shards"]) { if (!v.is_string()) return p; auto s = v.get<std::string>(); if (s != "*" && !shardName(s)) return p; x.shards.insert(s); }
+            for (const auto &v : j["shards"]) { if (!v.is_string()) return p; auto s = v.get<std::string>(); if (!shardSelector(s)) return p; x.shards.insert(s); }
+            if (!validShardSelection(x.shards)) return p;
             if (j.contains("mirror_media") && !j["mirror_media"].is_boolean()) return p;
             x.mirrorMedia = j.value("mirror_media", false);
 #if defined(__SWITCH__) || defined(__PS4__) || defined(__PS5__)
@@ -440,7 +454,7 @@ namespace p2p {
             auto actual = fileSize(dir + "/" + d.path); d.present = actual >= 0;
             d.signedSize = b >= 0;
             d.bytes = b < 0 ? (actual < 0 ? static_cast<int64_t>(kMaxSegmentBytes) : actual) : b;
-            d.selected = p.shards.count("*") || p.shards.count(shard);
+            d.selected = shardSelected(p.shards, shard);
             out.files.push_back(d);
         }
         // Admission and availability are atomic per shard: never index an earlier
@@ -1268,7 +1282,8 @@ namespace p2p {
 #endif
         MeshList l; const bool have = list(pk, l);
         if (p.shards.size() > kMaxSegments) return "too many shards";
-        for (const auto &s : p.shards) if (s != "*" && !shardName(s)) return "bad shard";
+        for (const auto &s : p.shards) if (!shardSelector(s)) return "bad shard";
+        if (!validShardSelection(p.shards)) return "shard exclusions require the all-shards selector";
         for (auto b : {p.recordBytes, p.mediaBytes, p.cacheBytes}) if (b < 0 || b > kMaxBudget) return "bad disk budget";
         Loaded next; auto err = have ? read(listDir(pk), next, nullptr, &p, true, false) : std::string(); if (!err.empty()) return err;
         if (l.own) {

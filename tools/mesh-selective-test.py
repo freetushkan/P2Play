@@ -45,19 +45,30 @@ def main():
         image = json.loads(media(a, f'/api/v1/publish/{pk}/media/poster', poster, 'image/jpeg')[1])
         records = [{'ih': 'a'*40, 'title': 'Selected film', 'shard': 'movies',
                     'description_ref': ref, 'poster_ref': image},
-                   {'ih': 'b'*40, 'title': 'Unselected film', 'shard': 'books'}]
+                   {'ih': 'b'*40, 'title': 'Excluded anime', 'shard': 'anime'},
+                   {'ih': 'c'*40, 'title': 'Custom shard film', 'shard': 'books'}]
         assert a.call(f'/api/v1/publish/{pk}/records', raw='\n'.join(map(json.dumps, records)).encode())[0] == 200
         release = a.call(f'/api/v1/publish/{pk}/release', {})
         assert release[0] == 200, release
         original_hash = release[1]['net']['version_ih']
-        assert b.call(f'/api/v1/lists/{pk}/policy', {'shards':['movies'], 'media_bytes': 1048576})[0] == 200
+        # The default selection is every current and future shard except anime.
+        assert b.call(f'/api/v1/lists/{pk}/policy',
+                      {'shards':['*', '!anime'], 'media_bytes': 1048576})[0] == 200
         assert b.call(f'/api/v1/lists/{pk}', {'peers':[f'127.0.0.1:{a.bt}']})[0] == 202
         def indexed():
             results = b.call('/api/v1/catalog/search')[1]['results']
             return results if any(r['hash'] == 'a'*40 for r in results) else None
-        results = wait(indexed, 75)
-        assert not any(r['hash'] == 'b'*40 for r in results), results
+        def default_selection_indexed():
+            results = b.call('/api/v1/catalog/search')[1]['results']
+            hashes = {r['hash'] for r in results}
+            return results if {'a'*40, 'c'*40}.issubset(hashes) else None
+        results = wait(default_selection_indexed, 75)
+        hashes = {r['hash'] for r in results}
+        assert 'a'*40 in hashes and 'c'*40 in hashes, results
+        assert 'b'*40 not in hashes, results
         plan = b.call(f'/api/v1/lists/{pk}/files')[1]['files']
+        shard_selection = {f['shard']: f['selected'] for f in plan if f['kind'] == 'records'}
+        assert shard_selection == {'anime': False, 'books': True, 'movies': True}, shard_selection
         assert all(f['present'] == f['selected'] for f in plan if f['kind'] == 'records'), plan
         assert not any(f['present'] for f in plan if f['kind'] != 'records'), plan
         network = Path(b.data, 'lists', '.network')
@@ -80,7 +91,8 @@ def main():
         assert media(b, path)[1] == description
         assert b.lists()[0]['net']['version_ih'] == original_hash
         assert Path(b.data, 'mesh-local', pk, 'original.torrent').exists()
-        assert not b.call('/api/v1/catalog/search?q=unselected')[1]['results']
+        assert not b.call('/api/v1/catalog/search?q=excluded%20anime')[1]['results']
+        assert any(r['hash'] == 'c'*40 for r in b.call('/api/v1/catalog/search')[1]['results'])
         print('PASS partial restart preserves original torrent infohash and offline verified cache')
         a.start()
         # Budget refuses mirror admission of the large poster, then admits it after growth.
@@ -98,11 +110,13 @@ def main():
         print('PASS full-pack mirror, media budget admission, multi-piece v2 and offline restart')
         a.start()
         assert b.call(f'/api/v1/lists/{pk}/policy', {'shards':['books'], 'mirror_media':False})[0] == 200
-        wait(lambda: b.call('/api/v1/catalog/search?q=unselected')[1]['results'], 65)
-        assert not b.call('/api/v1/catalog/search?q=selected%20film')[1]['results'] or all(
-            r['hash'] != 'a'*40 for r in b.call('/api/v1/catalog/search')[1]['results'])
+        wait(lambda: b.call('/api/v1/catalog/search?q=custom%20shard%20film')[1]['results'], 65)
+        current = b.call('/api/v1/catalog/search')[1]['results']
+        assert any(r['hash'] == 'c'*40 for r in current), current
+        assert all(r['hash'] != 'a'*40 and r['hash'] != 'b'*40 for r in current), current
         assert b.call(f'/api/v1/lists/{pk}/policy', {'shards':['movies']})[0] == 200
-        wait(indexed, 65)
+        wait(lambda: any(r['hash'] == 'a'*40
+                         for r in b.call('/api/v1/catalog/search')[1]['results']), 65)
         # Snapshot switches immutable identities while subscriber worker is active.
         seq = a.call(f'/api/v1/publish/{pk}/snapshot', {})
         assert seq[0] == 200, seq
