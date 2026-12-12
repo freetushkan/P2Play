@@ -28,6 +28,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import grabber_progress as gp
 from identifier_tags import (normalize_tags, parse_identifier_tag, parse_category_tag,
                               canonical_category_tag, identifier_tags_from_fields)
+from p2play_record_limits import MAX_TITLE_BYTES
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_LOCAL_CSV_BYTES = 16 * 1024 * 1024 * 1024
@@ -255,7 +256,7 @@ def _tags_for(categories: Sequence[str], publisher: Dict[str, Any]) -> List[str]
 
 def _canonical_source_record(raw: Dict[str, Any], publisher: Dict[str, Any]) -> Dict[str, Any]:
     ih = normalize_hash(raw.get("ih"))
-    title = _clean_text(raw.get("title"), "title")
+    title = _clean_text(raw.get("title"), "title", MAX_TITLE_BYTES)
     if not title:
         raise ValueError("title is empty")
     record: Dict[str, Any] = {"ih": ih, "title": title}
@@ -1515,7 +1516,7 @@ def _validate_export_record(raw: Dict[str, Any], allow_delete: bool = True) -> D
     if unknown:
         raise GrabberError(f"unknown canonical field(s): {', '.join(sorted(unknown))}")
     ih = normalize_hash(raw.get("ih"))
-    title = _clean_text(raw.get("title"), "title")
+    title = _clean_text(raw.get("title"), "title", MAX_TITLE_BYTES)
     if not title:
         raise GrabberError("title is empty")
     record: Dict[str, Any] = {"ih": ih, "title": title, "shard": _valid_shard(raw.get("shard", "default"))}

@@ -1511,9 +1511,15 @@ class GrabberTests(unittest.TestCase):
         work = self.root / "publish"
         data = self.root / "inputs"
         data.mkdir()
+        exact_limit_title = "я" * 254 + ".mkv"
+        over_limit_title = "я" * 254 + "x.mkv"
+        self.assertEqual(len(exact_limit_title.encode("utf-8")), 512)
+        self.assertEqual(len(over_limit_title.encode("utf-8")), 513)
         (data / "torrents.csv").write_text(
             "infohash,name,size_bytes,seeders\n" + "1" * 40 + ",Album FLAC,123,\n"
-            + "2" * 40 + ",Album MP3,456,0\n", encoding="utf-8")
+            + "2" * 40 + ",Album MP3,456,0\n"
+            + "3" * 40 + "," + exact_limit_title + ",789,1\n"
+            + "4" * 40 + "," + over_limit_title + ",987,1\n", encoding="utf-8")
         self.rutor_json[0].update(IMDBID="tt0133093", KPID=301)
         self.write_rutor()
         (data / "rutor.ls").write_bytes(self.rutor_path.read_bytes())
@@ -1523,7 +1529,12 @@ class GrabberTests(unittest.TestCase):
         subprocess.run(command + ["torrents-csv-data", "--keep", "tags", "--skip-zero-seeds"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")
-        self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["category:Music"]}])
+        by_hash = {row["ih"]: row for row in rows}
+        self.assertEqual(set(by_hash), {"1" * 40, "3" * 40})
+        self.assertEqual(by_hash["3" * 40]["title"], exact_limit_title)
+        ready = json.loads((work / "torrents-csv-data" / "ready.json").read_text(encoding="utf-8"))
+        self.assertEqual(ready["records"], 2)
+        self.assertEqual(ready["rejected"], 1)
         subprocess.run(command + ["rutor", "--drop", "trackers"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "rutor" / "catalog.ndjson")
