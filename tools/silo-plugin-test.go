@@ -177,11 +177,11 @@ func meshExpect(t *testing.T, r *httptest.ResponseRecorder, code int) {
 
 func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 	h := meshNew(t)
-	for _, path := range []string{"/", "/index.html", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/record", "/api/settings"} {
+	for _, path := range []string{"/", "/index.html", "/list-policy.js", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/record", "/api/settings"} {
 		meshExpect(t, h.request("GET", path, "", nil, ""), 401)
 		meshExpect(t, h.request("GET", path, h.guest, nil, ""), 403)
 	}
-	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/add"} {
+	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/refresh", "/api/add"} {
 		meshExpect(t, h.request("POST", path, h.admin, map[string]any{}, ""), 403)
 		meshExpect(t, h.request("POST", path, "", map[string]any{}, ""), 401)
 	}
@@ -299,6 +299,20 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7}]}`, meshKey)
 		case "/api/v1/lists/discover":
 			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7,"holders":17,"subscribed":true}]}`, meshKey)
+		case "/api/v1/lists/" + meshKey + "/policy":
+            if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
+                t.Error("wrong default subscription policy request")
+            }
+            var policy struct {
+                Shards []string `json:"shards"`
+            }
+            if err := json.NewDecoder(r.Body).Decode(&policy); err != nil {
+                t.Errorf("cannot decode default subscription policy: %v", err)
+            } else if len(policy.Shards) != 2 || policy.Shards[0] != "*" || policy.Shards[1] != "!anime" {
+                t.Errorf("wrong default subscription shards: %v", policy.Shards)
+            }
+            w.WriteHeader(http.StatusOK)
+            fmt.Fprint(w, `{"status":"updated"}`)
 		case "/api/v1/lists/" + meshKey:
 			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("wrong subscribe request")
@@ -365,8 +379,12 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	meshExpect(t, h.request("POST", "/api/add", h.regular, map[string]any{"hash": strings.Repeat("a", 64)}, h.csrf(h.regular)), 400)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 6 {
+	if len(paths) != 7 {
 		t.Fatalf("unexpected daemon calls: %v", paths)
+	}
+	if paths[5] != "POST /api/v1/lists/"+meshKey+"/policy" ||
+		paths[6] != "POST /api/v1/lists/"+meshKey {
+		t.Fatalf("default shard policy must be applied before subscription: %v", paths)
 	}
 }
 
