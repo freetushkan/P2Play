@@ -177,7 +177,7 @@ func meshExpect(t *testing.T, r *httptest.ResponseRecorder, code int) {
 
 func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 	h := meshNew(t)
-	for _, path := range []string{"/", "/index.html", "/list-policy.js", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/list-policy", "/api/record", "/api/settings"} {
+	for _, path := range []string{"/", "/index.html", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/list-policy", "/api/record", "/api/settings"} {
 		meshExpect(t, h.request("GET", path, "", nil, ""), 401)
 		meshExpect(t, h.request("GET", path, h.guest, nil, ""), 403)
 	}
@@ -403,8 +403,8 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	}
 	if paths[4] != "POST /api/v1/lists/"+meshKey+"/policy" ||
 		paths[5] != "POST /api/v1/lists/"+meshKey ||
-		paths[7] != "GET /api/v1/lists/"+meshKey+"/policy" ||
-		paths[8] != "POST /api/v1/lists/"+meshKey+"/policy" {
+		paths[6] != "GET /api/v1/lists/"+meshKey+"/policy" ||
+		paths[7] != "POST /api/v1/lists/"+meshKey+"/policy" {
 		t.Fatalf("default shard policy ordering or editable policy routing was incorrect: %v", paths)
 	}
 	if len(policyWrites) != 2 || len(policyWrites[0].Shards) != 2 || policyWrites[0].Shards[0] != "*" || policyWrites[0].Shards[1] != "!anime" ||
@@ -439,7 +439,7 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	}
 	writer := zip.NewWriter(f)
 	root := os.Getenv("MEDIAMESH_PLUGIN_DIR")
-	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "style.css", "lang/en.json", "lang/ru.json"} {
+	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "identifier-tags.js", "list-policy.js", "style.css", "lang/en.json", "lang/ru.json"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -475,5 +475,8 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	manager.tasks.Wait() // InstallPlugin already calls ReloadQueue; startPlugin is asynchronous.
 	if manager.runtimes["mediamesh"] == nil || reg.handlers["GET /api/search"] == nil {
 		t.Fatal("actual manager did not load plugin")
+	}
+	if reg.files["/list-policy.js"] != "list-policy.js" || reg.files["/identifier-tags.js"] != "identifier-tags.js" {
+		t.Fatalf("new Web-UI static helpers were not registered from the ZIP: %v", reg.files)
 	}
 }
