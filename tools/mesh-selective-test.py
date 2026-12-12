@@ -75,7 +75,10 @@ def main():
         assert not list(network.rglob(image['pack'])) and not list(network.rglob(ref['pack']))
         held = b.lists()[0]
         assert held['net']['version_ih'] == original_hash and held['net']['selective']
-        print('PASS real v2 transfer: authenticated manifest, selected shard only, media lazy')
+        assert held['records'] == 2 and held['total_records'] == 3, held
+        assert held['net']['records_ready']
+        assert held['net']['selected_record_files'] == held['net']['present_record_files']
+        print('PASS real v2 transfer: authenticated manifest, selected shard only, exact catalog totals, media lazy')
         path = f'/api/v1/catalog/{"a"*40}/description?list={pk}'
         status, _, headers = media(b, path)
         assert status == 503 and headers['Retry-After'] == '2', status
@@ -111,6 +114,9 @@ def main():
         a.start()
         assert b.call(f'/api/v1/lists/{pk}/policy', {'shards':['books'], 'mirror_media':False})[0] == 200
         wait(lambda: b.call('/api/v1/catalog/search?q=custom%20shard%20film')[1]['results'], 65)
+        current_status = b.call(f'/api/v1/lists/{pk}/status')[1]
+        assert current_status['records'] == 1 and current_status['total_records'] == 3, current_status
+        assert current_status['net']['records_ready']
         current = b.call('/api/v1/catalog/search')[1]['results']
         assert any(r['hash'] == 'c'*40 for r in current), current
         assert all(r['hash'] != 'a'*40 and r['hash'] != 'b'*40 for r in current), current
