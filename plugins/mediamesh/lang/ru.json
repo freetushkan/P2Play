@@ -470,5 +470,14 @@
   "Record storage budget": "Лимит хранения записей",
   "No record shards are available yet.": "Пока нет доступных шардов записей.",
   "Save policy": "Сохранить политику",
-  "List policy saved.": "Политика списка сохранена."
+  "List policy saved.": "Политика списка сохранена.",
+  "Indexed records: ": "Проиндексировано записей: ",
+  "Selected record files: ": "Файлов выбранных шардов: ",
+  "Selected shards are not fully downloaded; search excludes incomplete shards.": "Не все файлы выбранных шардов загружены; поиск пока пропускает такие шарды целиком.",
+  "No record shards selected.": "Не выбрано ни одного шарда с записями.",
+  "Mesh error: ": "Ошибка MediaMesh: ",
+  "Not selected": "Не выбран",
+  "Over budget": "Превышен лимит",
+  "Ready": "Готов",
+  "Downloading": "Загружается"
 }
