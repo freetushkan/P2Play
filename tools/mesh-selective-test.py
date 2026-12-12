@@ -130,10 +130,8 @@ def main():
         assert b.call(f'/api/v1/lists/{pk}/policy', {'media_bytes':0, 'cache_bytes':0})[0] == 200
         wait(lambda: b.lists()[0]['net']['seeding'], 30)
         assert media(b, path)[0] == 503
-        remove = urllib.request.Request(f'http://127.0.0.1:{b.http}/api/v1/lists/{pk}', method='DELETE',
-                                        headers={'Authorization': 'Bearer ' + TOKEN})
-        with urllib.request.urlopen(remove, timeout=10) as response:
-            assert response.status == 200
+        removed = b.call(f'/api/v1/lists/{pk}/unsubscribe', {})
+        assert removed[0] == 200 and removed[1].get('status') == 'removed', removed
         wait(lambda: not list(network.iterdir()), 30)
         time.sleep(3)
         assert not b.lists() and not Path(b.data, 'lists', pk).exists()

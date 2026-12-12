@@ -409,6 +409,16 @@ namespace p2p {
                 meshForget(at(2));
                 meshSyncMetaSubscriptions();
                 res.json(200, json{{"status", "removed"}}.dump());
+            } else if (m == "POST" && n == 4 && at(3) == "unsubscribe") {
+                if (!admin) { error(res, 403, "insufficient permissions"); return; }
+                const std::string err = m_mesh.remove(at(2));
+                if (!err.empty()) {
+                    error(res, err == "list not found" ? 404 : 400, err);
+                    return;
+                }
+                meshForget(at(2));
+                meshSyncMetaSubscriptions();
+                res.json(200, json{{"status", "removed"}}.dump());
             } else if (m == "POST" && n == 3) {
                 if (!admin) { error(res, 403, "insufficient permissions"); return; }
                 // subscribe: the pointer from the DHT; "peers" (ip:port) help find the version

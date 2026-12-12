@@ -101,6 +101,7 @@ var host=SILO?{
  lists:function(){return api("/api/lists");},discover:function(){return api("/api/discover");},
  subscribe:function(pubkey){return api("/api/subscribe",{pubkey:pubkey});},
  refresh:function(pubkey){return api("/api/refresh",{pubkey:pubkey});},
+ unsubscribe:function(pubkey){return api("/api/unsubscribe",{pubkey:pubkey});},
  getListPolicy:function(pubkey){return api("/api/list-policy?pubkey="+encodeURIComponent(pubkey));},
  saveListPolicy:function(pubkey,policy){return api("/api/list-policy",{pubkey:pubkey,shards:policy.shards,record_bytes:policy.record_bytes});},
  add:function(r){return api("/api/add",{hash:r.hash});},
@@ -331,7 +332,7 @@ function renderLists(target,lists,discovery){
     actions.append(button(tr("Configure"),function(){
      return openListPolicy(l.pubkey,l.name||tr("Unnamed list"));
     },undefined,"settings"));
-    if(!SILO)actions.append(button(tr("Unsubscribe"),async function(){
+    actions.append(button(tr("Unsubscribe"),async function(){
      var accepted=await showDialog({kind:"confirm",title:"Unsubscribe?",message:"This removes the list and its locally downloaded catalog data from this node.",acceptLabel:"Unsubscribe"});
      if(!accepted)return;
      await host.unsubscribe(l.pubkey); await loadLists(); status("Unsubscribed.");

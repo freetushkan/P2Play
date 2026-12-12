@@ -216,9 +216,9 @@ responsibility. There is no browser-to-daemon transfer or automatic external pla
 - **Refresh means re-subscribe** through the supported `POST /api/v1/lists/:pubkey`
   path, not an invented daemon `/refresh` endpoint. Installation/download happens
   asynchronously in the native daemon; reload the list view after it completes.
-- **Remove subscription remains unavailable:** native `DELETE /api/v1/lists/:pubkey`
-  exists, but the pinned Silo JS `ts.http` exposes only GET/POST. The plugin does
-  not expose a misleading remove button; use the daemon's authorized UI/API.
+- **Unsubscribe is available to administrators:** the plugin uses an explicit
+  `POST /api/v1/lists/:pubkey/unsubscribe` action route. The native API also keeps
+  its standard DELETE route for standalone clients.
 - v2/64-character torrent hashes cannot be transferred through this pinned Silo
   parser; results remain visible with Add disabled. Hybrid catalogs can use v1.
 - Discovery, subscription and search need the existing native daemon and its

@@ -181,7 +181,7 @@ func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 		meshExpect(t, h.request("GET", path, "", nil, ""), 401)
 		meshExpect(t, h.request("GET", path, h.guest, nil, ""), 403)
 	}
-	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/refresh", "/api/list-policy", "/api/add"} {
+	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/refresh", "/api/unsubscribe", "/api/list-policy", "/api/add"} {
 		meshExpect(t, h.request("POST", path, h.admin, map[string]any{}, ""), 403)
 		meshExpect(t, h.request("POST", path, "", map[string]any{}, ""), 401)
 	}
@@ -321,6 +321,10 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 			} else {
 				w.WriteHeader(http.StatusMethodNotAllowed)
 			}
+		case "/api/v1/lists/" + meshKey + "/unsubscribe":
+			if r.Method != "POST" { t.Error("wrong list unsubscribe request method") }
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, `{"status":"removed"}`)
 		case "/api/v1/lists/" + meshKey:
 			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("wrong subscribe request")
@@ -396,15 +400,17 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 		t.Fatal("native add not called exactly once")
 	}
 	meshExpect(t, h.request("POST", "/api/add", h.regular, map[string]any{"hash": strings.Repeat("a", 64)}, h.csrf(h.regular)), 400)
+	meshExpect(t, h.request("POST", "/api/unsubscribe", h.admin, map[string]any{"pubkey": meshKey}, h.csrf(h.admin)), 200)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 9 {
+	if len(paths) != 10 {
 		t.Fatalf("unexpected daemon calls: %v", paths)
 	}
 	if paths[4] != "POST /api/v1/lists/"+meshKey+"/policy" ||
 		paths[5] != "POST /api/v1/lists/"+meshKey ||
 		paths[6] != "GET /api/v1/lists/"+meshKey+"/policy" ||
-		paths[7] != "POST /api/v1/lists/"+meshKey+"/policy" {
+		paths[7] != "POST /api/v1/lists/"+meshKey+"/policy" ||
+		paths[9] != "POST /api/v1/lists/"+meshKey+"/unsubscribe" {
 		t.Fatalf("default shard policy ordering or editable policy routing was incorrect: %v", paths)
 	}
 	if len(policyWrites) != 2 || len(policyWrites[0].Shards) != 2 || policyWrites[0].Shards[0] != "*" || policyWrites[0].Shards[1] != "!anime" ||
