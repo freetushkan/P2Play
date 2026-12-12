@@ -209,7 +209,7 @@ func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 			t.Errorf("route not whitelisted: %s", route)
 		}
 	}
-	if len(h.reg.handlers) != 15 || len(h.reg.files) != 5 {
+	if len(h.reg.handlers) != 16 || len(h.reg.files) != 5 {
 		t.Fatalf("route inventory: %v %v", h.reg.handlers, h.reg.files)
 	}
 	for _, path := range []string{"/app.js", "/list-policy.js", "/style.css", "/lang/en.json", "/lang/ru.json"} {
