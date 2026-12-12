@@ -164,6 +164,35 @@
     route("get", "/api/record", 10, function (req, res) { res.json(publicRecord(record(text(req.query.hash, 64)))); });
     route("get", "/api/lists", 10, function (req, res) { res.json(publicLists(daemon("get", "/api/v1/lists"))); });
     route("get", "/api/discover", 10, function (req, res) { res.json(publicLists(daemon("get", "/api/v1/lists/discover"))); });
+    route("get", "/api/list-policy", 50, function (req, res) {
+        var key = req.query.pubkey;
+        if (!PUBKEY.test(key)) fail(400, "A 64-character list public key is required.");
+        var data = daemon("get", "/api/v1/lists/" + key.toLowerCase() + "/policy");
+        var policy = data && data.policy;
+        if (!policy || !Array.isArray(policy.shards) || !Array.isArray(data.files)) fail(502, "Invalid list policy response.");
+        var bytes = Number(policy.record_bytes);
+        if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > 17179869184) fail(502, "Invalid record storage budget.");
+        var shards = policy.shards.slice(0, 4096);
+        if (shards.some(function (value) { return typeof value !== "string" || !(/^(?:\*|!?[a-z0-9_-]{1,64})$/).test(value); }))
+            fail(502, "Invalid shard selection.");
+        res.json({ policy: { shards: shards, record_bytes: bytes }, files: data.files.slice(0, 4096).map(function (file) {
+            return { kind: text(file.kind, 16), shard: text(file.shard, 64), selected: file.selected === true,
+                present: file.present === true, bytes: Number(file.bytes) || 0, records: Number(file.records) || 0 };
+        }) });
+    });
+    route("post", "/api/list-policy", 50, function (req, res) {
+        var key = req.body.pubkey, shards = req.body.shards, bytes = req.body.record_bytes;
+        if (!PUBKEY.test(key)) fail(400, "A 64-character list public key is required.");
+        if (!Array.isArray(shards) || shards.length > 4096 || shards.some(function (value) {
+            return typeof value !== "string" || !(/^(?:\*|!?[a-z0-9_-]{1,64})$/).test(value);
+        })) fail(400, "Invalid shard selection.");
+        if (shards.some(function (value) { return value.charAt(0) === "!"; }) && shards.indexOf("*") < 0)
+            fail(400, "Shard exclusions require the all-shards selector.");
+        if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > 17179869184)
+            fail(400, "Invalid record storage budget.");
+        daemon("post", "/api/v1/lists/" + key.toLowerCase() + "/policy", { shards: shards, record_bytes: bytes });
+        res.json({ status: "updated" });
+    });
     route("post", "/api/subscribe", 50, function (req, res) {
         var key = req.body.pubkey;
         if (!PUBKEY.test(key)) fail(400, "A 64-character list public key is required.");

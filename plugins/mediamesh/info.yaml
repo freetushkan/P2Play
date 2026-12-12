@@ -22,6 +22,7 @@ routes:
   - /api/record
   - /api/lists
   - /api/discover
+  - /api/list-policy
   - /api/subscribe
   - /api/refresh
   - /api/add

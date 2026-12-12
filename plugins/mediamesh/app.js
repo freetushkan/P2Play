@@ -101,6 +101,8 @@ var host=SILO?{
  lists:function(){return api("/api/lists");},discover:function(){return api("/api/discover");},
  subscribe:function(pubkey){return api("/api/subscribe",{pubkey:pubkey});},
  refresh:function(pubkey){return api("/api/refresh",{pubkey:pubkey});},
+ getListPolicy:function(pubkey){return api("/api/list-policy?pubkey="+encodeURIComponent(pubkey));},
+ saveListPolicy:function(pubkey,policy){return api("/api/list-policy",{pubkey:pubkey,shards:policy.shards,record_bytes:policy.record_bytes});},
  add:function(r){return api("/api/add",{hash:r.hash});},
  settings:function(body){return api("/api/settings",body);}
 }:{
@@ -322,18 +324,14 @@ function renderLists(target,lists,discovery){
     actions.append(button(tr("Subscribe"),async function(){
      await host.subscribe(l.pubkey); await loadLists(); status("Subscription requested.");
     },undefined,"plus"));
-   }else if(SILO){
-    actions.append(button(tr("Request refresh"),async function(){
-     await host.refresh(l.pubkey); status("Refresh requested.");
-    },undefined,"refresh"));
    }else{
-    actions.append(button(tr("Refresh list"),async function(){
+    actions.append(button(tr(SILO?"Request refresh":"Refresh list"),async function(){
      await host.refresh(l.pubkey); await loadLists(); status("Refresh requested.");
     },undefined,"refresh"));
     actions.append(button(tr("Configure"),function(){
      return openListPolicy(l.pubkey,l.name||tr("Unnamed list"));
     },undefined,"settings"));
-    actions.append(button(tr("Unsubscribe"),async function(){
+    if(!SILO)actions.append(button(tr("Unsubscribe"),async function(){
      var accepted=await showDialog({kind:"confirm",title:"Unsubscribe?",message:"This removes the list and its locally downloaded catalog data from this node.",acceptLabel:"Unsubscribe"});
      if(!accepted)return;
      await host.unsubscribe(l.pubkey); await loadLists(); status("Unsubscribed.");
