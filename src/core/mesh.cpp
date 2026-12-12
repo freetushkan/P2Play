@@ -1226,6 +1226,9 @@ namespace p2p {
                 s["n"] = static_cast<int64_t>(std::count(text.begin(), text.end(), '\n')); segs.push_back(s);
             }
         }
+        // Counts describe the next version, not the previous manifest inherited by e.
+        e.dict().erase("record_count");
+        e.dict().erase("shard_counts");
         e["seq"] = old.card.seq + 1;
         if (snapshot) e["snapshot"] = old.card.seq;
         auto candidate = encodeSigned(e, pk, sk);
