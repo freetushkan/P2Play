@@ -9,7 +9,7 @@
         return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : "";
     }
     function nonNegativeCount(value) {
-        var count = Number(value);
+        var count = Array.isArray(value) ? value.length : Number(value);
         return Number.isFinite(count) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(count))) : 0;
     }
     function holdersIncludingLocal(remoteHolders, localCopy) {

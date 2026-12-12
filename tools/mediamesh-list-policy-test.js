@@ -5,6 +5,8 @@ const lists = require("../plugins/mediamesh/list-policy.js");
 assert.equal(lists.holdersIncludingLocal(0, false), 0);
 assert.equal(lists.holdersIncludingLocal(0, true), 1);
 assert.equal(lists.holdersIncludingLocal(7, true), 8);
+assert.equal(lists.holdersIncludingLocal(["node-a", "node-b"], true), 3);
+assert.equal(lists.holdersIncludingLocal([], false), 0);
 assert.equal(lists.holdersIncludingLocal(-5, true), 1);
 assert.equal(lists.holdersIncludingLocal(Number.MAX_SAFE_INTEGER, true), Number.MAX_SAFE_INTEGER);
 const local = [
