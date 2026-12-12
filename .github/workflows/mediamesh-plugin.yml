@@ -29,13 +29,15 @@ jobs:
         run: |
           node --check plugins/mediamesh/service.js
           node --check plugins/mediamesh/identifier-tags.js
+          node --check plugins/mediamesh/list-policy.js
           node --check plugins/mediamesh/app.js
           node tools/mediamesh-identifier-tags-test.js
+          node tools/mediamesh-list-policy-test.js
       - name: Pinned Silo runtime, loader and bindings
         run: python3 -I tools/silo-plugin-test.py --race
       - name: Package plugin
         run: |
-          python3 -I -c "from pathlib import Path; from zipfile import ZipFile; p=Path('plugins/mediamesh'); z=ZipFile('mediamesh.zip','w'); [z.write(p/n,n) for n in ['info.yaml','service.js','index.html','identifier-tags.js','app.js','style.css','lang/en.json','lang/ru.json']]; z.close()"
+          python3 -I -c "from pathlib import Path; from zipfile import ZipFile; p=Path('plugins/mediamesh'); z=ZipFile('mediamesh.zip','w'); [z.write(p/n,n) for n in ['info.yaml','service.js','index.html','identifier-tags.js','list-policy.js','app.js','style.css','lang/en.json','lang/ru.json']]; z.close()"
       - uses: actions/upload-artifact@v4
         with:
           name: MediaMesh-Silo-plugin

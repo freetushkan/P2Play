@@ -108,6 +108,9 @@ var host=SILO?{
  tags:function(){return core("/catalog/tags");},
  lists:function(){return core("/lists");},discover:function(){return core("/lists/discover");},
  subscribe:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),{});},
+ unsubscribe:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase()),undefined,"DELETE");},
+ getListPolicy:function(pubkey){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase())+"/policy");},
+ saveListPolicy:function(pubkey,policy){return core("/lists/"+encodeURIComponent(pubkey.toLowerCase())+"/policy",policy,"POST");},
  add:function(r){var link=r.torrs||(r.hash.length===64?"magnet:?xt=urn:btmh:1220"+r.hash:"magnet:?xt=urn:btih:"+r.hash);return native("/torrents",{link:link,title:r.title,marks:"",tags:r.tags||[]},"POST");}
 };
 function showLogin(){
@@ -125,6 +128,7 @@ function showLogin(){
  stopLogRefresh();
  $("settings-modal").hidden=true;
  $("add-modal").hidden=true;
+ if($("list-policy-modal"))$("list-policy-modal").hidden=true;
  syncModalState();
 }
 async function run(fn){if(busy)return;busy=true;document.body.setAttribute("aria-busy","true");try{await fn();}catch(e){status(e.message||"Request failed.",true);}finally{busy=false;document.body.removeAttribute("aria-busy");}}
@@ -298,22 +302,90 @@ function renderLists(target,lists,discovery){
  lists=Array.isArray(lists)?lists.filter(function(l){return l&&typeof l==="object";}):[];
  if(!lists.length)target.append(el("p",tr(discovery?"No public lists available.":"No lists subscribed."),"empty"));
  lists.forEach(function(l){
-  var row=el("article",undefined,"row"),copy=el("div",undefined,"row-copy");
-  copy.append(el("h3",l.name||tr("Unnamed list")),el("p",l.description||tr("No description")),el("p",tr("Version ")+l.seq,"hint"));
-  if(discovery){
-   var holders=Number(l.holders);
-   if(!Number.isFinite(holders)||holders<0)holders=0;
-   holders=Math.floor(holders);
-   if(l.subscribed&&holders<Number.MAX_SAFE_INTEGER)holders++;
-   copy.append(el("p",tr("Nodes with a copy: ")+holders,"hint"));
-  }
+  var row=el("article",undefined,"row list-row"),copy=el("div",undefined,"row-copy");
+  copy.append(el("h3",l.name||tr("Unnamed list")),
+      el("p",l.description||tr("No description")),
+      el("p",tr("Version ")+String(l.seq||0),"hint"));
+  var count=window.MediaMeshListPolicy.holdersIncludingLocal(l.holders, !discovery);
+  copy.append(el("p",tr("Nodes with a copy: ")+count,"hint"));
   copy.append(el("code",l.pubkey||""));
   row.append(copy);
-  if(session&&session.can_admin)row.append(button(tr(discovery?"Subscribe":"Request refresh"),async function(){await host.subscribe(l.pubkey);status("Subscription requested.");},undefined,discovery?"plus":"refresh"));
+  if(session&&session.can_admin){
+   var actions=el("div",undefined,"list-actions");
+   if(discovery){
+    actions.append(button(tr("Subscribe"),async function(){
+     await host.subscribe(l.pubkey); await loadLists(); status("Subscription requested.");
+    },undefined,"plus"));
+   }else if(SILO){
+    actions.append(button(tr("Request refresh"),async function(){
+     await host.subscribe(l.pubkey); status("Refresh requested.");
+    },undefined,"refresh"));
+   }else{
+    actions.append(button(tr("Refresh list"),async function(){
+     await host.subscribe(l.pubkey); await loadLists(); status("Refresh requested.");
+    },undefined,"refresh"));
+    actions.append(button(tr("Configure"),function(){
+     return openListPolicy(l.pubkey,l.name||tr("Unnamed list"));
+    },undefined,"settings"));
+    actions.append(button(tr("Unsubscribe"),async function(){
+     var accepted=await showDialog({kind:"confirm",title:"Unsubscribe?",message:"This removes the list and its locally downloaded catalog data from this node.",acceptLabel:"Unsubscribe"});
+     if(!accepted)return;
+     await host.unsubscribe(l.pubkey); await loadLists(); status("Unsubscribed.");
+    },"danger","trash"));
+   }
+   row.append(actions);
+  }
   target.append(row);
  });
 }
-async function loadLists(){var a=await host.lists();renderLists($("lists"),a&&a.lists,false);var b=await host.discover();renderLists($("discover"),b&&b.lists,true);}
+async function loadLists(){
+ var responses=await Promise.all([host.lists(),host.discover()]);
+ var merged=window.MediaMeshListPolicy.mergeListSets(
+  responses[0]&&responses[0].lists,responses[1]&&responses[1].lists);
+ renderLists($("lists"),merged.subscribed,false);
+ renderLists($("discover"),merged.available,true);
+}
+var activeListPolicyKey="",activeListPolicyRequested=[],activeListPolicyFiles=[];
+function policyShardNames(){
+ return window.MediaMeshListPolicy.shardsFromPlan(activeListPolicyFiles,activeListPolicyRequested);
+}
+function renderListPolicyShards(){
+ $("list-policy-all").checked=window.MediaMeshListPolicy.allShardsRequested(activeListPolicyRequested);
+ var target=$("list-policy-shards"); target.replaceChildren();
+ var names=policyShardNames();
+ if(!names.length){target.append(el("p",tr("No record shards are available yet."),"empty"));return;}
+ names.forEach(function(name){
+  var label=el("label",undefined,"checkbox policy-shard");
+  var input=document.createElement("input"); input.type="checkbox";
+  input.checked=window.MediaMeshListPolicy.shardRequested(activeListPolicyRequested,name);
+  input.addEventListener("change",function(){
+   activeListPolicyRequested=window.MediaMeshListPolicy.toggleShardSelection(activeListPolicyRequested,name);
+   renderListPolicyShards();
+  });
+  label.append(input,document.createTextNode(catalogTagLabel(name))); target.append(label);
+ });
+}
+function closeListPolicy(){
+ activeListPolicyKey=""; activeListPolicyRequested=[]; activeListPolicyFiles=[];
+ closeModal("list-policy-modal");
+}
+async function openListPolicy(pubkey,name){
+ var data=await host.getListPolicy(pubkey),policy=data&&data.policy||{};
+ activeListPolicyKey=pubkey;
+ activeListPolicyRequested=Array.isArray(policy.shards)?policy.shards.slice():[];
+ activeListPolicyFiles=Array.isArray(data.files)?data.files.slice():[];
+ $("list-policy-title").textContent=tr("Configure list policy")+": "+name;
+ var mib=Math.max(0,Math.min(16384,Math.round(Number(policy.record_bytes||0)/1048576)));
+ $("list-policy-record-budget").value=String(Math.round(mib/64)*64);
+ $("list-policy-record-budget-value").textContent=$("list-policy-record-budget").value+" MiB";
+ renderListPolicyShards(); openModal("list-policy-modal"); $("list-policy-close").focus();
+}
+async function saveListPolicy(){
+ if(!activeListPolicyKey)return;
+ var mib=Math.max(0,Math.min(16384,Number($("list-policy-record-budget").value)||0));
+ await host.saveListPolicy(activeListPolicyKey,{record_bytes:Math.round(mib*1048576),shards:activeListPolicyRequested});
+ closeListPolicy(); await loadLists(); status("List policy saved.");
+}
 var activeMainView="library";
 function showView(view){
  $("login-view").hidden=true;
@@ -839,7 +911,12 @@ $("logs-refresh-interval").addEventListener("change",function(){
  if(Number(this.value)>0)loadLogs();
 });
 $("search-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var d=await searchCatalog($("query").value,$("tag").value);renderResults(d.results||[],"results",undefined,d.names);status((d.results||[]).length+" "+tr(" releases found."));});});
-$("reload-lists").addEventListener("click",function(){run(loadLists);});$("subscribe-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){await host.subscribe($("pubkey").value.trim());status("Subscription requested.");});});
+$("reload-lists").addEventListener("click",function(){run(loadLists);});$("subscribe-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){await host.subscribe($("pubkey").value.trim());await loadLists();status("Subscription requested.");});});
+$("list-policy-close").addEventListener("click",closeListPolicy);
+$("list-policy-cancel").addEventListener("click",closeListPolicy);
+$("list-policy-all").addEventListener("change",function(){activeListPolicyRequested=window.MediaMeshListPolicy.toggleAllShards(activeListPolicyRequested);renderListPolicyShards();});
+$("list-policy-record-budget").addEventListener("input",function(){$("list-policy-record-budget-value").textContent=this.value+" MiB";});
+$("list-policy-save").addEventListener("click",function(){run(saveListPolicy);});
 $("settings-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var token=$("daemon-token").value;$("daemon-token").value="";await host.settings({url:$("daemon-url").value.trim(),token:token,clear_token:$("clear-token").checked});await loadConnection();status("Connection saved.");});});
 $("login-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){await request(appPath("/api/v1/auth/login"),{username:$("username").value.trim(),password:$("password").value});authEpoch++;$("password").value="";await start();});});
 $("logout").addEventListener("click",function(){run(async function(){await request(appPath("/api/v1/auth/logout"),{});showLogin();});});
@@ -866,7 +943,7 @@ function showDialog(options){
  });
 }
 function syncModalState(){
- var opened=!$("add-modal").hidden||!$("settings-modal").hidden||!$("dialog-modal").hidden||!$("poster-preview-modal").hidden;
+ var opened=!$("add-modal").hidden||!$("settings-modal").hidden||!$("dialog-modal").hidden||!$("list-policy-modal").hidden||!$("poster-preview-modal").hidden;
  document.body.classList.toggle("modal-open",opened);
 }
 function openModal(id){$(id).hidden=false;syncModalState();}
@@ -1040,7 +1117,7 @@ document.querySelectorAll(".modal-backdrop").forEach(function(modal){modal.addEv
 $("dialog-form").addEventListener("submit",function(e){e.preventDefault();var promptMode=!$("dialog-input-wrap").hidden,value=$("dialog-input").value;if(promptMode&&$("dialog-input").required&&!value.trim()){$("dialog-message").textContent=tr("A value is required.");return;}closeDialog(promptMode?value:true);});
 $("dialog-cancel").addEventListener("click",function(){closeDialog(null);});
 $("dialog-close").addEventListener("click",function(){closeDialog(null);});
-document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;if(!$("dialog-modal").hidden)closeDialog(null);else if(!$("add-modal").hidden)closeModal("add-modal");else if(!$("settings-modal").hidden)showView(activeMainView);else closeAccountMenu();});
+document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;if(!$("dialog-modal").hidden)closeDialog(null);else if(!$("list-policy-modal").hidden)closeListPolicy();else if(!$("add-modal").hidden)closeModal("add-modal");else if(!$("settings-modal").hidden)showView(activeMainView);else closeAccountMenu();});
 $("setting-disk-cache-size").addEventListener("input",function(){$("setting-disk-cache-size-value").textContent=this.value+" GiB";});
 $("setting-readahead").addEventListener("input",function(){$("setting-readahead-value").textContent=this.value+"%";});
 $("setting-preload").addEventListener("input",function(){$("setting-preload-value").textContent=this.value+"%";});

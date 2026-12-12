@@ -280,10 +280,11 @@ def main():
         # Two independent directory neighbors: one introduces the key; B must
         # relay it to the second neighbor without subscribing or downloading data.
         # Libtorrent may reject simultaneous inbound peers sharing one source IP.
-        # Use distinct loopback addresses to model two independent directory neighbors.
+        # Keep the neighbors distinct, but advertise the publisher through its
+        # normal loopback address: the cached endpoint is used later by connect_peer.
         observer = Peer(b.bt, a.bt, source_ip="127.0.0.2")
         peers.append(observer)
-        probe = Peer(b.bt, a.bt, source_ip="127.0.0.3")
+        probe = Peer(b.bt, a.bt, source_ip="127.0.0.1")
         peers.append(probe)
         probe.known(key, 1)
         probe.inject(first)
@@ -293,6 +294,8 @@ def main():
         assert discovered["holders"] == 0, "KNOWN gossip incorrectly inflated holder popularity"
         assert discovered["known_by"] >= 1, "known peer was not counted separately"
         assert not b.lists(), "discovery-only pointer lookup downloaded/imported the version"
+        cached_status = b.call(f"/api/v1/lists/{pk}/status")[1]
+        assert cached_status.get("net", {}).get("peer_hints", 0) >= 1, "verified pointer did not retain its reachable holder endpoint"
         assert ben(probe.get(key)) == ben(first), "verified discovery pointer was not cached for relay"
         propagated = observer.wait(lambda v: any(k == key for k, seq in v.get(b"known", [])), 25)
         assert any(k == key for k, seq in propagated[b"known"]), "learned key was not gossiped to a second peer"

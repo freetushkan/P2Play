@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>P2Play</title>
   <link rel="stylesheet" href="style.css">
+  <script src="list-policy.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -366,6 +367,19 @@
       </form>
     </section>
       </div>
+    </div>
+  </section>
+  <section id="list-policy-modal" class="modal-backdrop list-policy-backdrop" hidden aria-modal="true" role="dialog" aria-labelledby="list-policy-title">
+    <div class="modal-card list-policy-card">
+      <div class="modal-header"><div><h2 id="list-policy-title">Configure list policy</h2></div><button id="list-policy-close" type="button" class="icon-button" aria-label="Close">×</button></div>
+      <label class="checkbox list-policy-all"><input id="list-policy-all" type="checkbox">All shards</label>
+      <p class="hint">New shards are included automatically when All shards is selected.</p>
+      <h3>Record shards</h3>
+      <div id="list-policy-shards" class="policy-shards"></div>
+      <label class="list-policy-budget">Record storage budget <output id="list-policy-record-budget-value">256 MiB</output>
+        <input id="list-policy-record-budget" type="range" min="0" max="16384" step="64" value="256">
+      </label>
+      <div class="modal-actions"><span class="spacer"></span><button id="list-policy-cancel" type="button" class="secondary">Cancel</button><button id="list-policy-save" type="button" class="primary">Save policy</button></div>
     </div>
   </section>
   <section id="dialog-modal" class="modal-backdrop" hidden aria-modal="true" role="dialog" aria-labelledby="dialog-title">

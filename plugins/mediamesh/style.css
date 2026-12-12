@@ -276,3 +276,29 @@ input[type=checkbox]{display:inline-block;flex:none;width:18px;height:18px;min-w
 .log-toolbar .refresh-choice{margin:0}
 .log-view{min-height:320px;max-height:calc(84vh - 230px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:4}
 @media(max-width:620px){.log-toolbar{align-items:flex-start;flex-direction:column}.log-view{min-height:240px;max-height:calc(94dvh - 300px);font-size:10px}.log-heading .hint{max-width:100%}}
+
+
+/* MediaMesh list management and shard policy controls. */
+.list-row{align-items:flex-start}
+.list-row>.row-copy{min-width:0;flex:1}
+.list-row .row-copy code{overflow-wrap:anywhere;word-break:break-all}
+.list-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:7px}
+.list-actions button{min-height:36px;padding:7px 11px;font-size:12px}
+.list-actions button.danger{margin-left:0}
+.list-policy-backdrop{z-index:110}
+.list-policy-card{width:min(620px,100%);max-height:min(86vh,760px);overflow:auto}
+.list-policy-card h3{margin:18px 0 8px;font-size:15px}
+.list-policy-all{display:flex;align-items:center;gap:9px;margin:12px 0 5px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--surface-2);font-weight:700}
+.policy-shards{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:7px;max-height:36vh;overflow:auto;padding:2px}
+.policy-shard{display:flex;align-items:center;gap:9px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.policy-shard input{flex:none}
+.policy-shard:hover{border-color:var(--accent)}
+.list-policy-budget{display:grid;grid-template-columns:1fr auto;align-items:center;gap:9px;margin:18px 0 12px;font-weight:650}
+.list-policy-budget output{color:var(--accent);font-variant-numeric:tabular-nums}
+.list-policy-budget input{grid-column:1/-1;width:100%}
+@media(max-width:620px){
+ .list-row{flex-direction:column;align-items:stretch}
+ .list-actions{justify-content:flex-start}
+ .list-actions button{flex:1 1 auto}
+ .list-policy-card{max-height:84vh}
+}

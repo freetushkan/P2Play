@@ -122,6 +122,7 @@
             .html(ts.vfs.read("index.html"));
     });
     ts.web.staticFile("/app.js", "app.js");
+    ts.web.staticFile("/list-policy.js", "list-policy.js");
     ts.web.staticFile("/style.css", "style.css");
     ts.web.staticFile("/lang/en.json", "lang/en.json");
     ts.web.staticFile("/lang/ru.json", "lang/ru.json");
