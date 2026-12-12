@@ -470,5 +470,14 @@
   "Record storage budget": "Record storage budget",
   "No record shards are available yet.": "No record shards are available yet.",
   "Save policy": "Save policy",
-  "List policy saved.": "List policy saved."
+  "List policy saved.": "List policy saved.",
+  "Indexed records: ": "Indexed records: ",
+  "Selected record files: ": "Selected record files: ",
+  "Selected shards are not fully downloaded; search excludes incomplete shards.": "Selected shards are not fully downloaded; search excludes incomplete shards.",
+  "No record shards selected.": "No record shards selected.",
+  "Mesh error: ": "MediaMesh error: ",
+  "Not selected": "Not selected",
+  "Over budget": "Over budget",
+  "Ready": "Ready",
+  "Downloading": "Downloading"
 }
