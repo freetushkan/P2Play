@@ -393,6 +393,14 @@ def native_library():
     status, reset = api_v1("DELETE", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress")
     check(status == 200 and reset["status"] == "reset",
           "native API resets per-file viewed state and playback position")
+    status, reset_history = api_v1("GET", "/api/v1/history")
+    check(status == 200 and not any(x["hash"] == file_hash for x in reset_history["history"]),
+          "reset progress removes the item from Continue Watching history")
+    # Seed one history entry for the browser test below, after verifying reset behavior.
+    status, browser_progress = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress",
+                                      {"position": 25.0, "duration": 120.0})
+    check(status == 200 and browser_progress["position"] == 25.0,
+          "browser fixture stores a resumable playback position")
     status, bad_stream = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/999/stream")
     check(status == 404, "native stream route validates file indexes and library ownership")
 
@@ -2149,6 +2157,9 @@ def browser():
         page.click("#continue-tab")
         page.wait_for_selector("#continue-view:not([hidden])")
         wait_idle(page)
+        page.wait_for_selector("#continue-rows .row")
+        check("one.bin" in page.inner_text("#continue-rows"),
+              "Continue Watching renders the current user's history from /history")
         page.click("#settings-open")
         page.wait_for_selector("#settings-modal:not([hidden])")
         page.click("[data-settings-view=lists]")
