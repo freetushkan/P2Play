@@ -382,8 +382,8 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	if len(paths) != 7 {
 		t.Fatalf("unexpected daemon calls: %v", paths)
 	}
-	if paths[5] != "POST /api/v1/lists/"+meshKey+"/policy" ||
-		paths[6] != "POST /api/v1/lists/"+meshKey {
+	if paths[4] != "POST /api/v1/lists/"+meshKey+"/policy" ||
+		paths[5] != "POST /api/v1/lists/"+meshKey {
 		t.Fatalf("default shard policy must be applied before subscription: %v", paths)
 	}
 }
