@@ -100,6 +100,7 @@ var host=SILO?{
  tags:function(){return api("/api/tags");},
  lists:function(){return api("/api/lists");},discover:function(){return api("/api/discover");},
  subscribe:function(pubkey){return api("/api/subscribe",{pubkey:pubkey});},
+ refresh:function(pubkey){return api("/api/refresh",{pubkey:pubkey});},
  add:function(r){return api("/api/add",{hash:r.hash});},
  settings:function(body){return api("/api/settings",body);}
 }:{
@@ -323,7 +324,7 @@ function renderLists(target,lists,discovery){
     },undefined,"plus"));
    }else if(SILO){
     actions.append(button(tr("Request refresh"),async function(){
-     await host.subscribe(l.pubkey); status("Refresh requested.");
+     await host.refresh(l.pubkey); status("Refresh requested.");
     },undefined,"refresh"));
    }else{
     actions.append(button(tr("Refresh list"),async function(){
@@ -1118,7 +1119,7 @@ $("account-menu-wrap").addEventListener("mouseenter",function(){if(!SILO)openAcc
 $("account-menu-wrap").addEventListener("mouseleave",function(){if(!SILO)closeAccountMenu();});
 document.addEventListener("pointerdown",function(e){if(!$("account-menu-wrap").contains(e.target))closeAccountMenu();});
 $("language-select").addEventListener("change",function(){run(function(){return setLanguage($("language-select").value);});});
-document.querySelectorAll(".modal-backdrop").forEach(function(modal){modal.addEventListener("click",function(e){if(e.target!==modal)return;if(modal.id==="settings-modal")showView(activeMainView);else if(modal.id==="dialog-modal")closeDialog(null);else closeModal(modal.id);});});
+document.querySelectorAll(".modal-backdrop").forEach(function(modal){modal.addEventListener("click",function(e){if(e.target!==modal)return;if(modal.id==="settings-modal")showView(activeMainView);else if(modal.id==="dialog-modal")closeDialog(null);else if(modal.id==="list-policy-modal")closeListPolicy();else closeModal(modal.id);});});
 $("dialog-form").addEventListener("submit",function(e){e.preventDefault();var promptMode=!$("dialog-input-wrap").hidden,value=$("dialog-input").value;if(promptMode&&$("dialog-input").required&&!value.trim()){$("dialog-message").textContent=tr("A value is required.");return;}closeDialog(promptMode?value:true);});
 $("dialog-cancel").addEventListener("click",function(){closeDialog(null);});
 $("dialog-close").addEventListener("click",function(){closeDialog(null);});
