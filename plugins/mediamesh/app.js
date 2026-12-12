@@ -293,7 +293,24 @@ function renderResults(results,targetId,onPick,names){
   });
  });
 }
-function renderLists(target,lists,discovery){target.replaceChildren();lists=Array.isArray(lists)?lists.filter(function(l){return l&&typeof l==="object";}):[];if(!lists.length)target.append(el("p",tr(discovery?"No public lists available.":"No lists subscribed."),"empty"));lists.forEach(function(l){var row=el("article",undefined,"row"),copy=el("div",undefined,"row-copy");copy.append(el("h3",l.name||tr("Unnamed list")),el("p",l.description||tr("No description")),el("p",tr("Version ")+l.seq,"hint"),el("code",l.pubkey||""));row.append(copy);if(session&&session.can_admin)row.append(button(tr(discovery?"Subscribe":"Request refresh"),async function(){await host.subscribe(l.pubkey);status("Subscription requested.");},undefined,discovery?"plus":"refresh"));target.append(row);});}
+function renderLists(target,lists,discovery){
+ target.replaceChildren();
+ lists=Array.isArray(lists)?lists.filter(function(l){return l&&typeof l==="object";}):[];
+ if(!lists.length)target.append(el("p",tr(discovery?"No public lists available.":"No lists subscribed."),"empty"));
+ lists.forEach(function(l){
+  var row=el("article",undefined,"row"),copy=el("div",undefined,"row-copy");
+  copy.append(el("h3",l.name||tr("Unnamed list")),el("p",l.description||tr("No description")),el("p",tr("Version ")+l.seq,"hint"));
+  if(discovery){
+   var holders=Number(l.holders);
+   if(!Number.isFinite(holders)||holders<0)holders=0;
+   copy.append(el("p",tr("Nodes with a copy: ")+Math.floor(holders),"hint"));
+  }
+  copy.append(el("code",l.pubkey||""));
+  row.append(copy);
+  if(session&&session.can_admin)row.append(button(tr(discovery?"Subscribe":"Request refresh"),async function(){await host.subscribe(l.pubkey);status("Subscription requested.");},undefined,discovery?"plus":"refresh"));
+  target.append(row);
+ });
+}
 async function loadLists(){var a=await host.lists();renderLists($("lists"),a&&a.lists,false);var b=await host.discover();renderLists($("discover"),b&&b.lists,true);}
 var activeMainView="library";
 function showView(view){

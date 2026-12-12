@@ -296,7 +296,7 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 		case "/api/v1/catalog/" + meshHash:
 			fmt.Fprintf(w, `{"hash":%q,"title":"A & B","torrs":"torrs://not-fed-to-Silo","tags":["film"],"trackers":["udp://127.0.0.1:1234/announce","javascript:alert(1)"],"poster":"http://untrusted.invalid/image"}`, meshHash)
 		case "/api/v1/lists", "/api/v1/lists/discover":
-			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7}]}`, meshKey)
+			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7,"holders":17}]}`, meshKey)
 		case "/api/v1/lists/" + meshKey:
 			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("wrong subscribe request")
@@ -311,9 +311,21 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	defer server.Close()
 	h.configure(server.URL)
 	meshExpect(t, h.request("GET", "/api/search?q=a%26b&tag=x%2Fy&limit=9999", h.regular, nil, ""), 200)
-	for _, path := range []string{"/api/lists", "/api/discover", "/api/record?hash=" + meshHash} {
-		meshExpect(t, h.request("GET", path, h.regular, nil, ""), 200)
+	meshExpect(t, h.request("GET", "/api/lists", h.regular, nil, ""), 200)
+	discover := h.request("GET", "/api/discover", h.regular, nil, "")
+	meshExpect(t, discover, 200)
+	var discovered struct {
+		Lists []struct {
+			Holders int `json:"holders"`
+		} `json:"lists"`
 	}
+	if err := json.Unmarshal(discover.Body.Bytes(), &discovered); err != nil {
+		t.Fatal(err)
+	}
+	if len(discovered.Lists) != 1 || discovered.Lists[0].Holders != 17 {
+		t.Fatalf("discovery holder count was not preserved: %s", discover.Body)
+	}
+	meshExpect(t, h.request("GET", "/api/record?hash="+meshHash, h.regular, nil, ""), 200)
 	meshExpect(t, h.request("POST", "/api/subscribe", h.admin, map[string]any{"pubkey": meshKey}, h.csrf(h.admin)), 202)
 	meshExpect(t, h.request("POST", "/api/subscribe", h.admin, map[string]any{"pubkey": "../other"}, h.csrf(h.admin)), 400)
 	meshExpect(t, h.request("GET", "/api/record?hash=../../admin", h.regular, nil, ""), 400)
