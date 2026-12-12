@@ -173,6 +173,9 @@ def main():
             except OSError:
                 pass
         check(status == 200 and out.get("seq") == 1 and out.get("records") == 3, "version 1 released")
+        first_status = call(f"/api/v1/lists/{pk}/status")[1]
+        check(first_status.get("records") == 3 and first_status.get("total_records") == 3,
+              "signed manifest reports the exact live record total")
         check(call(f"/api/v1/publish/{pk}/release", {})[0] == 400, "nothing to release")
 
         res = call("/api/v1/catalog/search?q=" + urllib.parse.quote("сериал 1080P"))[1]["results"]
@@ -198,16 +201,20 @@ def main():
 
         call(f"/api/v1/publish/{pk}/records", raw=json.dumps({"del": IH2}).encode())
         status, out = call(f"/api/v1/publish/{pk}/release", {})
+        second_status = call(f"/api/v1/lists/{pk}/status")[1]
         check(status == 200 and out["seq"] == 2 and out["records"] == 2
-              and call("/api/v1/catalog/search?q=movie")[1]["results"] == [], "version 2: a removal")
+              and second_status.get("records") == 2 and second_status.get("total_records") == 2
+              and call("/api/v1/catalog/search?q=movie")[1]["results"] == [], "version 2: a removal updates the signed live count")
 
         replacement = json.dumps({
             "ih": IH1, "title": "Curated Catalog Entry", "date": 1700000100,
             "tags": ["category:clean"],
         }, ensure_ascii=False) + "\n"
         status, out = call(f"/api/v1/publish/{pk}/replace", raw=replacement.encode())
+        third_status = call(f"/api/v1/lists/{pk}/status")[1]
         check(status == 200 and out["seq"] == 3 and out["records"] == 1
-              and out["input_records"] == 1, "version 3: full replacement")
+              and out["input_records"] == 1 and third_status.get("records") == 1
+              and third_status.get("total_records") == 1, "version 3: replacement resets signed live counts")
         check([r["hash"] for r in call("/api/v1/catalog/search?q=curated")[1]["results"]] == [IH1]
               and call("/api/v1/catalog/search?q=" + urllib.parse.quote("елки"))[1]["results"] == []
               and call("/api/v1/catalog/search?q=сериал")[1]["results"] == [],
@@ -220,9 +227,11 @@ def main():
         large_body, large_count = large_replacement_body()
         status, out = call(f"/api/v1/publish/{pk}/replace", raw=large_body,
                            content_type="application/x-ndjson")
+        large_status = call(f"/api/v1/lists/{pk}/status")[1]
         check(status == 200 and out["seq"] == 4 and out["records"] == large_count
-              and out["input_records"] == large_count,
-              "authorized full replacement accepts a catalog larger than the default 16 MiB HTTP cap")
+              and out["input_records"] == large_count
+              and large_status.get("total_records") == large_count,
+              "large replacement publishes its exact live-record total without a second index")
         check(call(f"/api/v1/publish/{pk}/status")[1]["seq"] == 4,
               "large replacement is committed under the existing list key")
 
@@ -256,7 +265,10 @@ def main():
         check(status == 400 and "signature" in out["error"], "a tampered manifest refused")
         status, _ = call("/api/v1/lists/import", {"dir": src})
         lists = call("/api/v1/lists")[1]["lists"]
-        check(status == 200 and len(lists) == 1 and lists[0]["seq"] == 3 and not lists[0]["own"], "the version taken")
+        imported_status = call(f"/api/v1/lists/{pk}/status")[1]
+        check(status == 200 and len(lists) == 1 and lists[0]["seq"] == 3 and not lists[0]["own"]
+              and imported_status.get("records") == 1 and imported_status.get("total_records") == 1,
+              "the signed record total survives import on another node")
         check(call("/api/v1/lists/import", {"dir": src})[0] == 400, "the same version again refused")
         check([r["hash"] for r in call("/api/v1/catalog/search?q=curated")[1]["results"]] == [IH1], "searched on the other node")
         ct.stop_daemon(proc)
