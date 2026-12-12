@@ -11,6 +11,7 @@ routes:
   - /
   - /index.html
   - /app.js
+  - /list-policy.js
   - /style.css
   - /lang/en.json
   - /lang/ru.json
@@ -21,5 +22,8 @@ routes:
   - /api/record
   - /api/lists
   - /api/discover
+  - /api/list-policy
   - /api/subscribe
+  - /api/refresh
+  - /api/unsubscribe
   - /api/add

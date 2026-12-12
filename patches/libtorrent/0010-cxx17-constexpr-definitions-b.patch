@@ -1,0 +1,189 @@
+diff --git a/src/peer_info.cpp b/src/peer_info.cpp
+--- a/src/peer_info.cpp
++++ b/src/peer_info.cpp
+@@ -43,11 +43,13 @@
+ 	// This will no longer be necessary with C++17
++#if __cplusplus < 201703L
+ 	constexpr peer_flags_t peer_info::interesting;
+ 	constexpr peer_flags_t peer_info::choked;
+ 	constexpr peer_flags_t peer_info::remote_interested;
+ 	constexpr peer_flags_t peer_info::remote_choked;
+ 	constexpr peer_flags_t peer_info::supports_extensions;
+ 	constexpr peer_flags_t peer_info::local_connection;
+ 	constexpr peer_flags_t peer_info::outgoing_connection;
+ 	constexpr peer_flags_t peer_info::handshake;
+ 	constexpr peer_flags_t peer_info::connecting;
++#endif
+ #if TORRENT_ABI_VERSION == 1
+@@ -55,26 +57,28 @@
+ #endif
++#if __cplusplus < 201703L
+ 	constexpr peer_flags_t peer_info::on_parole;
+ 	constexpr peer_flags_t peer_info::seed;
+ 	constexpr peer_flags_t peer_info::optimistic_unchoke;
+ 	constexpr peer_flags_t peer_info::snubbed;
+ 	constexpr peer_flags_t peer_info::upload_only;
+ 	constexpr peer_flags_t peer_info::endgame_mode;
+ 	constexpr peer_flags_t peer_info::holepunched;
+ 	constexpr peer_flags_t peer_info::i2p_socket;
+ 	constexpr peer_flags_t peer_info::utp_socket;
+ 	constexpr peer_flags_t peer_info::ssl_socket;
+ 	constexpr peer_flags_t peer_info::rc4_encrypted;
+ 	constexpr peer_flags_t peer_info::plaintext_encrypted;
+ 
+ 	constexpr peer_source_flags_t peer_info::tracker;
+ 	constexpr peer_source_flags_t peer_info::dht;
+ 	constexpr peer_source_flags_t peer_info::pex;
+ 	constexpr peer_source_flags_t peer_info::lsd;
+ 	constexpr peer_source_flags_t peer_info::resume_data;
+ 	constexpr peer_source_flags_t peer_info::incoming;
+ 
+ 	constexpr bandwidth_state_flags_t peer_info::bw_idle;
+ 	constexpr bandwidth_state_flags_t peer_info::bw_limit;
+ 	constexpr bandwidth_state_flags_t peer_info::bw_network;
+ 	constexpr bandwidth_state_flags_t peer_info::bw_disk;
++#endif
+ 
+@@ -85,5 +89,7 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr connection_type_t peer_info::standard_bittorrent;
+ 	constexpr connection_type_t peer_info::web_seed;
+ 	constexpr connection_type_t peer_info::http_seed;
++#endif
+ 
+diff --git a/src/peer_list.cpp b/src/peer_list.cpp
+--- a/src/peer_list.cpp
++++ b/src/peer_list.cpp
+@@ -147,3 +147,5 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr erase_peer_flags_t peer_list::force_erase;
++#endif
+ 
+diff --git a/src/piece_picker.cpp b/src/piece_picker.cpp
+--- a/src/piece_picker.cpp
++++ b/src/piece_picker.cpp
+@@ -125,20 +125,22 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr prio_index_t piece_picker::piece_pos::we_have_index;
+ 
+ 	constexpr picker_options_t piece_picker::rarest_first;
+ 	constexpr picker_options_t piece_picker::reverse;
+ 	constexpr picker_options_t piece_picker::on_parole;
+ 	constexpr picker_options_t piece_picker::prioritize_partials;
+ 	constexpr picker_options_t piece_picker::sequential;
+ 	constexpr picker_options_t piece_picker::align_expanded_pieces;
+ 	constexpr picker_options_t piece_picker::piece_extent_affinity;
+ 
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_downloading;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_full;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_finished;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_zero_prio;
+ 	constexpr download_queue_t piece_picker::piece_pos::num_download_categories;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_open;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_downloading_reverse;
+ 	constexpr download_queue_t piece_picker::piece_pos::piece_full_reverse;
++#endif
+ 
+diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
+--- a/src/peer_connection.cpp
++++ b/src/peer_connection.cpp
+@@ -100,4 +100,6 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr request_flags_t peer_connection::time_critical;
+ 	constexpr request_flags_t peer_connection::busy;
++#endif
+ 
+@@ -115,7 +117,9 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr piece_index_t piece_block_progress::invalid_index;
+ 
+ 	constexpr disconnect_severity_t peer_connection_interface::normal;
+ 	constexpr disconnect_severity_t peer_connection_interface::failure;
+ 	constexpr disconnect_severity_t peer_connection_interface::peer_error;
++#endif
+ 
+diff --git a/src/session.cpp b/src/session.cpp
+--- a/src/session.cpp
++++ b/src/session.cpp
+@@ -51,7 +51,9 @@
+ 	// remove this once C++17 is required
++#if __cplusplus < 201703L
+ 	constexpr feature_flags_t plugin::optimistic_unchoke_feature;
+ 	constexpr feature_flags_t plugin::tick_feature;
+ 	constexpr feature_flags_t plugin::dht_request_feature;
+ 	constexpr feature_flags_t plugin::alert_feature;
+ 	constexpr feature_flags_t plugin::unknown_torrent_feature;
++#endif
+ #endif
+@@ -59,10 +61,12 @@
+ namespace aux {
++#if __cplusplus < 201703L
+ 	constexpr torrent_list_index_t session_interface::torrent_state_updates;
+ 	constexpr torrent_list_index_t session_interface::torrent_want_tick;
+ 	constexpr torrent_list_index_t session_interface::torrent_want_peers_download;
+ 	constexpr torrent_list_index_t session_interface::torrent_want_peers_finished;
+ 	constexpr torrent_list_index_t session_interface::torrent_want_scrape;
+ 	constexpr torrent_list_index_t session_interface::torrent_downloading_auto_managed;
+ 	constexpr torrent_list_index_t session_interface::torrent_seeding_auto_managed;
+ 	constexpr torrent_list_index_t session_interface::torrent_checking_auto_managed;
++#endif
+ }
+@@ -70,4 +74,6 @@
+ #ifndef TORRENT_DISABLE_EXTENSIONS
++#if __cplusplus < 201703L
+ constexpr add_peer_flags_t torrent_plugin::first_time;
+ constexpr add_peer_flags_t torrent_plugin::filtered;
++#endif
+ #endif
+diff --git a/src/resolver.cpp b/src/resolver.cpp
+--- a/src/resolver.cpp
++++ b/src/resolver.cpp
+@@ -41,4 +41,6 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr resolver_flags resolver_interface::cache_only;
+ 	constexpr resolver_flags resolver_interface::abort_on_shutdown;
++#endif
+ 
+diff --git a/src/session_handle.cpp b/src/session_handle.cpp
+--- a/src/session_handle.cpp
++++ b/src/session_handle.cpp
+@@ -54,7 +54,9 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr peer_class_t session_handle::global_peer_class_id;
+ 	constexpr peer_class_t session_handle::tcp_peer_class_id;
+ 	constexpr peer_class_t session_handle::local_peer_class_id;
+ 
+ 	constexpr save_state_flags_t session_handle::save_settings;
++#endif
+ #if TORRENT_ABI_VERSION <= 2
+@@ -62,3 +64,5 @@
+ #endif
++#if __cplusplus < 201703L
+ 	constexpr save_state_flags_t session_handle::save_dht_state;
++#endif
+ #if TORRENT_ABI_VERSION == 1
+@@ -73,4 +77,6 @@
+ #endif
++#if __cplusplus < 201703L
+ 	constexpr save_state_flags_t session_handle::save_extension_state;
+ 	constexpr save_state_flags_t session_handle::save_ip_filter;
++#endif
+ 
+@@ -82,8 +88,10 @@
+ #endif
++#if __cplusplus < 201703L
+ 	constexpr session_flags_t session_handle::paused;
+ 
+ 	constexpr remove_flags_t session_handle::delete_files;
+ 	constexpr remove_flags_t session_handle::delete_partfile;
+ 
+ 	constexpr reopen_network_flags_t session_handle::reopen_map_ports;
++#endif
+ 

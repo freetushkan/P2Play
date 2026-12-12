@@ -71,7 +71,7 @@ static const char* SceSpZeroConf = "/system/vsh/app/NPXS40112/eboot.bin";
 **/
 static int
 r_relative(elfldr_ctx_t *ctx, Elf64_Rela* rela) {
-  intptr_t* loc = ctx->base_mirror + rela->r_offset;
+  intptr_t* loc = (intptr_t*)((uint8_t*)ctx->base_mirror + rela->r_offset);
   intptr_t val = ctx->base_addr + rela->r_addend;
 
   *loc = val;
@@ -85,7 +85,7 @@ r_relative(elfldr_ctx_t *ctx, Elf64_Rela* rela) {
  **/
 static int
 data_load(elfldr_ctx_t *ctx, Elf64_Phdr *phdr) {
-  void* data = ctx->base_mirror + phdr->p_vaddr;
+  void* data = (uint8_t*)ctx->base_mirror + phdr->p_vaddr;
 
   if(!phdr->p_memsz) {
     return 0;
@@ -180,7 +180,8 @@ elfldr_load(pid_t pid, uint8_t *elf) {
     }
 
     Elf64_Rela* rela = (Elf64_Rela*)(elf + shdr[i].sh_offset);
-    for(int j=0; j<shdr[i].sh_size/sizeof(Elf64_Rela); j++) {
+    const size_t relocationCount = (size_t)(shdr[i].sh_size / sizeof(Elf64_Rela));
+    for(size_t j=0; j<relocationCount; j++) {
       switch(rela[j].r_info & 0xffffffffl) {
       case R_X86_64_RELATIVE:
 	error = r_relative(&ctx, &rela[j]);
@@ -671,7 +672,7 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, char** argv,
     return -1;
   }
 
-  if((pid=rfork_thread(RFPROC | RFCFDG | RFMEM, stack+PAGE_SIZE-8,
+  if((pid=rfork_thread(RFPROC | RFCFDG | RFMEM, (uint8_t*)stack + PAGE_SIZE - 8,
 		       elfldr_rfork_entry, (void*)argv)) < 0) {
     perror("rfork_thread");
     free(stack);

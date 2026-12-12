@@ -1,0 +1,22 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -491,14 +491,18 @@
+ if(CMAKE_CXX_COMPILER_ID MATCHES Clang)
+ 	add_compile_options(
+ 		-Weverything
++		# Prefer exhaustive enum coverage to requiring a default label on every switch.
++		# -Wswitch-enum still diagnoses missing enum cases, even when a default exists.
++		-Wno-switch-default
++		-Wswitch-enum
+ 		-Wno-c++98-compat-pedantic
+ 		-Wno-c++11-compat-pedantic
+ 		-Wno-padded
+ 		-Wno-alloca
+ 		-Wno-global-constructors
+ 		-Wno-exit-time-destructors
+ 		-Wno-weak-vtables
+ 		-Wno-return-std-move-in-c++11
+ 		-Wno-unsafe-buffer-usage
+ 		-Wno-unknown-warning-option
+ 	)

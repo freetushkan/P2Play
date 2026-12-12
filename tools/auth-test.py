@@ -57,6 +57,11 @@ def main():
     with open(os.path.join(data, "auth.json"), "w", encoding="utf-8") as file:
         json.dump({"users": [{"id": "owner", "username": "owner", "password": "secret",
                               "api_token": owner_token, "rank": 100}]}, file)
+    with open(os.path.join(data, "settings.json"), "w", encoding="utf-8") as file:
+        json.dump({
+            "DisableDHT": True, "DisableMeshDirectory": True,
+            "DisableUPNP": True, "EnableLPD": False,
+        }, file)
     proc = None
     try:
         log = open(os.path.join(data, "stdout.log"), "a", encoding="utf-8")

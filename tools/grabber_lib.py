@@ -28,6 +28,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import grabber_progress as gp
 from identifier_tags import (normalize_tags, parse_identifier_tag, parse_category_tag,
                               canonical_category_tag, identifier_tags_from_fields)
+from p2play_record_limits import MAX_TITLE_BYTES
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_LOCAL_CSV_BYTES = 16 * 1024 * 1024 * 1024
@@ -255,7 +256,7 @@ def _tags_for(categories: Sequence[str], publisher: Dict[str, Any]) -> List[str]
 
 def _canonical_source_record(raw: Dict[str, Any], publisher: Dict[str, Any]) -> Dict[str, Any]:
     ih = normalize_hash(raw.get("ih"))
-    title = _clean_text(raw.get("title"), "title")
+    title = _clean_text(raw.get("title"), "title", MAX_TITLE_BYTES)
     if not title:
         raise ValueError("title is empty")
     record: Dict[str, Any] = {"ih": ih, "title": title}
@@ -686,22 +687,57 @@ def _git_revision(repo: Path, data_file: str, file_path: Path) -> Dict[str, Any]
     return {"commit_oid": commit, "blob_oid": blob, "worktree_oid": worktree}
 
 
-def _read_limited_url(url: str, timeout: int) -> bytes:
+def _download_cache_file(destination: Path, downloader):
+    """Download beside the destination, then atomically replace the persistent cache file."""
+    target = Path(destination).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".part", dir=str(target.parent)
+    )
+    os.close(fd)
+    temporary = Path(temporary_name)
+    try:
+        result = downloader(temporary)
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+        return result
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _download_limited_url(url: str, timeout: int, path: Path) -> None:
+    """Stream a bounded Rutor snapshot to a file instead of buffering the response."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise SourceError("remote source URL must use HTTP or HTTPS")
-    request = urllib.request.Request(url, headers={"User-Agent": "P2Play-Grabber/1.0"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "P2Play-Grabber/1.0", "Accept-Encoding": "identity"}
+    )
+    received = 0
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response, path.open("wb") as stream:
+            if getattr(response, "status", 200) != 200 or response.headers.get("Content-Range") is not None:
+                raise SourceError("remote Rutor requires a complete HTTP response")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise SourceError("remote Rutor response must not use content encoding")
             length = response.headers.get("Content-Length")
-            if length and int(length) > MAX_HTTP_BYTES:
+            total = int(length) if length is not None else None
+            if total is not None and not 0 <= total <= MAX_HTTP_BYTES:
                 raise SourceError("remote source exceeds the compressed size limit")
-            data = response.read(MAX_HTTP_BYTES + 1)
+            while chunk := response.read(1024 * 1024):
+                received += len(chunk)
+                if received > MAX_HTTP_BYTES:
+                    raise SourceError("remote source exceeds the compressed size limit")
+                stream.write(chunk)
+            if total is not None and received != total:
+                raise SourceError("remote source download was incomplete")
+    except urllib.error.HTTPError as exc:
+        raise SourceError(f"remote source download failed (HTTP {exc.code})") from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise SourceError("remote source download failed") from exc
-    if len(data) > MAX_HTTP_BYTES:
-        raise SourceError("remote source exceeds the compressed size limit")
-    return data
 
 
 def _decompress_raw_deflate(data: bytes) -> bytes:
@@ -787,6 +823,17 @@ def _csv_source(source: Dict[str, Any], state: State, run_id: str, publisher: Di
         if not 1 <= timeout <= 300:
             raise SourceError("remote timeout must be between 1 and 300 seconds")
         gp.substage(f"{source_id}: downloading CSV", 0, .2)
+        download_path = source.get("download_path")
+        if download_path:
+            path = Path(str(download_path)).expanduser().resolve()
+            try:
+                digest = _download_cache_file(
+                    path, lambda temporary: _download_csv(str(source["url"]), timeout, temporary)
+                )
+            except OSError as exc:
+                raise SourceError("remote CSV cache storage failed") from exc
+            return _scan_csv(source, state, run_id, publisher, quarantine_dir, path,
+                             {"kind": "http-csv", "file_sha256": digest}, digest, str(path))
         try:
             with tempfile.TemporaryDirectory(prefix="p2play-csv-") as tmp:
                 path = Path(tmp) / "torrents.csv"
@@ -949,8 +996,27 @@ def _rutor_source(source: Dict[str, Any], state: State, run_id: str, publisher: 
         timeout = int(source.get("timeout", 30))
         if timeout < 1 or timeout > 300:
             raise SourceError("remote timeout must be between 1 and 300 seconds")
-        compressed = _read_limited_url(str(source["url"]), timeout)
-        source_ref = "remote:rutor.ls"
+        download_path = source.get("download_path")
+        if download_path:
+            path = Path(str(download_path)).expanduser().resolve()
+            try:
+                _download_cache_file(
+                    path, lambda temporary: _download_limited_url(str(source["url"]), timeout, temporary)
+                )
+            except OSError as exc:
+                raise SourceError("remote Rutor cache storage failed") from exc
+            compressed = path.read_bytes()
+            source_ref = str(path)
+        else:
+            # Even without a persistent cache, stream the response to disk first.
+            try:
+                with tempfile.TemporaryDirectory(prefix="p2play-rutor-") as tmp:
+                    path = Path(tmp) / "rutor.ls"
+                    _download_limited_url(str(source["url"]), timeout, path)
+                    compressed = path.read_bytes()
+            except OSError as exc:
+                raise SourceError("remote Rutor temporary storage failed") from exc
+            source_ref = "remote:rutor.ls"
     else:
         return {"status": "skipped", "reason": "local cache is not configured; remote refresh is not explicitly enabled",
                 "fetched": 0, "parsed": 0, "accepted": 0, "filtered": 0, "rejected": 0, "duplicates": 0}
@@ -1450,7 +1516,7 @@ def _validate_export_record(raw: Dict[str, Any], allow_delete: bool = True) -> D
     if unknown:
         raise GrabberError(f"unknown canonical field(s): {', '.join(sorted(unknown))}")
     ih = normalize_hash(raw.get("ih"))
-    title = _clean_text(raw.get("title"), "title")
+    title = _clean_text(raw.get("title"), "title", MAX_TITLE_BYTES)
     if not title:
         raise GrabberError("title is empty")
     record: Dict[str, Any] = {"ih": ih, "title": title, "shard": _valid_shard(raw.get("shard", "default"))}

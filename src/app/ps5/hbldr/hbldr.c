@@ -207,10 +207,18 @@ fakeapp_create_if_missing(void) {
       free(buf);
       return -1;
     }
-    if(write(fd, buf, size) != size) {
-      free(buf);
-      close(fd);
-      return -1;
+    size_t written = 0;
+    while(written < size) {
+      ssize_t count = write(fd, buf + written, size - written);
+      if(count < 0 && errno == EINTR) {
+        continue;
+      }
+      if(count <= 0) {
+        free(buf);
+        close(fd);
+        return -1;
+      }
+      written += (size_t)count;
     }
     free(buf);
     close(fd);

@@ -188,10 +188,11 @@ namespace p2p {
     }
 
     bool HttpServer::start(uint16_t port, Handler handler, bool loopbackOnly,
-                           BodyLimit bodyLimit, ErrorHandler errorHandler) {
+                           BodyLimit bodyLimit, ErrorHandler errorHandler, ShutdownMode shutdownMode) {
         m_handler = std::move(handler);
         m_bodyLimit = std::move(bodyLimit);
         m_errorHandler = std::move(errorHandler);
+        m_shutdownMode = shutdownMode;
         m_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (m_fd < 0) {
             return false;
@@ -207,11 +208,13 @@ namespace p2p {
             m_fd = -1;
             return false;
         }
-        const int flags = fcntl(m_fd, F_GETFL, 0);
-        if (m_fd >= FD_SETSIZE || flags < 0 || fcntl(m_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close(m_fd);
-            m_fd = -1;
-            return false;
+        if (m_shutdownMode == ShutdownMode::CancelAndJoin) {
+            const int flags = fcntl(m_fd, F_GETFL, 0);
+            if (m_fd >= FD_SETSIZE || flags < 0 || fcntl(m_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                close(m_fd);
+                m_fd = -1;
+                return false;
+            }
         }
         socklen_t len = sizeof(addr);
         if (getsockname(m_fd, reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
@@ -223,10 +226,22 @@ namespace p2p {
     }
 
     void HttpServer::stopAccepting() {
+        if (m_shutdownMode == ShutdownMode::DrainConnections) {
+            const bool wasRunning = m_running.exchange(false);
+            if (m_fd >= 0) {
+                if (wasRunning) shutdown(m_fd, SHUT_RDWR);
+                close(m_fd);
+                m_fd = -1;
+            }
+            if (m_thread.joinable()) {
+                m_thread.join();
+            }
+            return;
+        }
+
+        // Embedded hosts need a bounded accept wait: closing a listener from a
+        // different thread does not reliably wake accept() on every console SDK.
         m_running = false;
-        // Do not rely on close/shutdown from another thread waking a blocking
-        // accept (not portable to all console socket implementations). The accept
-        // loop uses a bounded select; keep its fd alive until it has returned.
         if (m_thread.joinable()) {
             m_thread.join();
         }
@@ -238,15 +253,21 @@ namespace p2p {
 
     void HttpServer::stop() {
         stopAccepting();
-        {
-            std::lock_guard<std::mutex> lock(m_clientsMutex);
-            // Cancel recv/send without closing a descriptor owned by a worker.
-            // closeClient serializes removal/close to avoid fd-reuse races.
-            for (int fd: m_clients) shutdown(fd, SHUT_RDWR);
+        if (m_shutdownMode == ShutdownMode::DrainConnections) {
+            // Standalone P2Play keeps its original graceful shutdown: accepted
+            // requests finish naturally before the server releases its handler.
+            while (m_connections.load() > 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(m_clientsMutex);
+                // Interrupt active sockets, then join their workers before the
+                // embedded host destroys the core and its callbacks.
+                for (int fd: m_clients) shutdown(fd, SHUT_RDWR);
+            }
+            reapWorkers(true);
         }
-        // libnx does not implement pthread_detach. Keep every connection worker
-        // joinable, interrupt its socket, then join it before destroying this server.
-        reapWorkers(true);
         m_handler = {};
         m_bodyLimit = {};
         m_errorHandler = {};
@@ -303,9 +324,43 @@ namespace p2p {
 
     void HttpServer::acceptLoop() {
         try {
+            if (m_shutdownMode == ShutdownMode::DrainConnections) {
+                // Standalone mode retains the blocking accept/detached-worker
+                // lifecycle. Core::stop waits for the connection count to reach zero.
+                while (m_running) {
+                    sockaddr_in addr{};
+                    socklen_t len = sizeof(addr);
+                    const int client = accept(m_fd, reinterpret_cast<sockaddr *>(&addr), &len);
+                    if (client < 0) {
+                        if (!m_running) break;
+                        continue;
+                    }
+                    char ip[INET_ADDRSTRLEN] = "";
+                    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+                    m_connections++;
+                    try {
+                        std::thread([this, client, peer = std::string(ip)]() mutable {
+                            try {
+                                serve(client, std::move(peer));
+                            } catch (...) {
+                                reportFailure("HTTP connection worker escaped");
+                                closeClient(client);
+                            }
+                        }).detach();
+                    } catch (const std::exception &e) {
+                        reportException("cannot start HTTP connection worker", e);
+                        closeClient(client);
+                    } catch (...) {
+                        reportFailure("cannot start HTTP connection worker");
+                        closeClient(client);
+                    }
+                }
+                return;
+            }
+
             while (m_running) {
-                // Finished workers release their joinable thread handles continuously,
-                // rather than keeping one OS thread resource per request until shutdown.
+                // Embedded mode keeps workers joinable and reaps completed handles
+                // during normal operation rather than accumulating them until exit.
                 reapWorkers();
                 fd_set readable;
                 FD_ZERO(&readable);
@@ -318,9 +373,7 @@ namespace p2p {
                 socklen_t len = sizeof(addr);
                 int client = accept(m_fd, reinterpret_cast<sockaddr *>(&addr), &len);
                 if (client < 0) {
-                    if (!m_running) {
-                        break;
-                    }
+                    if (!m_running) break;
                     continue;
                 }
                 // Accepted sockets may inherit O_NONBLOCK on some platforms.
@@ -352,8 +405,6 @@ namespace p2p {
                                 try {
                                     serve(client, std::move(peer));
                                 } catch (...) {
-                                    // serve normally contains request exceptions. Keep this final
-                                    // guard so an unexpected failure never escapes a thread entry.
                                     reportFailure("HTTP connection worker escaped");
                                     closeClient(client);
                                 }
@@ -466,6 +517,12 @@ namespace p2p {
     }
 
     void HttpServer::closeClient(int fd) {
+        if (m_shutdownMode == ShutdownMode::DrainConnections) {
+            shutdown(fd, SHUT_RDWR);
+            close(fd);
+            m_connections--;
+            return;
+        }
         bool closed = false;
         {
             std::lock_guard<std::mutex> lock(m_clientsMutex);

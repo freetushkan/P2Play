@@ -401,6 +401,77 @@ class GrabberTests(unittest.TestCase):
         finally:
             state.close()
 
+    def test_rutracker_inventory_accepts_long_forum_labels_and_keeps_provider_ids(self):
+        long_label = (
+            "Кино, Видео и ТВ - Зарубежное кино - "
+            "Классика мирового кинематографа"
+        )
+        self.assertGreater(len(("category:" + long_label).encode("utf-8")), 128)
+        xml = self.rutracker_xml.replace(
+            b'<forum id="100">Movies</forum>',
+            f'<forum id="100">{long_label}</forum>'.encode("utf-8"),
+        )
+        xml = xml.replace(
+            b"<content>&lt;p&gt;Sanitized &lt;b&gt;description&lt;/b&gt;"
+            b"&lt;script&gt;bad()&lt;/script&gt;&lt;/p&gt;</content>",
+            b"<content>&lt;p&gt;IMDb tt0133093; Kinopoisk: 301&lt;/p&gt;</content>",
+        )
+        source_path = self.root / "rutracker-long-category.xml.xz"
+        source_path.write_bytes(lzma.compress(xml))
+
+        default_profile = json.loads(
+            (Path(__file__).resolve().parent / "grabber-profile.example.json")
+            .read_text(encoding="utf-8")
+        )
+        source = dict(next(
+            item for item in default_profile["sources"] if item.get("id") == "rutracker"
+        ))
+        source.update({
+            "path": str(source_path),
+            "forum_include_ids": ["100"],
+            "category_groups": {"Movie": ["100"]},
+            "description_identifier_groups": ["Movie"],
+            "extra_fields": {
+                "description": False, "history": False, "duplicate_hints": False,
+            },
+        })
+        self.profile.write_text(
+            json.dumps({"version": 1, "sources": [source]}), encoding="utf-8"
+        )
+        root = self.root / "rutracker-long-category-inventory"
+        report = gi.run_inventory(
+            self.profile, root / "report.json", root / "inventory.sqlite3"
+        )
+
+        result = report["sources"]["rutracker"]
+        self.assertEqual(result["status"], "success", result)
+        self.assertEqual(result.get("rejected", 0), 0)
+        self.assertEqual(result["metrics"]["active_records"], 1)
+        self.assertEqual(result["metrics"]["deleted_topics"], 1)
+        categories = {item["name"]: item for item in result["categories"]}
+        self.assertEqual(categories[long_label]["records"], 1)
+        self.assertEqual(categories[long_label]["deleted_topics"], 1)
+        self.assertEqual(result["identifier_counts"]["by_provider"]["imdb"], {
+            "distinct": 1, "records": 1,
+        })
+        self.assertEqual(result["identifier_counts"]["by_provider"]["kinopoisk"], {
+            "distinct": 1, "records": 1,
+        })
+
+        state = g.State(root / "inventory.sqlite3")
+        try:
+            row = state.db.execute(
+                "SELECT record_json FROM observations WHERE source_id=? AND ih=?",
+                ("rutracker", "d" * 40),
+            ).fetchone()
+            record = json.loads(row["record_json"])
+            self.assertIn("category:Movie", record["tags"])
+            self.assertIn("id:imdb:tt0133093", record["tags"])
+            self.assertIn("id:kinopoisk:301", record["tags"])
+            self.assertFalse(any(tag.endswith(long_label) for tag in record["tags"]))
+        finally:
+            state.close()
+
     def test_rutracker_description_sample_scanner_preserves_markup_and_filters_forums(self):
         output = self.root / "work" / "rutracker-samples.jsonl"
         count = rutracker_samples.scan(self.rutracker_path, output, {"100"})
@@ -488,6 +559,90 @@ class GrabberTests(unittest.TestCase):
             self.assertIn("incomplete", failed["reason"])
             self.assertEqual(failed["metrics"]["active_records"], first["metrics"]["active_records"])
 
+    def test_local_dir_caches_remote_rutor_and_csv_downloads(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+
+        cache = self.root / "source-cache"
+        config = {
+            "version": 1,
+            "sources": [
+                {"id": "rutor", "type": "rutor", "enabled": True, "priority": 20,
+                 "url": "https://example.test/rutor.ls", "remote_enabled": True},
+                {"id": "torrents-csv-data", "type": "csv", "enabled": True, "priority": 10,
+                 "url": "https://example.test/torrents.csv", "remote_enabled": True},
+            ],
+        }
+        self.profile.write_text(json.dumps(config), encoding="utf-8")
+        args = Namespace(local_dir=cache, keep=None, drop=None, include_unique_ids=True,
+                         include_rutracker_description_ids=True)
+
+        def materialize():
+            return publish_wrapper.build_work_profile(
+                None, self.root / "cache-work", self.profile, args
+            )
+
+        effective, cfg, _, _ = materialize()
+        by_id = {source["id"]: source for source in cfg["sources"]}
+        self.assertEqual(by_id["rutor"]["download_path"], str(cache / "rutor.ls"))
+        self.assertEqual(by_id["torrents-csv-data"]["download_path"], str(cache / "torrents.csv"))
+        self.assertNotIn("path", by_id["rutor"])
+        self.assertNotIn("path", by_id["torrents-csv-data"])
+
+        rutor_payload = self.rutor_path.read_bytes()
+        csv_payload = self.csv_path.read_bytes()
+
+        class Response(io.BytesIO):
+            status = 200
+            chunked = False
+
+            def __init__(self, payload, url):
+                super().__init__(payload)
+                self.headers = {"Content-Length": str(len(payload))}
+                self.url = url
+
+            def geturl(self):
+                return self.url
+
+        def open_source(request, timeout=0):
+            url = getattr(request, "full_url", str(request))
+            if url.endswith("/rutor.ls"):
+                return Response(rutor_payload, url)
+            if url.endswith("/torrents.csv"):
+                return Response(csv_payload, url)
+            raise AssertionError("unexpected URL: " + url)
+
+        with patch.object(g.urllib.request, "urlopen", side_effect=open_source):
+            first = g.run_grabber(effective, self.full, self.delta, self.report, self.state, self.dump)
+
+        self.assertEqual(first["sources"]["rutor"]["status"], "success")
+        self.assertEqual(first["sources"]["torrents-csv-data"]["status"], "success")
+        self.assertEqual((cache / "rutor.ls").read_bytes(), rutor_payload)
+        self.assertEqual((cache / "torrents.csv").read_bytes(), csv_payload)
+        self.assertEqual(list(cache.glob("*.part")), [])
+        self.assertEqual(list(cache.glob(".*.part")), [])
+
+        # A completed grabber run remains pending until publisher acknowledgement.
+        # Acknowledge this fixture run so its checkpoints are committed before
+        # verifying that the cached snapshots make the next run unchanged.
+        acknowledged = g.ack_run(
+            self.state, first["run_id"], self.full, first["counts"]["delta"], mode="delta"
+        )
+        self.assertEqual(acknowledged["status"], "acknowledged")
+
+        effective, cfg, _, _ = materialize()
+        by_id = {source["id"]: source for source in cfg["sources"]}
+        self.assertEqual(by_id["rutor"]["path"], str(cache / "rutor.ls"))
+        self.assertEqual(by_id["torrents-csv-data"]["path"], str(cache / "torrents.csv"))
+        self.assertNotIn("download_path", by_id["rutor"])
+        self.assertNotIn("download_path", by_id["torrents-csv-data"])
+
+        with patch.object(g.urllib.request, "urlopen",
+                          side_effect=AssertionError("cached inputs must not be downloaded")):
+            second = g.run_grabber(effective, self.full, self.delta, self.report, self.state, self.dump)
+        self.assertEqual(second["sources"]["rutor"]["status"], "unchanged")
+        self.assertEqual(second["sources"]["torrents-csv-data"]["status"], "unchanged")
+
     def test_csv_first_group_and_policy_refresh(self):
         self.csv_path.write_text("infohash,name\n" + "e" * 40 + ",Film x264 AAC\n" +
                                  "f" * 40 + ",Album AAC\n")
@@ -565,6 +720,62 @@ class GrabberTests(unittest.TestCase):
         self.assertIn("1105", source["category_groups"]["Anime"])
         self.assertEqual(set(source["forum_include_ids"]),
                          {i for ids in source["category_groups"].values() for i in ids})
+
+    def test_inventory_cross_source_lookups_use_hash_index(self):
+        state = g.State(self.root / "inventory-hash-index.sqlite3")
+        try:
+            sources = {
+                "alpha": set(f"shared-{i:05d}" for i in range(2500)) |
+                         set(f"alpha-only-{i:05d}" for i in range(500)),
+                "beta": set(f"shared-{i:05d}" for i in range(2000)) |
+                        set(f"beta-only-{i:05d}" for i in range(1000)),
+                "gamma": set(f"shared-{i:05d}" for i in range(1000, 2500)) |
+                         set(f"gamma-only-{i:05d}" for i in range(500)),
+            }
+            for source_id, hashes in sources.items():
+                state.db.executemany(
+                    "INSERT INTO observations(source_id,ih,priority,record_json,categories_json,source_ref,revision,provenance_json) "
+                    "VALUES(?,?,0,?,?,?,?,'{}')",
+                    ((source_id, ih, g._json({"ih": ih, "title": ih, "shard": "default"}),
+                      "[]", ih, "fixture") for ih in hashes),
+                )
+            state.db.execute(
+                "INSERT INTO observations(source_id,ih,priority,record_json,categories_json,source_ref,revision,provenance_json) "
+                "VALUES('alpha','deleted-hash',0,'{\"del\":\"deleted-hash\"}','[]','deleted','fixture','{}')"
+            )
+            gi._build_publishable_hashes(state)
+            intersections = {
+                (row["source_a"], row["source_b"]): row["shared_infohashes"]
+                for row in gi._intersections(state.db)
+            }
+            self.assertEqual(intersections, {
+                ("alpha", "beta"): 2000,
+                ("alpha", "gamma"): 1500,
+                ("beta", "gamma"): 1000,
+            })
+            coverage = {
+                row["source_id"]: (row["active_infohashes"], row["covered_by_other_sources"],
+                                   row["exclusive_infohashes"])
+                for row in gi._source_coverage(state.db, list(sources))
+            }
+            self.assertEqual(coverage, {
+                "alpha": (3000, 2500, 500),
+                "beta": (3000, 2000, 1000),
+                "gamma": (2000, 1500, 500),
+            })
+            join_plan = [row["detail"] for row in state.db.execute(
+                "EXPLAIN QUERY PLAN SELECT a.source_id,b.source_id FROM inventory_publishable_hashes a "
+                "JOIN inventory_publishable_hashes b ON a.ih=b.ih AND a.source_id < b.source_id"
+            )]
+            coverage_plan = [row["detail"] for row in state.db.execute(
+                "EXPLAIN QUERY PLAN SELECT a.source_id FROM inventory_publishable_hashes a "
+                "WHERE EXISTS (SELECT 1 FROM inventory_publishable_hashes b "
+                "WHERE b.ih=a.ih AND b.source_id!=a.source_id)"
+            )]
+            self.assertTrue(any("inventory_publishable_hashes_by_hash" in detail for detail in join_plan))
+            self.assertTrue(any("inventory_publishable_hashes_by_hash" in detail for detail in coverage_plan))
+        finally:
+            state.close()
 
     def test_inventory_runs_sources_separately_and_reports_categories_and_overlap(self):
         config = json.loads(self.profile.read_text(encoding="utf-8"))
@@ -1300,9 +1511,15 @@ class GrabberTests(unittest.TestCase):
         work = self.root / "publish"
         data = self.root / "inputs"
         data.mkdir()
+        exact_limit_title = "я" * 254 + ".mkv"
+        over_limit_title = "я" * 254 + "x.mkv"
+        self.assertEqual(len(exact_limit_title.encode("utf-8")), 512)
+        self.assertEqual(len(over_limit_title.encode("utf-8")), 513)
         (data / "torrents.csv").write_text(
             "infohash,name,size_bytes,seeders\n" + "1" * 40 + ",Album FLAC,123,\n"
-            + "2" * 40 + ",Album MP3,456,0\n", encoding="utf-8")
+            + "2" * 40 + ",Album MP3,456,0\n"
+            + "3" * 40 + "," + exact_limit_title + ",789,1\n"
+            + "4" * 40 + "," + over_limit_title + ",987,1\n", encoding="utf-8")
         self.rutor_json[0].update(IMDBID="tt0133093", KPID=301)
         self.write_rutor()
         (data / "rutor.ls").write_bytes(self.rutor_path.read_bytes())
@@ -1312,7 +1529,12 @@ class GrabberTests(unittest.TestCase):
         subprocess.run(command + ["torrents-csv-data", "--keep", "tags", "--skip-zero-seeds"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "torrents-csv-data" / "catalog.ndjson")
-        self.assertEqual(rows, [{"ih": "1" * 40, "title": "Album FLAC", "shard": "music", "tags": ["category:Music"]}])
+        by_hash = {row["ih"]: row for row in rows}
+        self.assertEqual(set(by_hash), {"1" * 40, "3" * 40})
+        self.assertEqual(by_hash["3" * 40]["title"], exact_limit_title)
+        ready = json.loads((work / "torrents-csv-data" / "ready.json").read_text(encoding="utf-8"))
+        self.assertEqual(ready["records"], 2)
+        self.assertEqual(ready["rejected"], 1)
         subprocess.run(command + ["rutor", "--drop", "trackers"],
                        check=True, capture_output=True, text=True)
         rows = self.read_rows(work / "rutor" / "catalog.ndjson")

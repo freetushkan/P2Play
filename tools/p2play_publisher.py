@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from identifier_tags import canonical_category_tag, normalize_tags
+from p2play_record_limits import MAX_TITLE_BYTES
 
 MAX_IMPORT_BYTES = 256 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
@@ -465,7 +466,7 @@ def normalize_row(raw: Any, line: int, base_dir: Path, whitelist: set,
             title_bytes = title.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise PublisherError(f"line {line}: title/name is not valid UTF-8 text") from exc
-        if len(title_bytes) > 512:
+        if len(title_bytes) > MAX_TITLE_BYTES:
             raise PublisherError(f"line {line}: title/name must be at most 512 UTF-8 bytes")
         row.update({"ih": ih.lower(), "title": title.strip(), "shard": shard})
         if "date" in raw:

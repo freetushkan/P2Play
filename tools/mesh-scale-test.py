@@ -176,10 +176,12 @@ def build_records(description_ref, poster_ref):
 
 def metrics_summary(metrics):
     return (
-        "## MediaMesh large-catalog profile\n\n"
+        "<details>\n"
+        "<summary>MediaMesh large-catalog profile</summary>\n\n"
         "| Measurement | Result |\n|---|---:|\n"
         + "".join(f"| {key.replace('_', ' ')} | {value} |\n"
                   for key, value in metrics.items())
+        + "\n</details>\n\n"
     )
 
 
@@ -194,9 +196,10 @@ def main():
     nodes = []
     metrics = {}
     try:
-        publisher = Node(daemon, root, "publisher")
+        # This is an explicit-peer transfer/scale test, not a discovery test.
+        publisher = Node(daemon, root, "publisher", disable_mesh=True)
         nodes.append(publisher)
-        subscriber = Node(daemon, root, "subscriber")
+        subscriber = Node(daemon, root, "subscriber", disable_mesh=True)
         nodes.append(subscriber)
 
         status, created = publisher.call(

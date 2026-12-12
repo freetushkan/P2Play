@@ -75,6 +75,7 @@ namespace p2p {
         using Handler = std::function<void(const HttpRequest &, HttpResponse &)>;
         using BodyLimit = std::function<size_t(const HttpRequest &)>;
         using ErrorHandler = std::function<void(const std::string &)>;
+        enum class ShutdownMode { DrainConnections, CancelAndJoin };
         static constexpr size_t kDefaultMaxRequestBodyBytes = 16u * 1024u * 1024u;
 
         ~HttpServer();
@@ -82,7 +83,8 @@ namespace p2p {
         // port 0: any free one (port() tells which). The optional policy can raise
         // the body limit for a narrowly matched, authenticated upload route.
         bool start(uint16_t port, Handler handler, bool loopbackOnly = false,
-                   BodyLimit bodyLimit = {}, ErrorHandler errorHandler = {});
+                   BodyLimit bodyLimit = {}, ErrorHandler errorHandler = {},
+                   ShutdownMode shutdownMode = ShutdownMode::DrainConnections);
 
         // Stop the listener without terminating already accepted connections.
         void stopAccepting();
@@ -120,6 +122,7 @@ namespace p2p {
         std::thread m_thread;
         std::atomic<bool> m_running{false};
         std::atomic<int> m_connections{0};
+        ShutdownMode m_shutdownMode = ShutdownMode::DrainConnections;
         std::mutex m_clientsMutex;
         std::set<int> m_clients;
         std::mutex m_workersMutex;

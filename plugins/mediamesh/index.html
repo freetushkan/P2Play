@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>P2Play</title>
   <link rel="stylesheet" href="style.css">
+  <script src="list-policy.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -74,7 +75,7 @@
         </select></label>
       </div>
 
-      <details class="filter-disclosure">
+      <details id="library-filter-disclosure" class="filter-disclosure">
         <summary><span>Filter and sort</span> <span id="library-filter-count" class="filter-count">0/0</span></summary>
       <div class="panel">
         <h3>Filter and sort</h3>
@@ -83,7 +84,6 @@
           <label>Tag<select id="library-mark"><option value="">All tags</option><option value="none">Untagged</option></select></label>
           <label>Sort by<select id="library-sort"><option value="date">Date added</option><option value="title">Title</option><option value="size">Size</option></select></label>
           <label>Order<select id="library-order"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
-          <button type="submit">Apply</button>
         </form>
       </div>
       </details>
@@ -94,10 +94,23 @@
         <div class="section-heading"><h3 id="detail-heading">Torrent details</h3><button id="detail-close" type="button" class="secondary">Close</button></div>
         <div class="detail-cover">
           <img id="detail-cover-image" alt="" hidden>
-          <div><p id="detail-cover-source" class="hint">No cover yet.</p><div class="detail-cover-actions"><button id="detail-cover-refresh" type="button" class="secondary">Update metadata</button><button id="detail-cover-delete" type="button" class="secondary" hidden>Delete poster</button></div></div>
+          <div>
+            <p id="detail-cover-source" class="hint">No cover yet.</p>
+            <button id="detail-poster-toggle" type="button" class="secondary detail-poster-toggle"
+                    aria-expanded="false" aria-controls="detail-poster-admin" aria-label="Manage poster">
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"></path></svg>
+              <span id="detail-poster-toggle-label">Manage poster</span>
+            </button>
+          </div>
         </div>
-        <section id="detail-poster-admin" class="panel detail-poster-admin" hidden aria-label="Set torrent poster">
-          <h4>Set custom poster</h4>
+        <section id="detail-poster-admin" class="panel detail-poster-admin" hidden aria-label="Poster management">
+          <div class="poster-admin-header">
+            <h4>Poster management</h4>
+            <div class="poster-admin-actions">
+              <button id="detail-cover-refresh" type="button" class="secondary">Find poster automatically</button>
+              <button id="detail-cover-delete" type="button" class="secondary danger" hidden>Delete poster</button>
+            </div>
+          </div>
           <form id="detail-poster-form" class="detail-poster-form">
             <label>Image file<input id="detail-poster-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
             <div class="form-divider">or</div>
@@ -145,7 +158,7 @@
           <label class="wide">Or choose a .torrent file<input id="library-file" name="file" type="file" accept=".torrent,application/x-bittorrent"></label>
           <div class="form-divider wide"><span>Details (optional)</span></div>
           <label>Display title<input id="library-title" type="text" maxlength="512"></label>
-          <label>Tag<input id="library-new-mark" type="text" maxlength="128"></label>
+          <label>Tags<input id="library-new-mark" type="text" maxlength="8192" placeholder="Drama, Adventure"></label>
           <div class="form-divider wide"><span>Provider metadata (optional)</span></div>
           <label class="wide">Original title<input id="library-original-title" type="text" maxlength="256" placeholder="Original film or series title"></label>
           <div class="identifier-search-row wide">
@@ -353,6 +366,19 @@
       </form>
     </section>
       </div>
+    </div>
+  </section>
+  <section id="list-policy-modal" class="modal-backdrop list-policy-backdrop" hidden aria-modal="true" role="dialog" aria-labelledby="list-policy-title">
+    <div class="modal-card list-policy-card">
+      <div class="modal-header"><div><h2 id="list-policy-title">Configure list policy</h2></div><button id="list-policy-close" type="button" class="icon-button" aria-label="Close">×</button></div>
+      <label class="checkbox list-policy-all"><input id="list-policy-all" type="checkbox">All shards</label>
+      <p class="hint">New shards are included automatically when All shards is selected.</p>
+      <h3>Record shards</h3>
+      <div id="list-policy-shards" class="policy-shards"></div>
+      <label class="list-policy-budget">Record storage budget <output id="list-policy-record-budget-value">256 MiB</output>
+        <input id="list-policy-record-budget" type="range" min="0" max="16384" step="64" value="256">
+      </label>
+      <div class="modal-actions"><span class="spacer"></span><button id="list-policy-cancel" type="button" class="secondary">Cancel</button><button id="list-policy-save" type="button" class="primary">Save policy</button></div>
     </div>
   </section>
   <section id="dialog-modal" class="modal-backdrop" hidden aria-modal="true" role="dialog" aria-labelledby="dialog-title">

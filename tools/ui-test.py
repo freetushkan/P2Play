@@ -38,6 +38,14 @@ def check(cond, what):
 
 
 def start_daemon(daemon, data, base_path=""):
+    # The UI suite covers local API behavior; it must not announce test state.
+    settings_path = os.path.join(data, "settings.json")
+    if not os.path.exists(settings_path):
+        with open(settings_path, "w") as f:
+            json.dump({
+                "DisableDHT": True, "DisableMeshDirectory": True,
+                "DisableUPNP": True, "EnableLPD": False,
+            }, f)
     if not os.path.exists(os.path.join(data, "auth.json")):
         with open(os.path.join(data, "auth.json"), "w") as f:
             json.dump({"users": [{"username": "owner", "password": OWNER_PASSWORD,
@@ -179,7 +187,7 @@ def native_library():
     status, added = api_v1("POST", "/api/v1/torrents", {
         "link": magnet, "title": "Ёжик", "marks": "Animation"
     })
-    check(status == 201 and added["torrent"]["hash"] == magnet_hash and added["torrent"]["marks"] == "Animation",
+    check(status == 201 and added["torrent"]["hash"] == magnet_hash and added["torrent"]["marks"] == ["Animation"],
           "native API adds a magnet and stores a separate manual mark")
     status, active_library = api_v1("GET", "/api/v1/library/torrents?q=%D1%91%D0%B6%D0%B8%D0%BA")
     active_items = [item for item in active_library.get("items", [])
@@ -216,7 +224,7 @@ def native_library():
         "link": "magnet:?xt=urn:btih:" + preview_hash, "title": "Preview only", "tags": preview_tags
     })
     check(status == 200 and preview["preview"] and preview["torrent"]["hash"] == preview_hash and
-          preview["torrent"].get("tags") == preview_tags and preview["torrent"].get("marks", "") == "",
+          preview["torrent"].get("tags") == preview_tags and preview["torrent"].get("marks", []) == [],
           "native preview route returns a transient torrent and keeps typed IDs in memory")
     status, preview_library = api_v1("GET", "/api/v1/library/torrents?q=Preview%20only")
     check(status == 200 and all(item["hash"] != preview_hash for item in preview_library["items"]),
@@ -241,16 +249,16 @@ def native_library():
 
     status, added_second = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + second_hash,
-        "title": "Alpha", "marks": "Drama"
+        "title": "Alpha", "marks": "Drama, Mystery"
     })
-    check(status == 201 and added_second["torrent"]["marks"] == "Drama",
+    check(status == 201 and added_second["torrent"]["marks"] == ["Drama", "Mystery"],
           "native API accepts a second magnet and its user mark")
     fallback_hash = "c" * 40
     status, default_mark = api_v1("POST", "/api/v1/torrents", {
         "link": "magnet:?xt=urn:btih:" + fallback_hash, "title": "Auto-mark",
         "tags": ["category:Documentary"]
     })
-    check(status == 201 and default_mark["torrent"]["marks"] == "Documentary",
+    check(status == 201 and default_mark["torrent"]["marks"] == ["Documentary"],
           "the first ordinary catalog tag fills an unset user mark")
     # Keep this fixture separate from preview_hash above: preview tags are merged per infohash.
     explicit_hash = "9" * 40
@@ -258,7 +266,7 @@ def native_library():
         "link": "magnet:?xt=urn:btih:" + explicit_hash, "title": "Explicit mark",
         "marks": "Personal", "tags": ["category:Documentary"]
     })
-    check(status == 201 and explicit_mark["torrent"]["marks"] == "Personal" and
+    check(status == 201 and explicit_mark["torrent"]["marks"] == ["Personal"] and
           explicit_mark["torrent"]["tags"] == ["category:Documentary"],
           "an explicit user mark stays independent from catalog tags")
     api_v1("DELETE", "/api/v1/torrents/" + fallback_hash)
@@ -274,7 +282,7 @@ def native_library():
                                     "poster": "fixture-poster"}, "uploaded.torrent", torrent_file)
     status, uploaded = api_v1("POST", "/api/v1/torrents", body, content_type=content_type)
     file_hash = uploaded["torrent"]["hash"] if uploaded and uploaded.get("torrent") else ""
-    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["marks"] == "Files",
+    check(status == 201 and len(file_hash) == 40 and uploaded["torrent"]["marks"] == ["Files"],
           "native API accepts a binary multipart .torrent upload")
 
     status, searched = api_v1("GET", "/api/v1/library/torrents?q=%D0%B5%D0%B6%D0%B8%D0%BA")
@@ -283,6 +291,10 @@ def native_library():
     status, mark_filtered = api_v1("GET", "/api/v1/library/torrents?mark=drama")
     check(status == 200 and len(mark_filtered["items"]) == 1 and mark_filtered["items"][0]["hash"] == second_hash,
           "library mark filtering is case-insensitive")
+    status, second_mark_filter = api_v1("GET", "/api/v1/library/torrents?mark=mystery")
+    check(status == 200 and len(second_mark_filter["items"]) == 1
+          and second_mark_filter["items"][0]["hash"] == second_hash,
+          "a comma-separated input is split into independently searchable marks")
     status, uncategorized = api_v1("GET", "/api/v1/library/torrents?mark=none")
     check(status == 200 and len(uncategorized["items"]) == 0,
           "library supports the unmarked filter")
@@ -295,10 +307,15 @@ def native_library():
           "library pagination is applied after sorting and reports the full total")
 
     status, changed = api_v1("PUT", "/api/v1/torrents/" + second_hash,
-                             {"title": "Updated Alpha", "marks": "Series"})
+                             {"title": "Updated Alpha", "marks": ["Series", "Documentary"]})
     check(status == 200 and changed["torrent"]["title"] == "Updated Alpha" and
-          changed["torrent"]["marks"] == "Series",
+          changed["torrent"]["marks"] == ["Series", "Documentary"],
           "library title and user mark can be updated via the native REST route")
+    for mark_name in ("Series", "Documentary"):
+        status, updated_mark_filter = api_v1(
+            "GET", "/api/v1/library/torrents?mark=" + mark_name.lower())
+        check(status == 200 and [item["hash"] for item in updated_mark_filter["items"]] == [second_hash],
+              "updated marks remain independently filterable: " + mark_name)
     status, detail = api_v1("GET", "/api/v1/torrents/" + file_hash)
     check(status == 200 and "file_stats" in detail["details"],
           "native detailed torrent route exposes file metadata and per-user playback state")
@@ -376,10 +393,24 @@ def native_library():
     status, reset = api_v1("DELETE", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress")
     check(status == 200 and reset["status"] == "reset",
           "native API resets per-file viewed state and playback position")
+    status, reset_history = api_v1("GET", "/api/v1/history")
+    check(status == 200 and not any(x["hash"] == file_hash for x in reset_history["history"]),
+          "reset progress removes the item from Continue Watching history")
+    # Seed one history entry for the browser test below, after verifying reset behavior.
+    status, browser_progress = api_v1("PUT", "/api/v1/torrents/" + file_hash + "/files/" + str(file_index) + "/progress",
+                                      {"position": 25.0, "duration": 120.0})
+    check(status == 200 and browser_progress["position"] == 25.0,
+          "browser fixture stores a resumable playback position")
     status, bad_stream = api_v1("GET", "/api/v1/torrents/" + file_hash + "/files/999/stream")
     check(status == 404, "native stream route validates file indexes and library ownership")
 
     status, before_settings = api_v1("GET", "/api/v1/settings")
+    check(status == 200 and
+          before_settings["settings"].get("DisableDHT") is True and
+          before_settings["settings"].get("DisableMeshDirectory") is True and
+          before_settings["settings"].get("DisableUPNP") is True and
+          before_settings["settings"].get("EnableLPD") is False,
+          "UI test daemon stays outside public DHT, MediaMesh and LAN discovery")
     original_readahead = before_settings["settings"]["ReaderReadAHead"]
     original_disk_cache = before_settings["settings"]["DiskCacheEnabled"]
     original_disk_limit = before_settings["settings"]["DiskCacheSize"]
@@ -495,7 +526,7 @@ def native_library():
           "native UI preferences can be restored to defaults")
 
     status, marks = api_v1("GET", "/api/v1/library/marks")
-    check(status == 200 and set(marks["marks"]) == {"Animation", "Files", "Series"},
+    check(status == 200 and set(marks["marks"]) == {"Animation", "Files", "Series", "Documentary"},
           "library marks endpoint returns the current user's distinct marks")
     status_legacy, legacy_marks = api_v1("GET", "/api/v1/library/categories")
     check(status_legacy == 200 and set(legacy_marks["categories"]) == set(marks["marks"]),
@@ -600,7 +631,7 @@ def native_library():
         token=user_token)
     check(status == 200 and filtered_tail["total"] == 1005 and
           len(filtered_tail["items"]) == 5 and
-          all(item["marks"] == "Bulk" for item in filtered_tail["items"]),
+          all(item["marks"] == ["Bulk"] for item in filtered_tail["items"]),
           "mark filtering runs before pagination and keeps the final partial page")
     status, uncategorized_page = api_v1(
         "GET", "/api/v1/library/torrents?mark=none", token=user_token)
@@ -1110,6 +1141,18 @@ def covers(workdir):
               "a refresh asks the server to extract the cover again")
         headers, body = wait_cover(seeded)
         check(body == picture, "the cover is extracted again after a refresh")
+        status, cover_detail = api_v1("GET", "/api/v1/torrents/" + seeded)
+        check(status == 200 and cover_detail.get("can_delete_poster") is True,
+              "an automatically extracted cover is offered to administrators for deletion")
+        status, removed_auto = api_v1("DELETE", "/api/v1/torrents/" + seeded + "/poster")
+        check(status == 200 and removed_auto.get("status") == "removed",
+              "the unified poster delete route also removes an automatic torrent cover")
+        check(cover_response("/api/v1/torrents/" + seeded + "/cover")[0] == 404,
+              "deleting an automatic poster removes its cached image without recreating it")
+        status, after_delete = api_v1("GET", "/api/v1/torrents/" + seeded)
+        check(status == 200 and after_delete.get("can_delete_poster") is False,
+              "the poster manager hides delete when the torrent has no poster")
+
         status, refused = api_v1("POST", "/api/v1/torrents/" + explicit + "/cover", {})
         check(status == 409, "a torrent with a poster of its own is not given a server cover")
 
@@ -1594,6 +1637,19 @@ def ui_assets():
           "torrent-active-dot" in app and ".torrent-active-dot" in css and
           en.get("Active torrent") == "Active torrent" and ru.get("Active torrent") == "Активный торрент",
           "library active-torrent marker uses the active state and localized label")
+    check('id="library-filter-disclosure"' in page and
+          'id="library-filter-form"' in page and ">Apply</button>" not in page and
+          'function saveLibraryFilterState()' in app and
+          'function restoreLibraryFilterState()' in app and
+          'expanded:!!(disclosure&&disclosure.open)' in app and
+          'disclosure.open=saved.expanded' in app and
+          'localStorage.setItem(libraryFilterStorageKey(),JSON.stringify(state))' in app and
+          'addEventListener("input",function(){scheduleLibraryFilterApply(280);})' in app and
+          '["library-mark","library-sort","library-order"].forEach' in app and
+          'addEventListener("toggle",saveLibraryFilterState)' in app and
+          'if(!SILO)restoreLibraryFilterState();' in app and
+          'if(requestId!==libraryRequestSequence)return;' in app,
+          "library filters persist their disclosure and values, auto-apply on changes and ignore stale results")
 
     # Verify the actual card metadata construction: the marker must precede the
     # size text and carry an accessible label (in addition to testing the predicate).
@@ -1779,9 +1835,14 @@ if (formatRate(1048576) !== "8.39 Mbit/s") process.exit(1);
           ru.get("General") == "Основные",
           "list empty states and General are translated")
     check('tr(discovery?"No public lists available.":"No lists subscribed.")' in app and
-          'tr(discovery?"Subscribe":"Request refresh")' in app and
-          'l.description||tr("No description")' in app and 'tr("Version ")+l.seq' in app,
-          "list descriptions, versions and subscription actions are localized")
+          'tr("Subscribe")' in app and 'tr(SILO?"Request refresh":"Refresh list")' in app and
+          'tr("Configure")' in app and 'tr("Unsubscribe")' in app and
+          'l.description||tr("No description")' in app and
+          'tr("Version ")+String(l.seq||0)' in app and
+          'tr("Nodes with a copy: ")+count' in app and
+          all(key in ru for key in ["Subscribe", "Request refresh", "Refresh list", "Configure",
+                                    "Unsubscribe", "Nodes with a copy: ", "No description", "Version "]),
+          "list descriptions, versions, holder counts and management actions are localized")
     check('class="account-avatar button-icon"' in page and 'class="button-icon"' in page,
           "user and search actions have vector icons")
 
@@ -1978,7 +2039,7 @@ def browser():
             title_editor.press("Enter")
         edited_row = page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry")
         mark_editor = edited_row.locator("input.mark-editor")
-        mark_editor.fill("Edited mark")
+        mark_editor.fill("Edited mark, Another mark")
         with page.expect_response(lambda response: response.request.method == "PUT" and "/api/v1/torrents/" in response.url):
             mark_editor.press("Tab")
         check(wait_text(page, "#library-rows", "Edited Browser Entry"),
@@ -1988,8 +2049,67 @@ def browser():
               edited_row.locator("button").nth(0).inner_text() == "Remove" and
               edited_row.locator("button").nth(1).inner_text() == "Details / files",
               "the compact torrent card keeps only Remove and Details actions")
-        check(edited_row.locator("input.mark-editor").input_value() == "Edited mark",
+        check(edited_row.locator("input.mark-editor").input_value() == "Edited mark, Another mark",
               "user marks are saved on blur or Enter without a save button")
+        page.wait_for_function("""() => {
+            const values = Array.from(document.querySelectorAll("#library-mark option"))
+                .map(option => option.value);
+            return values.includes("Edited mark") && values.includes("Another mark");
+        }""")
+        filter_values = page.locator("#library-mark option").evaluate_all(
+            "(options) => options.map(option => option.value)")
+        check("Edited mark" in filter_values and "Another mark" in filter_values,
+              "editing one torrent's marks refreshes the library filter options")
+        
+        filter_disclosure = page.locator("#library-filter-disclosure")
+        check(not filter_disclosure.evaluate("(node) => node.open"),
+              "the library filter disclosure starts collapsed")
+        check(page.locator("#library-filter-form button[type=submit]").count() == 0,
+              "the library filters do not require an Apply button")
+        filter_disclosure.locator("summary").click()
+        page.fill("#library-query", "Edited Browser Entry")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(1/2)'")
+        page.select_option("#library-mark", "Edited mark")
+        page.select_option("#library-sort", "title")
+        page.select_option("#library-order", "asc")
+        page.wait_for_function("""() => {
+            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.' + document.querySelector('#identity-name').textContent) || '{}');
+            return state.query === 'Edited Browser Entry' &&
+                   state.mark === 'Edited mark' && state.sort === 'title' &&
+                   state.order === 'asc' && state.expanded === true;
+        }""")
+        page.reload()
+        page.wait_for_selector("#library-view:not([hidden])")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(1/2)'")
+        check(page.locator("#library-query").input_value() == "Edited Browser Entry" and
+              page.locator("#library-mark").input_value() == "Edited mark" and
+              page.locator("#library-sort").input_value() == "title" and
+              page.locator("#library-order").input_value() == "asc" and
+              filter_disclosure.evaluate("(node) => node.open"),
+              "the library filter values and expanded state survive a page reload")
+        check("Edited Browser Entry" in page.inner_text("#library-rows"),
+              "the restored library filters are applied without a submit action")
+
+        page.fill("#library-query", "")
+        page.select_option("#library-mark", "")
+        page.select_option("#library-sort", "date")
+        page.select_option("#library-order", "desc")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(2/2)'")
+        filter_disclosure.locator("summary").click()
+        page.wait_for_function("""() => {
+            const user = document.querySelector('#identity-name').textContent;
+            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.' + user) || '{}');
+            return state.expanded === false;
+        }""")
+        page.reload()
+        page.wait_for_selector("#library-view:not([hidden])")
+        page.wait_for_function(
+            "document.querySelector('#library-filter-count').textContent === '(2/2)'")
+        check(not filter_disclosure.evaluate("(node) => node.open"),
+              "the collapsed filter state also survives a page reload")
         page.locator("#library-rows .library-row").filter(has_text="Edited Browser Entry").locator("button").filter(has_text="Details / files").click()
         page.wait_for_selector("#torrent-detail:not([hidden])")
         page.wait_for_selector("#torrent-files")
@@ -2037,6 +2157,9 @@ def browser():
         page.click("#continue-tab")
         page.wait_for_selector("#continue-view:not([hidden])")
         wait_idle(page)
+        page.wait_for_selector("#continue-rows .row")
+        check("one.bin" in page.inner_text("#continue-rows"),
+              "Continue Watching renders the current user's history from /history")
         page.click("#settings-open")
         page.wait_for_selector("#settings-modal:not([hidden])")
         page.click("[data-settings-view=lists]")

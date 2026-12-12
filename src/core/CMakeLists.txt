@@ -24,6 +24,12 @@ add_library(p2play_core STATIC
 target_include_directories(p2play_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(p2play_core PUBLIC torrent-rasterbar)
 
+# Keep warnings enabled for P2Play-owned code on every platform. These are
+# PRIVATE to the core target and do not change libtorrent's compiler options.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(p2play_core PRIVATE -Wall -Wextra -Wpedantic)
+endif ()
+
 # Embedded pPlay already links FFmpeg for its player and TorrServer MediaProbe.
 # Reuse those libraries so P2Play reads attached-picture buffers directly through
 # libavformat instead of running ffprobe and reopening the file with ffmpeg.
@@ -44,4 +50,7 @@ if (PLATFORM_LINUX AND NOT P2P_EMBEDDED_ONLY)
 
     add_executable(p2play_http_bind_test ${PROJECT_SOURCE_DIR}/tools/http-bind-test.cpp)
     target_link_libraries(p2play_http_bind_test PRIVATE p2play_core)
+
+    add_executable(p2play_embedded_owner_token_test ${PROJECT_SOURCE_DIR}/tools/embedded-owner-token-test.cpp)
+    target_link_libraries(p2play_embedded_owner_token_test PRIVATE p2play_core)
 endif ()

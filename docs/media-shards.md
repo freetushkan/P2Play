@@ -32,6 +32,15 @@ New segment descriptors in `segs` contain:
 * `n`: signed nonblank NDJSON record count, checked while decoding;
 * `s`: shard name, checked against every record in that segment.
 
+New manifests also sign `record_count` and `shard_counts`. The first is the exact number
+of live records in the complete catalog version. The second is a list of `{s, n}` pairs
+with the exact live-record count for each shard; the sum must equal `record_count`.
+These summaries are computed during the publisher's existing version-validation scan, so
+they do not require a separate index or subscriber-side RAM cache. A subscriber's API
+`records` count includes only complete selected shards, while `total_records` reports
+the signed total across all shards. An incomplete selected shard contributes no local
+records until all of its segments, including updates and tombstones, are installed.
+
 New `packs` descriptors contain `f`, `h`, `b` and `k`, where `k` is `description` or `poster`.
 A pack holds only one kind, can hold multiple objects, and is at most 16 MiB. Uploads append
 only to unpublished staging files. Once released, that pack is never appended or rewritten;
@@ -89,7 +98,9 @@ Local policy has `shards`, `record_bytes`, `media_bytes`, `cache_bytes` and `mir
 `mirror_media` defaults to false; true schedules complete media packs within the media budget.
 Defaults for the other fields are
 `["*"]`, 256 MiB of compressed records, 256 MiB of retained packs and 32 MiB of cached
-objects **per list**. Empty `shards` means none, not all. Budgets are nonnegative and bounded
+objects **per list**. Empty `shards` means none, not all. `["*"]` selects all shards;
+`["*", "!anime"]` selects all shards except anime, including custom and future shard names.
+Exclusions require the wildcard selector. Budgets are nonnegative and bounded
 by 16 GiB each; zero is meaningful. Local state is outside `lists/`, so the existing torrent
 builder cannot accidentally publish policy, cache objects or unpublished media.
 

@@ -243,17 +243,21 @@ public class MainActivity extends Activity {
                 String path = "/api/v1/torrents/" + torrent.getString("hash");
                 JSONArray files = new JSONObject(request("GET", path + "/files?wait=60", null, 65000))
                         .getJSONArray("files");
-                JSONObject best = null;
+                int[] fileIndexes = new int[files.length()];
+                long[] fileLengths = new long[files.length()];
                 for (int i = 0; i < files.length(); i++) {
-                    JSONObject f = files.getJSONObject(i);
-                    if (best == null || f.optLong("length") > best.optLong("length")) {
-                        best = f;
+                    JSONObject file = files.getJSONObject(i);
+                    if (!file.has("index") || file.isNull("index")) {
+                        throw new Exception("P2Play returned a file without its native index");
                     }
+                    fileIndexes[i] = file.getInt("index");
+                    fileLengths[i] = file.optLong("length", -1);
                 }
-                if (best == null) {
+                int fileIndex = TorrentFileSelection.largestFileIndex(fileLengths, fileIndexes);
+                if (fileIndex < 0) {
                     throw new Exception("no files to play");
                 }
-                JSONObject share = new JSONObject(post(path + "/files/" + best.getInt("id") + "/share", "{}"));
+                JSONObject share = new JSONObject(post(path + "/files/" + fileIndex + "/share", "{}"));
                 url = LOCAL + share.getString("url");
             } catch (Exception e) {
                 error = e.getMessage();

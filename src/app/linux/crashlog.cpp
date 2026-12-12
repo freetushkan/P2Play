@@ -28,7 +28,6 @@ namespace {
     constexpr int MaxFrames = 64;
 
     int crashFd = -1;
-    uintptr_t executableBase = 0;
     volatile sig_atomic_t handlingCrash = 0;
 
     struct SignalStack {

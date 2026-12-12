@@ -20,16 +20,28 @@ extern "C" int p2play_start(const p2play_config *config) {
         return -1;
     }
     c.dataDir = config->data_dir;
-    if (config->log_path && *config->log_path) c.logPath = config->log_path;
     c.httpPort = config->http_port == 0 ? 8660 : config->http_port < 0 ? 0 : static_cast<uint16_t>(config->http_port);
     c.httpLoopbackOnly = config->loopback_only != 0;
     if (config->http_prefix) c.httpPrefix = config->http_prefix;
     c.console = config->console != 0;
+    c.embeddedHost = config->embedded_host != 0;
+    if (config->log_path && *config->log_path) {
+        if (!c.embeddedHost) {
+            return -1;
+        }
+        c.logPath = config->log_path;
+    }
     if (config->owner_password) {
-        if (!*config->owner_password) {
+        if (!c.embeddedHost || !*config->owner_password) {
             return -1;
         }
         c.ownerPassword = config->owner_password;
+    }
+    if (config->owner_token) {
+        if (!c.embeddedHost || !*config->owner_token) {
+            return -1;
+        }
+        c.ownerToken = config->owner_token;
     }
     if (config->platform) {
         c.platform = config->platform;

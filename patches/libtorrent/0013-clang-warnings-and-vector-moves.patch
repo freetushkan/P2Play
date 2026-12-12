@@ -1,0 +1,113 @@
+diff --git a/src/choker.cpp b/src/choker.cpp
+--- a/src/choker.cpp
++++ b/src/choker.cpp
+@@ -40,6 +40,7 @@
+ #include "libtorrent/torrent.hpp"
+ 
+ #include <functional>
++#include <cstdlib>
+ 
+ using namespace std::placeholders;
+ 
+@@ -171,6 +172,6 @@
+ 		std::int64_t const given_size = std::min(peer->statistics().total_payload_upload()
+ 			, total_size / 2);
+ 		std::int64_t const have_size = std::max(given_size
+ 			, std::int64_t(t->torrent_file().piece_length()) * peer->num_have_pieces());
+-		return int(std::abs((have_size - total_size / 2) * 2000 / total_size));
++		return int(std::llabs(static_cast<long long>((have_size - total_size / 2) * 2000 / total_size)));
+ 	}
+diff --git a/include/libtorrent/sliding_average.hpp b/include/libtorrent/sliding_average.hpp
+--- a/include/libtorrent/sliding_average.hpp
++++ b/include/libtorrent/sliding_average.hpp
+@@ -59,5 +59,5 @@
+ 		TORRENT_ASSERT(s < std::numeric_limits<Int>::max() / 64);
+ 		// fixed point
+ 		s *= 64;
+-		Int const deviation = (m_num_samples > 0) ? std::abs(m_mean - s) : 0;
++		Int const deviation = (m_num_samples > 0) ? static_cast<Int>(std::llabs(static_cast<long long>(m_mean) - static_cast<long long>(s))) : 0;
+ 
+diff --git a/src/alert.cpp b/src/alert.cpp
+--- a/src/alert.cpp
++++ b/src/alert.cpp
+@@ -2579,7 +2579,7 @@
+ 		for (int i = 0; i < m_v6_num_peers; i++)
+ 			peers.push_back(aux::read_v6_endpoint<tcp::endpoint>(v6_ptr));
+ 
+-		return TORRENT_RVO(peers);
++		return static_cast<std::vector<tcp::endpoint>&&>(peers);
+ 	}
+ 
+ 	dht_direct_response_alert::dht_direct_response_alert(
+@@ -2819,7 +2819,7 @@
+ 			nodes.emplace_back(ih, aux::read_v6_endpoint<udp::endpoint>(v6_ptr));
+ 		}
+ 
+-		return TORRENT_RVO(nodes);
++		return static_cast<std::vector<std::pair<sha1_hash, udp::endpoint>>&&>(nodes);
+ 	}
+ 	}
+ 
+@@ -2931,7 +2931,7 @@
+ 		char const* ptr = m_alloc.get().ptr(m_samples_idx);
+ 		std::memcpy(samples.data(), ptr, samples.size() * 20);
+ 
+-		return TORRENT_RVO(samples);
++		return static_cast<std::vector<sha1_hash>&&>(samples);
+ 	}
+ 
+ 	int dht_sample_infohashes_alert::num_nodes() const
+diff --git a/src/session_stats.cpp b/src/session_stats.cpp
+--- a/src/session_stats.cpp
++++ b/src/session_stats.cpp
+@@ -584,7 +584,7 @@
+ 			stats[i].type = metrics[i].value_index >= counters::num_stats_counters
+ 				? metric_type_t::gauge : metric_type_t::counter;
+ 		}
+-		return TORRENT_RVO(stats);
++		return static_cast<std::vector<stats_metric>&&>(stats);
+ 	}
+ 
+ 	int find_metric_idx(string_view name)
+diff --git a/src/torrent_handle.cpp b/src/torrent_handle.cpp
+--- a/src/torrent_handle.cpp
++++ b/src/torrent_handle.cpp
+@@ -484,7 +484,7 @@
+ 	{
+ 		aux::vector<std::int64_t, file_index_t> ret;
+ 		sync_call(&torrent::file_progress, std::ref(ret), flags);
+-		return TORRENT_RVO(ret);
++		return static_cast<std::vector<std::int64_t>&&>(ret);
+ 	}
+ 
+ 	void torrent_handle::post_file_progress(file_progress_flags_t const flags) const
+@@ -542,7 +542,7 @@
+ 		aux::vector<download_priority_t, piece_index_t> ret;
+ 		auto retp = &ret;
+ 		sync_call(&torrent::piece_priorities, retp);
+-		return TORRENT_RVO(ret);
++		return static_cast<std::vector<download_priority_t>&&>(ret);
+ 	}
+ 
+ #if TORRENT_ABI_VERSION == 1
+@@ -598,7 +598,7 @@
+ 		aux::vector<download_priority_t, file_index_t> ret;
+ 		auto retp = &ret;
+ 		sync_call(&torrent::file_priorities, retp);
+-		return TORRENT_RVO(ret);
++		return static_cast<std::vector<download_priority_t>&&>(ret);
+ 	}
+ 
+ #if TORRENT_ABI_VERSION == 1
+diff --git a/src/enum_net.cpp b/src/enum_net.cpp
+--- a/src/enum_net.cpp
++++ b/src/enum_net.cpp
+@@ -1400,7 +1400,7 @@
+ 			ec = error_code(errno, system_category());
+ 			return std::vector<ip_route>();
+ 		}
+-#elif TORRENT_USE_GRTTABLE
++#elif defined(TORRENT_USE_GRTTABLE) && TORRENT_USE_GRTTABLE
+ 
+ 		for (int fam = 0; fam < 2; ++fam)
+ 		{

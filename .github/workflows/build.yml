@@ -61,10 +61,11 @@ jobs:
       - name: Build
         run: |
           exec > >(tee -a job.log) 2>&1
-          python3 -I tools/ci-shell-invocations-test.py
+          bash ci/run-gradle-group-test.sh
+          bash ci/summarize-diagnostics-test.sh
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOOST_INCLUDE_DIR="$BOOST_HEADERS"
           ! grep -q '^P2P_COMPAT_MATRIX:' < <(cmake -LA -N build)
-          cmake --build build --target p2play_release p2play_https_test p2play_fetch_test p2play_http_bind_test -j$(nproc)
+          cmake --build build --target p2play_release p2play_https_test p2play_fetch_test p2play_http_bind_test p2play_embedded_owner_token_test -j$(nproc)
 
       - name: HTTPS transport tests
         run: |
@@ -75,8 +76,11 @@ jobs:
       - name: Core and API tests
         run: |
           exec > >(tee -a job.log) 2>&1
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/store-file-test.cpp -o /tmp/store-file-test
+          /tmp/store-file-test
           python3 -I tools/ui-test.py build/src/app/p2playd
           python3 -I tools/auth-test.py build/src/app/p2playd
+          build/src/core/p2play_embedded_owner_token_test
           python3 -I tools/mesh-test.py build/src/app/p2playd
           python3 -I tools/mesh-meta-test.py build/src/app/p2playd
           python3 -I tools/meshnet-test.py build/src/app/p2playd
@@ -95,6 +99,8 @@ jobs:
           /tmp/mesh-queue-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/mesh-identifier-tag-test.cpp -o /tmp/mesh-identifier-tag-test
           /tmp/mesh-identifier-tag-test
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/torrent-marks-test.cpp -o /tmp/torrent-marks-test
+          /tmp/torrent-marks-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/provider-metadata-test.cpp -o /tmp/provider-metadata-test
           /tmp/provider-metadata-test
           c++ -std=c++17 -Wall -Wextra -Werror -Isrc/core tools/cover-cache-cleanup-test.cpp -o /tmp/cover-cache-cleanup-test
@@ -116,8 +122,10 @@ jobs:
           python3 -I tools/mesh-scale-test.py build/src/app/p2playd
           node --check plugins/mediamesh/service.js
           node --check plugins/mediamesh/identifier-tags.js
+          node --check plugins/mediamesh/list-policy.js
           node --check plugins/mediamesh/app.js
           node tools/mediamesh-identifier-tags-test.js
+          node tools/mediamesh-list-policy-test.js
 
       - name: MediaMesh small local-network subscription test
         run: |
@@ -236,6 +244,10 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y pacman-package-manager libarchive-tools cmake make curl xz-utils
 
+          # Keep the package prefix standard while giving the runner its separate Boost cache directory.
+          sudo chmod 755 /opt
+          sudo mkdir -p "$BOOST_HEADERS"
+          sudo chown "$(id -un):$(id -gn)" "$BOOST_HEADERS"
           sudo tee -a /etc/pacman.conf > /dev/null <<TEXT
           [pacbrew]
           SigLevel = Optional TrustAll
@@ -248,6 +260,8 @@ jobs:
           # Fix missing header (as in pPlay)
           sudo mkdir -p /opt/pacbrew/ps4/openorbis/include/sys
           echo '#include <endian.h>' | sudo tee /opt/pacbrew/ps4/openorbis/include/sys/endian.h > /dev/null
+          export OPENORBIS=/opt/pacbrew/ps4/openorbis
+          bash ci/patch-openorbis-toolchain.sh
 
       - name: Restore Boost headers cache
         id: boost-headers-cache
@@ -389,6 +403,7 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y pacman-package-manager libarchive-tools cmake make
 
+          sudo chmod 755 /opt
           sudo tee -a /etc/pacman.conf > /dev/null <<TEXT
           [pacbrew]
           SigLevel = Optional TrustAll
@@ -408,11 +423,12 @@ jobs:
         run: |
           exec > >(tee -a job.log) 2>&1
           export OPENORBIS=/opt/pacbrew/ps4/openorbis
+          bash ci/patch-openorbis-toolchain.sh
           cmake -S src/app/ps5/launcher -B build-ps5pkg \
             -DCMAKE_TOOLCHAIN_FILE=${OPENORBIS}/cmake/ps4.cmake \
             -DCMAKE_BUILD_TYPE=Release \
             -DP2PLAY_ELF="$PWD/ps5-input/p2play/p2play.elf"
-          cmake --build build-ps5pkg --verbose
+          cmake --build build-ps5pkg
           bash ci/ps4-check-sections.sh build-ps5pkg/p2play_launcher
           mkdir -p release
           cp build-ps5pkg/*.pkg release/
@@ -497,6 +513,16 @@ jobs:
           echo "NDK: $ANDROID_NDK_HOME"
           set -o pipefail
           bash ci/android-apk.sh "$BOOST_HEADERS" 2>&1 | tee build.log
+
+      - name: Android file-selection regression
+        run: |
+          exec > >(tee -a job.log) 2>&1
+          test_dir="$RUNNER_TEMP/p2play-android-tests"
+          mkdir -p "$test_dir"
+          javac -d "$test_dir" \
+            android/app/src/main/java/com/freetushkan/p2play/TorrentFileSelection.java \
+            tools/AndroidFileSelectionTest.java
+          java -cp "$test_dir" com.freetushkan.p2play.AndroidFileSelectionTest
 
       - name: Upload build log
         if: always()

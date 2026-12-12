@@ -56,11 +56,14 @@ class Node:
         self.data.mkdir(parents=True)
         settings = {
             "PeersListenPort": self.bt,
+            # Bootstrap only through this test's local DHT node. The directory
+            # swarm remains enabled for the BEP10 discovery/peer-hint assertions.
             "P2PDhtBootstrap": bootstrap,
+            "AllowPrivateDhtNodes": True,
             "DisableUPNP": True,
+            "EnableLPD": False,
+            "DisableMeshDirectory": bool(disable_mesh),
         }
-        if disable_mesh:
-            settings["DisableMeshDirectory"] = True
         (self.data / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         (self.data / "auth.json").write_text(json.dumps({
             "users": [{
@@ -359,10 +362,12 @@ def main():
         if summary_path:
             with open(summary_path, "a", encoding="utf-8") as summary:
                 summary.write(
-                    "## MediaMesh late-join test\n\n"
+                    "<details>\n"
+                    "<summary>MediaMesh late-join test</summary>\n\n"
                     "| Measurement | Result |\n|---|---:|\n"
                     + "".join(f"| {key.replace('_', ' ')} | {value} |\n"
                               for key, value in metrics.items())
+                    + "\n</details>\n\n"
                 )
         print("PASS MediaMesh small local-network subscription", flush=True)
     except Exception:

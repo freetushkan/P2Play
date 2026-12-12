@@ -1,0 +1,56 @@
+diff --git a/src/udp_socket.cpp b/src/udp_socket.cpp
+--- a/src/udp_socket.cpp
++++ b/src/udp_socket.cpp
+@@ -1067,6 +1067,8 @@
+ 
++#if __cplusplus < 201703L
+ constexpr udp_send_flags_t udp_socket::peer_connection;
+ constexpr udp_send_flags_t udp_socket::tracker_connection;
+ constexpr udp_send_flags_t udp_socket::dont_queue;
+ constexpr udp_send_flags_t udp_socket::dont_fragment;
++#endif
+ 
+diff --git a/src/torrent.cpp b/src/torrent.cpp
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -152,4 +152,6 @@
+ 
++#if __cplusplus < 201703L
+ 	constexpr web_seed_flag_t torrent::ephemeral;
+ 	constexpr web_seed_flag_t torrent::no_local_ips;
++#endif
+ 
+diff --git a/src/kademlia/rpc_manager.cpp b/src/kademlia/rpc_manager.cpp
+--- a/src/kademlia/rpc_manager.cpp
++++ b/src/kademlia/rpc_manager.cpp
+@@ -72,10 +72,12 @@
+ 
++#if __cplusplus < 201703L
+ constexpr observer_flags_t observer::flag_queried;
+ constexpr observer_flags_t observer::flag_initial;
+ constexpr observer_flags_t observer::flag_no_id;
+ constexpr observer_flags_t observer::flag_short_timeout;
+ constexpr observer_flags_t observer::flag_failed;
+ constexpr observer_flags_t observer::flag_ipv6_address;
+ constexpr observer_flags_t observer::flag_alive;
+ constexpr observer_flags_t observer::flag_done;
++#endif
+ 
+diff --git a/src/kademlia/routing_table.cpp b/src/kademlia/routing_table.cpp
+--- a/src/kademlia/routing_table.cpp
++++ b/src/kademlia/routing_table.cpp
+@@ -66,3 +66,5 @@
+ 
++#if __cplusplus < 201703L
+ constexpr find_nodes_flags_t routing_table::include_failed;
++#endif
+ 
+diff --git a/src/kademlia/traversal_algorithm.cpp b/src/kademlia/traversal_algorithm.cpp
+--- a/src/kademlia/traversal_algorithm.cpp
++++ b/src/kademlia/traversal_algorithm.cpp
+@@ -55,3 +55,5 @@
+ 
++#if __cplusplus < 201703L
+ constexpr traversal_flags_t traversal_algorithm::short_timeout;
++#endif
+ 

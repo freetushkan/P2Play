@@ -45,6 +45,7 @@ namespace p2p {
                       {"updated", l.updated},
                       {"own", l.own},
                       {"type", l.meta ? "meta" : "catalog"}};
+            if (l.totalRecords >= 0) j["total_records"] = l.totalRecords;
             if (l.meta) {
                 j["items"] = json::array();
                 for (const auto &item : l.items)
@@ -349,11 +350,17 @@ namespace p2p {
                         p.shards.clear();
                         for (const auto &v : b["shards"]) { if (!v.is_string()) { error(res, 400, "invalid shard"); return; } p.shards.insert(v.get<std::string>()); }
                     }
-                    for (auto item : {std::make_pair("record_bytes", &p.recordBytes), std::make_pair("media_bytes", &p.mediaBytes), std::make_pair("cache_bytes", &p.cacheBytes)}) {
-                        if (!b.contains(item.first)) continue;
-                        const auto &v = b[item.first];
+                    struct BudgetField { const char *name; int64_t *value; };
+                    const BudgetField budgetFields[] = {
+                        {"record_bytes", &p.recordBytes},
+                        {"media_bytes", &p.mediaBytes},
+                        {"cache_bytes", &p.cacheBytes},
+                    };
+                    for (const auto &item : budgetFields) {
+                        if (!b.contains(item.name)) continue;
+                        const auto &v = b[item.name];
                         if (!v.is_number_integer() || (v.is_number_unsigned() && v.get<uint64_t>() > static_cast<uint64_t>(INT64_MAX))) { error(res, 400, "invalid budget"); return; }
-                        *item.second = v.get<int64_t>();
+                        *item.value = v.get<int64_t>();
                     }
                     if (b.contains("mirror_media")) {
                         if (!b["mirror_media"].is_boolean()) { error(res, 400, "invalid mirror_media"); return; }
@@ -395,6 +402,16 @@ namespace p2p {
                     error(res, 403, "insufficient permissions");
                     return;
                 }
+                const std::string err = m_mesh.remove(at(2));
+                if (!err.empty()) {
+                    error(res, err == "list not found" ? 404 : 400, err);
+                    return;
+                }
+                meshForget(at(2));
+                meshSyncMetaSubscriptions();
+                res.json(200, json{{"status", "removed"}}.dump());
+            } else if (m == "POST" && n == 4 && at(3) == "unsubscribe") {
+                if (!admin) { error(res, 403, "insufficient permissions"); return; }
                 const std::string err = m_mesh.remove(at(2));
                 if (!err.empty()) {
                     error(res, err == "list not found" ? 404 : 400, err);

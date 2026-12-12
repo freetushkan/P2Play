@@ -39,6 +39,9 @@ elseif (PLATFORM_LINUX)
     target_link_options(p2play PRIVATE -rdynamic)
 endif ()
 target_compile_options(p2play PRIVATE -g)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(p2play PRIVATE -Wall -Wextra -Wpedantic)
+endif ()
 
 # Standalone outbound HTTPS transport. Android uses its system SSLSocket bridge; all
 # other targets use libcurl, with OS trust on Linux and the platform CA source elsewhere.
@@ -60,8 +63,19 @@ if (NOT PLATFORM_ANDROID)
 endif ()
 
 if (PLATFORM_PS4 OR PLATFORM_PS5)
-    file(READ ${PROJECT_SOURCE_DIR}/data/ca/cacert.pem P2P_CA_BUNDLE)
-    configure_file(https_ca_bundle.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/https_ca_bundle.hpp @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            ${PROJECT_SOURCE_DIR}/data/ca/cacert.pem
+            ${PROJECT_SOURCE_DIR}/cmake/embed-ca-bundle.cmake)
+    execute_process(
+        COMMAND ${CMAKE_COMMAND}
+            "-DINPUT=${PROJECT_SOURCE_DIR}/data/ca/cacert.pem"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/https_ca_bundle.hpp"
+            -P "${PROJECT_SOURCE_DIR}/cmake/embed-ca-bundle.cmake"
+        RESULT_VARIABLE P2P_CA_BUNDLE_RESULT
+    )
+    if (NOT P2P_CA_BUNDLE_RESULT EQUAL 0)
+        message(FATAL_ERROR "Failed to generate bounded embedded CA bundle header")
+    endif ()
     target_include_directories(p2play PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_definitions(p2play PRIVATE P2P_HAS_EMBEDDED_CA=1)
 endif ()

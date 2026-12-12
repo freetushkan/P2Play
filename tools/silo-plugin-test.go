@@ -177,11 +177,11 @@ func meshExpect(t *testing.T, r *httptest.ResponseRecorder, code int) {
 
 func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 	h := meshNew(t)
-	for _, path := range []string{"/", "/index.html", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/record", "/api/settings"} {
+	for _, path := range []string{"/", "/index.html", "/api/session", "/api/search", "/api/lists", "/api/discover", "/api/list-policy", "/api/record", "/api/settings"} {
 		meshExpect(t, h.request("GET", path, "", nil, ""), 401)
 		meshExpect(t, h.request("GET", path, h.guest, nil, ""), 403)
 	}
-	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/add"} {
+	for _, path := range []string{"/api/settings", "/api/subscribe", "/api/refresh", "/api/unsubscribe", "/api/list-policy", "/api/add"} {
 		meshExpect(t, h.request("POST", path, h.admin, map[string]any{}, ""), 403)
 		meshExpect(t, h.request("POST", path, "", map[string]any{}, ""), 401)
 	}
@@ -209,10 +209,10 @@ func TestMediaMeshRealRuntimeAuthAndCSRF(t *testing.T) {
 			t.Errorf("route not whitelisted: %s", route)
 		}
 	}
-	if len(h.reg.handlers) != 12 || len(h.reg.files) != 4 {
+	if len(h.reg.handlers) != 16 || len(h.reg.files) != 5 {
 		t.Fatalf("route inventory: %v %v", h.reg.handlers, h.reg.files)
 	}
-	for _, path := range []string{"/app.js", "/style.css", "/lang/en.json", "/lang/ru.json"} {
+	for _, path := range []string{"/app.js", "/list-policy.js", "/style.css", "/lang/en.json", "/lang/ru.json"} {
 		if _, ok := h.reg.files[path]; !ok {
 			t.Errorf("missing static UI asset route %s", path)
 		}
@@ -276,6 +276,10 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	h := meshNew(t)
 	var mu sync.Mutex
 	var paths []string
+	var policyWrites []struct {
+		Shards []string `json:"shards"`
+		RecordBytes int64 `json:"record_bytes"`
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+meshToken {
 			t.Error("missing server-side bearer credential")
@@ -295,8 +299,32 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 			fmt.Fprintf(w, `{"results":[{"hash":%q,"title":"<img src=x onerror=alert(1)>","token":%q,"tags":["film"]}]}`, meshHash, meshToken)
 		case "/api/v1/catalog/" + meshHash:
 			fmt.Fprintf(w, `{"hash":%q,"title":"A & B","torrs":"torrs://not-fed-to-Silo","tags":["film"],"trackers":["udp://127.0.0.1:1234/announce","javascript:alert(1)"],"poster":"http://untrusted.invalid/image"}`, meshHash)
-		case "/api/v1/lists", "/api/v1/lists/discover":
+		case "/api/v1/lists":
 			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7}]}`, meshKey)
+		case "/api/v1/lists/discover":
+			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7,"holders":17,"subscribed":true}]}`, meshKey)
+		case "/api/v1/lists/" + meshKey + "/policy":
+			if r.Method == "GET" {
+				fmt.Fprint(w, `{"policy":{"shards":["*","!anime"],"record_bytes":268435456},"files":[{"kind":"records","shard":"movies","bytes":1024,"records":1,"selected":true,"present":true},{"kind":"records","shard":"anime","bytes":256,"records":1,"selected":false,"present":false}]}`)
+			} else if r.Method == "POST" {
+				if r.Header.Get("Content-Type") != "application/json" { t.Error("wrong list policy content type") }
+				var policy struct { Shards []string `json:"shards"`; RecordBytes int64 `json:"record_bytes"` }
+				if err := json.NewDecoder(r.Body).Decode(&policy); err != nil {
+					t.Errorf("cannot decode list policy: %v", err)
+				} else {
+					mu.Lock()
+					policyWrites = append(policyWrites, policy)
+					mu.Unlock()
+				}
+				w.WriteHeader(http.StatusOK)
+				fmt.Fprint(w, `{"status":"updated"}`)
+			} else {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			}
+		case "/api/v1/lists/" + meshKey + "/unsubscribe":
+			if r.Method != "POST" { t.Error("wrong list unsubscribe request method") }
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, `{"status":"removed"}`)
 		case "/api/v1/lists/" + meshKey:
 			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("wrong subscribe request")
@@ -311,10 +339,35 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	defer server.Close()
 	h.configure(server.URL)
 	meshExpect(t, h.request("GET", "/api/search?q=a%26b&tag=x%2Fy&limit=9999", h.regular, nil, ""), 200)
-	for _, path := range []string{"/api/lists", "/api/discover", "/api/record?hash=" + meshHash} {
-		meshExpect(t, h.request("GET", path, h.regular, nil, ""), 200)
+	meshExpect(t, h.request("GET", "/api/lists", h.regular, nil, ""), 200)
+	discover := h.request("GET", "/api/discover", h.regular, nil, "")
+	meshExpect(t, discover, 200)
+	var discovered struct {
+		Lists []struct {
+			Holders    int  `json:"holders"`
+			Subscribed bool `json:"subscribed"`
+		} `json:"lists"`
 	}
+	if err := json.Unmarshal(discover.Body.Bytes(), &discovered); err != nil {
+		t.Fatal(err)
+	}
+	if len(discovered.Lists) != 1 || discovered.Lists[0].Holders != 17 ||
+		!discovered.Lists[0].Subscribed {
+		t.Fatalf("discovery holder/local-subscription state was not preserved: %s", discover.Body)
+	}
+	meshExpect(t, h.request("GET", "/api/record?hash="+meshHash, h.regular, nil, ""), 200)
 	meshExpect(t, h.request("POST", "/api/subscribe", h.admin, map[string]any{"pubkey": meshKey}, h.csrf(h.admin)), 202)
+	policyResponse := h.request("GET", "/api/list-policy?pubkey="+meshKey, h.admin, nil, "")
+	meshExpect(t, policyResponse, 200)
+	var visiblePolicy struct {
+		Policy struct { Shards []string `json:"shards"`; RecordBytes int64 `json:"record_bytes"` } `json:"policy"`
+		Files []struct { Shard string `json:"shard"`; Kind string `json:"kind"` } `json:"files"`
+	}
+	if err := json.Unmarshal(policyResponse.Body.Bytes(), &visiblePolicy); err != nil { t.Fatal(err) }
+	if len(visiblePolicy.Policy.Shards) != 2 || visiblePolicy.Policy.Shards[0] != "*" || visiblePolicy.Policy.Shards[1] != "!anime" || visiblePolicy.Policy.RecordBytes != 268435456 || len(visiblePolicy.Files) != 2 {
+		t.Fatalf("list policy was not projected for the UI: %s", policyResponse.Body)
+	}
+	meshExpect(t, h.request("POST", "/api/list-policy", h.admin, map[string]any{"pubkey":meshKey,"shards":[]string{"*","!anime","!music-lossy"},"record_bytes":536870912}, h.csrf(h.admin)), 200)
 	meshExpect(t, h.request("POST", "/api/subscribe", h.admin, map[string]any{"pubkey": "../other"}, h.csrf(h.admin)), 400)
 	meshExpect(t, h.request("GET", "/api/record?hash=../../admin", h.regular, nil, ""), 400)
 	// Assert the exact native ParseTorrentSpec limit rather than invent torrs support.
@@ -347,10 +400,22 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 		t.Fatal("native add not called exactly once")
 	}
 	meshExpect(t, h.request("POST", "/api/add", h.regular, map[string]any{"hash": strings.Repeat("a", 64)}, h.csrf(h.regular)), 400)
+	meshExpect(t, h.request("POST", "/api/unsubscribe", h.admin, map[string]any{"pubkey": meshKey}, h.csrf(h.admin)), 200)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 6 {
+	if len(paths) != 10 {
 		t.Fatalf("unexpected daemon calls: %v", paths)
+	}
+	if paths[4] != "POST /api/v1/lists/"+meshKey+"/policy" ||
+		paths[5] != "POST /api/v1/lists/"+meshKey ||
+		paths[6] != "GET /api/v1/lists/"+meshKey+"/policy" ||
+		paths[7] != "POST /api/v1/lists/"+meshKey+"/policy" ||
+		paths[9] != "POST /api/v1/lists/"+meshKey+"/unsubscribe" {
+		t.Fatalf("default shard policy ordering or editable policy routing was incorrect: %v", paths)
+	}
+	if len(policyWrites) != 2 || len(policyWrites[0].Shards) != 2 || policyWrites[0].Shards[0] != "*" || policyWrites[0].Shards[1] != "!anime" ||
+		policyWrites[1].RecordBytes != 536870912 || len(policyWrites[1].Shards) != 3 {
+		t.Fatalf("unexpected default or saved policy requests: %+v", policyWrites)
 	}
 }
 
@@ -380,7 +445,7 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	}
 	writer := zip.NewWriter(f)
 	root := os.Getenv("MEDIAMESH_PLUGIN_DIR")
-	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "style.css", "lang/en.json", "lang/ru.json"} {
+	for _, name := range []string{"info.yaml", "service.js", "index.html", "app.js", "list-policy.js", "style.css", "lang/en.json", "lang/ru.json"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -416,5 +481,8 @@ func TestMediaMeshRealZIPLoader(t *testing.T) {
 	manager.tasks.Wait() // InstallPlugin already calls ReloadQueue; startPlugin is asynchronous.
 	if manager.runtimes["mediamesh"] == nil || reg.handlers["GET /api/search"] == nil {
 		t.Fatal("actual manager did not load plugin")
+	}
+	if reg.files["/list-policy.js"] != "list-policy.js" {
+		t.Fatalf("new Web-UI static helpers were not registered from the ZIP: %v", reg.files)
 	}
 }

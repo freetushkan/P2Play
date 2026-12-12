@@ -158,7 +158,6 @@ int main(int argc, char **argv) {
     const std::string platform = p2p::platformName();
     config.platform = platform.c_str();
     config.log = logLine;
-    config.log_path = logPath.c_str();
     config.http_get = httpsReady ? p2p::httpsGet : nullptr;
     if (p2play_start(&config) != 0) {
         p2p::httpsShutdown();
