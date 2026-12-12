@@ -315,7 +315,7 @@ function renderLists(target,lists,discovery){
   copy.append(el("h3",l.name||tr("Unnamed list")),
       el("p",l.description||tr("No description")),
       el("p",tr("Version ")+String(l.seq||0),"hint"));
-  if(!discovery){
+  if(!discovery&&!SILO){
    var indexedRecords=Math.max(0,Number(l.records)||0),totalRecords=Number(l.total_records);
    var recordSummary=tr("Indexed records: ")+indexedRecords.toLocaleString();
    if(Number.isSafeInteger(totalRecords)&&totalRecords>=0)recordSummary+=" / "+totalRecords.toLocaleString();
