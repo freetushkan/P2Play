@@ -56,7 +56,7 @@
 
 (function () {
 "use strict";
-var SILO=location.pathname.indexOf("/plugins/")===0, HOST=SILO?"Silo":"P2Play", base="/plugins/mediamesh", appPrefix="",session,busy=false,currentHash="",pageOffset=0,pageLimit=30,libraryRefreshTimer=null;
+var SILO=location.pathname.indexOf("/plugins/")===0, HOST=SILO?"Silo":"P2Play", base="/plugins/mediamesh", appPrefix="",session,busy=false,currentHash="",pageOffset=0,pageLimit=30,libraryRefreshTimer=null,libraryFilterTimer=null,libraryRequestSequence=0,libraryRestoreMark=null;
 if(!SILO){var uiMarker=location.pathname.lastIndexOf("/ui");if(uiMarker>=0)appPrefix=location.pathname.slice(0,uiMarker);}
 function appPath(path){return appPrefix+path;}
 var locale={},language="en",theme="light",userKey="",authEpoch=0,selectedCatalogTags=[];
@@ -408,7 +408,38 @@ function showView(view){
 }
 document.querySelectorAll("[data-view]").forEach(function(b){b.addEventListener("click",function(){run(async function(){if(!session)return;var v=b.dataset.view;showView(v);if(v==="lists")await loadLists();else if(v==="library")await loadLibrary();else if(v==="continue")await loadContinue();else if(v==="server")await loadServer();else if(v==="users")await loadUsers();else if(v==="settings")await loadConnection();});});});
 async function loadConnection(){var cfg=await host.settings();$("daemon-url").value=cfg.url;$("daemon-token").value="";$("clear-token").checked=false;$("token-state").textContent=tr(cfg.token_configured?"Token configured.":"No token configured.");}
-function markOptions(values){var s=$("library-mark"),old=s.value;s.replaceChildren();var safe=Array.isArray(values)?values.filter(function(x){return typeof x==="string"&&x.length>0;}):[];[["","All tags"],["none","Untagged"]].concat(safe.map(function(x){return[x,x];})).forEach(function(x){var o=el("option",x[1]);o.value=x[0];s.append(o);});if(Array.from(s.options).some(function(o){return o.value===old;}))s.value=old;}
+function libraryFilterStorageKey(){return "p2play.libraryFilters."+userKey;}
+function saveLibraryFilterState(){
+ if(SILO||!userKey)return;
+ var disclosure=$("library-filter-disclosure");
+ var state={
+  query:$("library-query").value,
+  mark:libraryRestoreMark!==null?libraryRestoreMark:$("library-mark").value,
+  sort:$("library-sort").value,
+  order:$("library-order").value,
+  expanded:!!(disclosure&&disclosure.open)
+ };
+ try{localStorage.setItem(libraryFilterStorageKey(),JSON.stringify(state));}catch(_){}
+}
+function restoreLibraryFilterState(){
+ if(SILO||!userKey)return;
+ var saved={};
+ try{saved=JSON.parse(localStorage.getItem(libraryFilterStorageKey())||"{}");}catch(_){}
+ if(typeof saved.query==="string")$("library-query").value=saved.query.slice(0,512);
+ if(["date","title","size"].indexOf(saved.sort)>=0)$("library-sort").value=saved.sort;
+ if(["asc","desc"].indexOf(saved.order)>=0)$("library-order").value=saved.order;
+ libraryRestoreMark=typeof saved.mark==="string"&&saved.mark?saved.mark:null;
+ var disclosure=$("library-filter-disclosure");
+ if(disclosure&&typeof saved.expanded==="boolean")disclosure.open=saved.expanded;
+}
+function markOptions(values,preferredValue){
+ var s=$("library-mark"),old=typeof preferredValue==="string"?preferredValue:s.value;
+ s.replaceChildren();
+ var safe=Array.isArray(values)?values.filter(function(x){return typeof x==="string"&&x.length>0;}):[];
+ [["","All tags"],["none","Untagged"]].concat(safe.map(function(x){return[x,x];})).forEach(function(x){var o=el("option",x[1]);o.value=x[0];s.append(o);});
+ s.value=Array.from(s.options).some(function(o){return o.value===old;})?old:"";
+ return s.value;
+}
 function coverUrl(hash){return appPath("/api/v1/torrents/"+encodeURIComponent(hash)+"/cover");}
 function coverThumb(item){var src=item.poster&&item.poster.indexOf(appPath("/api/v1/torrents/"))===0?item.poster:(item.cover?coverUrl(item.hash):"");if(!src)return el("div",undefined,"cover-placeholder");var img=el("img",undefined,"cover-thumb");img.src=src;img.alt="";img.loading="lazy";return img;}
 function marksText(value){
@@ -498,18 +529,27 @@ function renderLibrary(items){
  });
 }
 async function loadLibrary(){
- 
- var d=await native("/library/torrents?q="+encodeURIComponent($("library-query").value)+"&mark="+encodeURIComponent($("library-mark").value)+"&sort="+$("library-sort").value+"&order="+$("library-order").value+"&offset="+pageOffset+"&limit="+pageLimit);
- if(!d||typeof d!=="object")throw new Error("P2Play returned an invalid library response.");
- markOptions(d.marks||d.categories);var items=Array.isArray(d.items)?d.items:[];renderLibrary(items);
- var filtered=Number.isFinite(Number(d.total))?Math.max(0,Number(d.total)):items.length;
- var overall=Number.isFinite(Number(d.total_all))?Math.max(filtered,Number(d.total_all)):filtered;
- $("library-filter-count").textContent="("+filtered+"/"+overall+")";
- var pages=Math.max(1,Math.ceil(filtered/pageLimit));
- $("library-page").textContent=tr("Page ")+(Math.floor(pageOffset/pageLimit)+1)+" / "+pages+" · "+filtered+tr(" items");
- $("library-pager").hidden=pages<=1;$("library-prev").disabled=pageOffset===0;$("library-next").disabled=pageOffset+pageLimit>=filtered;
- 
-}
+  var requestId=++libraryRequestSequence;
+  var restoringMark=libraryRestoreMark!==null;
+  var mark=restoringMark?"":$("library-mark").value;
+  var d=await native("/library/torrents?q="+encodeURIComponent($("library-query").value)+"&mark="+encodeURIComponent(mark)+"&sort="+$("library-sort").value+"&order="+$("library-order").value+"&offset="+pageOffset+"&limit="+pageLimit);
+  if(requestId!==libraryRequestSequence)return;
+  if(!d||typeof d!=="object")throw new Error("P2Play returned an invalid library response.");
+  var preferredMark=restoringMark?libraryRestoreMark:$("library-mark").value;
+  var selectedMark=markOptions(d.marks||d.categories,preferredMark);
+  if(restoringMark){
+   libraryRestoreMark=null;
+   saveLibraryFilterState();
+   if(selectedMark&&selectedMark===preferredMark)return loadLibrary();
+  }
+  var items=Array.isArray(d.items)?d.items:[];renderLibrary(items);
+  var filtered=Number.isFinite(Number(d.total))?Math.max(0,Number(d.total)):items.length;
+  var overall=Number.isFinite(Number(d.total_all))?Math.max(filtered,Number(d.total_all)):filtered;
+  $("library-filter-count").textContent="("+filtered+"/"+overall+")";
+  var pages=Math.max(1,Math.ceil(filtered/pageLimit));
+  $("library-page").textContent=tr("Page ")+(Math.floor(pageOffset/pageLimit)+1)+" / "+pages+" · "+filtered+tr(" items");
+  $("library-pager").hidden=pages<=1;$("library-prev").disabled=pageOffset===0;$("library-next").disabled=pageOffset+pageLimit>=filtered;
+ }
 function configureLibraryRefresh(){
  if(libraryRefreshTimer!==null){clearInterval(libraryRefreshTimer);libraryRefreshTimer=null;}
  var selector=$("library-refresh-interval");
@@ -893,7 +933,25 @@ async function loadUsers(){
 }$("user-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var d=await native("/users",{username:$("new-user-name").value.trim(),password:$("new-user-password").value,rank:Number($("new-user-rank").value)},"POST");$("user-add-form").reset();status(tr("Created user ")+d.username+".");await loadUsers();});});
 $("library-add-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var link=$("library-link").value.trim(),file=$("library-file").files[0],posterUrl=$("library-poster-url").value.trim(),posterFile=$("library-poster-file").files[0],imdb=$("library-imdb-id").value.trim(),kp=$("library-kinopoisk-id").value.trim();if(!!link===!!file)throw new Error("Choose exactly one magnet/link or one .torrent file.");if(file&&!file.size)throw new Error("The selected file is empty.");if(posterUrl&&posterFile)throw new Error("Choose either a poster URL or an image file.");if(posterFile&&!posterFile.size)throw new Error("The selected poster file is empty.");var tags=selectedCatalogTags.filter(function(tag){var id=window.MediaMeshIdentifierTags.parse(tag);return !id||(id.provider!=="imdb"&&id.provider!=="kinopoisk");});if(imdb){if(!/^tt[0-9]+$/i.test(imdb))throw new Error("IMDb ID must start with tt and contain digits only.");tags.push("id:imdb:"+imdb.toLowerCase());}if(kp){if(!/^[0-9]{1,12}$/.test(kp)||Number(kp)<=0)throw new Error("Kinopoisk ID must be a positive number.");tags.push("id:kinopoisk:"+String(Number(kp)));}tags=Array.from(new Set(tags));var form=new FormData();if(file)form.append("file",file,file.name);else form.append("link",link);form.append("title",$("library-title").value.trim());form.append("original_title",$("library-original-title").value.trim());form.append("marks",$("library-new-mark").value.trim());if(tags.length)form.append("tags",JSON.stringify(tags));if(posterFile)form.append("poster_file",posterFile,posterFile.name);else if(posterUrl)form.append("poster_url",posterUrl);await native("/torrents",form,"POST");selectedCatalogTags=[];$("library-add-form").reset();closeModal("add-modal");await loadLibrary();status("Torrent added; provider metadata will be updated in the background.");});});
 $("library-import-form").addEventListener("submit",function(e){e.preventDefault();run(async function(){var f=$("library-import-file").files[0];if(!f)throw new Error("Choose a .torrs file.");var form=new FormData();form.append("file",f,f.name);var d=await native("/library/import",form,"POST");$("library-import-form").reset();await loadLibrary();status(tr("Import complete: ")+d.added+tr(" added, ")+d.skipped+tr(" already present, ")+d.rejected+tr(" rejected."));});});
-$("library-filter-form").addEventListener("submit",function(e){e.preventDefault();pageOffset=0;run(loadLibrary);});$("library-refresh-interval").addEventListener("change",configureLibraryRefresh);$("library-prev").addEventListener("click",function(){pageOffset=Math.max(0,pageOffset-pageLimit);run(loadLibrary);});$("library-next").addEventListener("click",function(){pageOffset+=pageLimit;run(loadLibrary);});
+function scheduleLibraryFilterApply(delay){
+  pageOffset=0;
+  saveLibraryFilterState();
+  if(libraryFilterTimer!==null)clearTimeout(libraryFilterTimer);
+  ++libraryRequestSequence;
+  libraryFilterTimer=setTimeout(function(){
+   libraryFilterTimer=null;
+   loadLibrary().catch(function(e){status(e.message||"Could not filter the library.",true);});
+  },delay);
+ }
+ $("library-query").addEventListener("input",function(){scheduleLibraryFilterApply(280);});
+ ["library-mark","library-sort","library-order"].forEach(function(id){
+  $(id).addEventListener("change",function(){scheduleLibraryFilterApply(0);});
+ });
+ $("library-filter-form").addEventListener("submit",function(e){e.preventDefault();scheduleLibraryFilterApply(0);});
+ $("library-filter-disclosure").addEventListener("toggle",saveLibraryFilterState);
+ $("library-refresh-interval").addEventListener("change",configureLibraryRefresh);
+ $("library-prev").addEventListener("click",function(){pageOffset=Math.max(0,pageOffset-pageLimit);run(loadLibrary);});
+ $("library-next").addEventListener("click",function(){pageOffset+=pageLimit;run(loadLibrary);});
 $("detail-poster-toggle").addEventListener("click",function(){setPosterManagementExpanded(!posterManagementExpanded);});
 $("detail-cover-refresh").addEventListener("click",function(){refreshDetailCover();});
 $("detail-cover-delete").addEventListener("click",function(){deleteDetailPoster();});
@@ -1064,6 +1122,7 @@ async function start(){
  var initialLoadError="";
  session=current;
  userKey=String(session.user||"user");
+ if(!SILO)restoreLibraryFilterState();
  document.querySelectorAll(".silo-only").forEach(function(n){n.hidden=!SILO;});
  document.querySelectorAll(".core-only").forEach(function(n){n.hidden=SILO;});
  $("account-menu-wrap").hidden=false;
