@@ -109,6 +109,7 @@
             }).filter(function (item) { return PUBKEY.test(item.pubkey); }) : [];
             return { pubkey: text(l.pubkey, 64), name: text(l.name, 512), description: text(l.description, 2048),
                 seq: l.seq || 0, records: l.records || 0, own: l.own === true, holders: l.holders || 0,
+                subscribed: l.subscribed === true,
                 type: l.type === "meta" ? "meta" : "catalog", items: items };
         }).filter(function (l) { return PUBKEY.test(l.pubkey); }) };
     }

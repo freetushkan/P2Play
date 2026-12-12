@@ -295,8 +295,10 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 			fmt.Fprintf(w, `{"results":[{"hash":%q,"title":"<img src=x onerror=alert(1)>","token":%q,"tags":["film"]}]}`, meshHash, meshToken)
 		case "/api/v1/catalog/" + meshHash:
 			fmt.Fprintf(w, `{"hash":%q,"title":"A & B","torrs":"torrs://not-fed-to-Silo","tags":["film"],"trackers":["udp://127.0.0.1:1234/announce","javascript:alert(1)"],"poster":"http://untrusted.invalid/image"}`, meshHash)
-		case "/api/v1/lists", "/api/v1/lists/discover":
-			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7,"holders":17}]}`, meshKey)
+		case "/api/v1/lists":
+			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7}]}`, meshKey)
+		case "/api/v1/lists/discover":
+			fmt.Fprintf(w, `{"lists":[{"pubkey":%q,"name":"Example list","seq":3,"records":7,"holders":17,"subscribed":true}]}`, meshKey)
 		case "/api/v1/lists/" + meshKey:
 			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("wrong subscribe request")
@@ -316,14 +318,16 @@ func TestMediaMeshHTTPAndNativeTransferContract(t *testing.T) {
 	meshExpect(t, discover, 200)
 	var discovered struct {
 		Lists []struct {
-			Holders int `json:"holders"`
+			Holders    int  `json:"holders"`
+			Subscribed bool `json:"subscribed"`
 		} `json:"lists"`
 	}
 	if err := json.Unmarshal(discover.Body.Bytes(), &discovered); err != nil {
 		t.Fatal(err)
 	}
-	if len(discovered.Lists) != 1 || discovered.Lists[0].Holders != 17 {
-		t.Fatalf("discovery holder count was not preserved: %s", discover.Body)
+	if len(discovered.Lists) != 1 || discovered.Lists[0].Holders != 17 ||
+		!discovered.Lists[0].Subscribed {
+		t.Fatalf("discovery holder/local-subscription state was not preserved: %s", discover.Body)
 	}
 	meshExpect(t, h.request("GET", "/api/record?hash="+meshHash, h.regular, nil, ""), 200)
 	meshExpect(t, h.request("POST", "/api/subscribe", h.admin, map[string]any{"pubkey": meshKey}, h.csrf(h.admin)), 202)

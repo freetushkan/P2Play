@@ -303,7 +303,9 @@ function renderLists(target,lists,discovery){
   if(discovery){
    var holders=Number(l.holders);
    if(!Number.isFinite(holders)||holders<0)holders=0;
-   copy.append(el("p",tr("Nodes with a copy: ")+Math.floor(holders),"hint"));
+   holders=Math.floor(holders);
+   if(l.subscribed&&holders<Number.MAX_SAFE_INTEGER)holders++;
+   copy.append(el("p",tr("Nodes with a copy: ")+holders,"hint"));
   }
   copy.append(el("code",l.pubkey||""));
   row.append(copy);
