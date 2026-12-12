@@ -76,13 +76,14 @@ def free_port(used):
 
 
 def local_ip():
-    # DHT implementations reject loopback peers. This selects the runner's
-    # local interface address without sending a packet to the documentation IP.
+    # DHT implementations reject loopback peers. Use only a private runner
+    # interface address; the test nodes bootstrap exclusively to one another.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect(("192.0.2.1", 9))
         address = sock.getsockname()[0]
-    if address.startswith("127."):
-        raise RuntimeError("runner has no non-loopback interface for the local DHT mesh")
+    if not (address.startswith("10.") or address.startswith("192.168.") or
+            any(address.startswith(f"172.{n}.") for n in range(16, 32))):
+        raise RuntimeError(f"refusing non-private CI DHT address: {address}")
     return address
 
 
@@ -134,6 +135,10 @@ class P2PNode:
             # directory graph rather than depending on container multicast support.
             "AllowPrivateDhtNodes": True,
             "EnableLPD": False,
+            "DisableUPNP": True,
+            # Mesh discovery remains enabled for this test, but its DHT bootstrap
+            # list contains only the private P2Play nodes created above.
+            "DisableMeshDirectory": False,
         }
         if catalog_only:
             settings["P2PCatalogOnly"] = True

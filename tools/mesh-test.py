@@ -95,7 +95,8 @@ def main():
         defaults = os.path.join(root, "defaults")
         os.makedirs(defaults)
         with open(os.path.join(defaults, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"DisableDHT": True, "DisableMeshDirectory": True}, f)
+            json.dump({"DisableDHT": True, "DisableMeshDirectory": True,
+                       "DisableUPNP": True, "EnableLPD": False}, f)
         default_proc = ct.start_daemon(daemon, defaults)
         try:
             status, configured = call("/api/v1/settings")
@@ -108,7 +109,9 @@ def main():
         os.makedirs(legacy)
         legacy_settings = os.path.join(legacy, "settings.json")
         with open(legacy_settings, "w", encoding="utf-8") as f:
-            json.dump({"DisableDHT": True, "DisableMeshDirectory": True, "CacheListsInMemory": True}, f)
+            json.dump({"DisableDHT": True, "DisableMeshDirectory": True,
+                       "DisableUPNP": True, "EnableLPD": False,
+                       "CacheListsInMemory": True}, f)
         legacy_proc = ct.start_daemon(daemon, legacy)
         try:
             status, configured = call("/api/v1/settings")
@@ -126,7 +129,8 @@ def main():
         # is disk-backed unconditionally; no opt-in config is needed.
         for data in (a, b):
             with open(os.path.join(data, "settings.json"), "w") as f:
-                json.dump({"DisableDHT": True, "DisableMeshDirectory": True}, f)
+                json.dump({"DisableDHT": True, "DisableMeshDirectory": True,
+                       "DisableUPNP": True, "EnableLPD": False}, f)
         proc = ct.start_daemon(daemon, a)
         check(call("/api/v1/lists")[1]["lists"] == [], "fresh server has no catalog lists")
         check(call("/api/v1/catalog/search?q=anything")[1]["results"] == [], "search is empty before a list is added")

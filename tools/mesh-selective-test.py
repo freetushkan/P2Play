@@ -35,8 +35,8 @@ def main():
     root = tempfile.mkdtemp(prefix='p2play-selective-')
     nodes = []
     try:
-        a = Node(os.path.abspath(sys.argv[1]), root, 'a'); nodes.append(a)
-        b = Node(os.path.abspath(sys.argv[1]), root, 'b'); nodes.append(b)
+        a = Node(os.path.abspath(sys.argv[1]), root, 'a', disable_mesh=True); nodes.append(a)
+        b = Node(os.path.abspath(sys.argv[1]), root, 'b', disable_mesh=True); nodes.append(b)
         pk = a.call('/api/v1/publish', {'name': 'Selective network'})[1]['pubkey']
         description = b'Lazy authenticated description, never put into search text.'
         poster = b'\xff\xd8\xff' + os.urandom(220000)

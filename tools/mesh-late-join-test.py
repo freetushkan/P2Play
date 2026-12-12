@@ -56,11 +56,14 @@ class Node:
         self.data.mkdir(parents=True)
         settings = {
             "PeersListenPort": self.bt,
+            # Bootstrap only through this test's local DHT node. The directory
+            # swarm remains enabled for the BEP10 discovery/peer-hint assertions.
             "P2PDhtBootstrap": bootstrap,
+            "AllowPrivateDhtNodes": True,
             "DisableUPNP": True,
+            "EnableLPD": False,
+            "DisableMeshDirectory": bool(disable_mesh),
         }
-        if disable_mesh:
-            settings["DisableMeshDirectory"] = True
         (self.data / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         (self.data / "auth.json").write_text(json.dumps({
             "users": [{

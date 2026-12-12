@@ -196,9 +196,10 @@ def main():
     nodes = []
     metrics = {}
     try:
-        publisher = Node(daemon, root, "publisher")
+        # This is an explicit-peer transfer/scale test, not a discovery test.
+        publisher = Node(daemon, root, "publisher", disable_mesh=True)
         nodes.append(publisher)
-        subscriber = Node(daemon, root, "subscriber")
+        subscriber = Node(daemon, root, "subscriber", disable_mesh=True)
         nodes.append(subscriber)
 
         status, created = publisher.call(

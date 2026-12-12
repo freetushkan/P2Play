@@ -38,6 +38,14 @@ def check(cond, what):
 
 
 def start_daemon(daemon, data, base_path=""):
+    # The UI suite covers local API behavior; it must not announce test state.
+    settings_path = os.path.join(data, "settings.json")
+    if not os.path.exists(settings_path):
+        with open(settings_path, "w") as f:
+            json.dump({
+                "DisableDHT": True, "DisableMeshDirectory": True,
+                "DisableUPNP": True, "EnableLPD": False,
+            }, f)
     if not os.path.exists(os.path.join(data, "auth.json")):
         with open(os.path.join(data, "auth.json"), "w") as f:
             json.dump({"users": [{"username": "owner", "password": OWNER_PASSWORD,
@@ -389,6 +397,12 @@ def native_library():
     check(status == 404, "native stream route validates file indexes and library ownership")
 
     status, before_settings = api_v1("GET", "/api/v1/settings")
+    check(status == 200 and
+          before_settings["settings"].get("DisableDHT") is True and
+          before_settings["settings"].get("DisableMeshDirectory") is True and
+          before_settings["settings"].get("DisableUPNP") is True and
+          before_settings["settings"].get("EnableLPD") is False,
+          "UI test daemon stays outside public DHT, MediaMesh and LAN discovery")
     original_readahead = before_settings["settings"]["ReaderReadAHead"]
     original_disk_cache = before_settings["settings"]["DiskCacheEnabled"]
     original_disk_limit = before_settings["settings"]["DiskCacheSize"]

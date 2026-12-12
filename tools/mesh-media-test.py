@@ -67,6 +67,10 @@ class Node:
         self.daemon, self.data, self.proc, self.log = daemon, data, None, None
         self.data.mkdir(parents=True, exist_ok=True)
         (self.data / "auth.json").write_text(json.dumps({"users": [{"username": "owner", "password": "test", "api_token": TOKEN}]}))
+        (self.data / "settings.json").write_text(json.dumps({
+            "DisableDHT": True, "DisableMeshDirectory": True,
+            "DisableUPNP": True, "EnableLPD": False,
+        }))
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]

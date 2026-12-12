@@ -163,12 +163,18 @@ class Peer:
 
 
 class Node:
-    def __init__(self, daemon, root, name):
+    def __init__(self, daemon, root, name, disable_mesh=False):
         self.http, self.bt = free_port(), free_port()
         self.data = os.path.join(root, name)
         os.makedirs(self.data)
         with open(os.path.join(self.data, "settings.json"), "w") as f:
-            json.dump({"PeersListenPort": self.bt, "DisableDHT": True, "DisableUPNP": True}, f)
+            # This suite injects raw BEP10 peers directly over loopback. Keep the
+            # directory extension active, but disable automatic discovery paths.
+            json.dump({
+                "PeersListenPort": self.bt, "DisableDHT": True,
+                "DisableUPNP": True, "EnableLPD": False,
+                "DisableMeshDirectory": bool(disable_mesh),
+            }, f)
         with open(os.path.join(self.data, "auth.json"), "w") as f:
             json.dump({"users": [{"username": "owner", "password": "peer-test", "api_token": TOKEN}]}, f)
         self.daemon = daemon

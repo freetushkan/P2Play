@@ -37,14 +37,18 @@ NODES = {
 
 
 def local_ip():
-    """the address of the way out (the DHT keeps no loopback nodes)"""
+    """The runner's private interface address used only by this test's DHT nodes."""
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("192.0.2.1", 53))
-        return s.getsockname()[0]
+        address = s.getsockname()[0]
     finally:
         s.close()
+    if not (address.startswith("10.") or address.startswith("192.168.") or
+            any(address.startswith(f"172.{n}.") for n in range(16, 32))):
+        raise RuntimeError(f"refusing non-private CI DHT address: {address}")
+    return address
 
 
 def call(node, path, body=None, method=None, raw=None):
@@ -69,10 +73,13 @@ def start(daemon, root, node, bootstrap_nodes=None):
     data = os.path.join(root, node)
     os.makedirs(data, exist_ok=True)
     with open(os.path.join(data, "settings.json"), "w") as f:
-        # Directory discovery and list transfer always use the disk-backed record index.
+        # The DHT bootstrap list is exactly the other test daemons on this runner.
+        # Keep the directory protocol enabled for KNOWN gossip, but never join the
+        # public DHT, use LSD, or ask UPnP to expose this synthetic catalog.
         json.dump({"PeersListenPort": bt, "P2PDhtBootstrap": others,
                    "AllowPrivateDhtNodes": True, "EnableLPD": False,
-                   "ForceEncrypt": True, "P2PCatalogOnly": node == "c"}, f)
+                   "DisableUPNP": True, "ForceEncrypt": True,
+                   "P2PCatalogOnly": node == "c"}, f)
     with open(os.path.join(data, "auth.json"), "w") as f:
         json.dump({"users": [{"username": "owner", "password": ct.OWNER_PASSWORD, "api_token": ct.OWNER_TOKEN}]}, f)
     log = open(os.path.join(data, "stdout.log"), "a")
