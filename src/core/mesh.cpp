@@ -409,6 +409,31 @@ namespace p2p {
         out.card.name = std::string(m.dict_find_string_value("name")); out.card.desc = std::string(m.dict_find_string_value("desc"));
         out.card.seq = m.dict_find_int_value("seq", -1);
         if (out.card.seq < 0 || out.card.name.empty() || out.card.name.size() > 256 || out.card.desc.size() > 4096) return "bad list metadata";
+        const auto recordCountNode = m.dict_find("record_count");
+        const auto shardCountsNode = m.dict_find("shard_counts");
+        if (recordCountNode || shardCountsNode) {
+            auto shardCounts = m.dict_find_list("shard_counts");
+            if (!recordCountNode || !shardCounts || shardCounts.list_size() > kMaxSegments ||
+                recordCountNode.type() != lt::bdecode_node::int_t) return "bad signed record counts";
+            int64_t total = 0;
+            for (int i = 0; i < shardCounts.list_size(); ++i) {
+                auto item = shardCounts.list_at(i);
+                if (item.type() != lt::bdecode_node::dict_t) return "bad signed shard count";
+                auto shardNode = item.dict_find("s");
+                auto countNode = item.dict_find("n");
+                if (shardNode.type() != lt::bdecode_node::string_t ||
+                    countNode.type() != lt::bdecode_node::int_t) return "bad signed shard count";
+                const std::string shard(shardNode.string_value());
+                const int64_t count = countNode.int_value();
+                if (!shardName(shard) || count < 0 || count > static_cast<int64_t>(kMaxRecords) ||
+                    total > static_cast<int64_t>(kMaxRecords) - count ||
+                    !out.shardRecords.emplace(shard, count).second) return "bad signed shard count";
+                total += count;
+            }
+            if (recordCountNode.int_value() != total) return "signed record count mismatch";
+            out.card.totalRecords = static_cast<int>(total);
+            out.hasShardRecords = true;
+        }
         auto metaNode = m.dict_find("meta");
         auto metaItems = m.dict_find_list("meta");
         if (metaNode) {
@@ -457,6 +482,14 @@ namespace p2p {
             d.selected = shardSelected(p.shards, shard);
             out.files.push_back(d);
         }
+        if (out.hasShardRecords) {
+            std::set<std::string> descriptorShards;
+            for (const auto &file : out.files) if (file.kind == "records") descriptorShards.insert(file.shard);
+            if (descriptorShards.size() != out.shardRecords.size()) return "signed shard counts disagree with record descriptors";
+            for (const auto &shard : descriptorShards)
+                if (out.shardRecords.find(shard) == out.shardRecords.end())
+                    return "signed shard count missing";
+        }
         // Admission and availability are atomic per shard: never index an earlier
         // segment while a later update/tombstone in the same shard is absent.
         std::map<std::string, int64_t> shardBytes;
@@ -468,6 +501,14 @@ namespace p2p {
             f.selected = admitted.count(f.shard) != 0;
             if (f.selected && !f.present) unavailable.insert(f.shard);
         }
+        if (out.hasShardRecords) {
+            // The signed count is exact for a complete shard. A partially downloaded
+            // shard contributes zero until every segment (including tombstones) arrives.
+            for (const auto &entry : out.shardRecords) {
+                if (admitted.count(entry.first) && !unavailable.count(entry.first))
+                    out.card.records += static_cast<int>(entry.second);
+            }
+        }
         for (int i = 0; packs && i < packs.list_size(); ++i) {
             auto s = packs.list_at(i); if (s.type() != lt::bdecode_node::dict_t) return "bad pack entry";
             std::string f(s.dict_find_string_value("f")), h(s.dict_find_string_value("h")), k(s.dict_find_string_value("k"));
@@ -477,12 +518,13 @@ namespace p2p {
             media[f] = d; out.files.push_back(d);
         }
         if (!loadRecords) {
-            // The manifest is signed and supplies a bounded record count per segment.
-            // Keep a lightweight total for the list card without loading record payloads.
-            // The exact live count is resolved by a search/read when it is needed.
-            for (const auto &d : out.files) {
-                if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
-                    out.card.records += static_cast<int>(std::min<int64_t>(d.records, std::numeric_limits<int>::max() - out.card.records));
+            // New manifests carry exact live counts; older ones can only expose a
+            // signed line-count upper bound without reading the full append history.
+            if (!out.hasShardRecords) {
+                for (const auto &d : out.files) {
+                    if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
+                        out.card.records += static_cast<int>(std::min<int64_t>(d.records, std::numeric_limits<int>::max() - out.card.records));
+                }
             }
             return "";
         }
@@ -531,6 +573,7 @@ namespace p2p {
                 // live row without retaining a catalog-wide MeshRecord index.
                 if (!seen.insert(r.ih).second) return "";
                 ++liveRecords;
+                ++out.observedShardRecords[r.shard];
                 if (recordVisitor) recordVisitor(r);
                 return "";
             }
@@ -614,15 +657,15 @@ namespace p2p {
         }
         if (retainRecords) {
             for (auto &r : records) out.records.push_back(std::move(r.second));
-            out.card.records = static_cast<int>(out.records.size());
+            if (!out.hasShardRecords) out.card.records = static_cast<int>(out.records.size());
         } else if (visitLatest) {
             out.card.records = static_cast<int>(std::min<size_t>(
                 liveRecords, static_cast<size_t>(std::numeric_limits<int>::max())));
-        } else {
-            // Lightweight manifest-only reads expose a signed upper-bound (line count,
-            // including tombstones). Callers needing a live total use visitor-only mode.
+        } else if (!out.hasShardRecords) {
+            // Older manifests have no signed live-record summary. Keep the local
+            // fallback bounded to fully present selected shards.
             for (const auto &d : out.files) {
-                if (d.kind == "records" && d.selected)
+                if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
                     out.card.records += static_cast<int>(std::min<int64_t>(d.records,
                         std::numeric_limits<int>::max() - out.card.records));
             }
@@ -890,6 +933,7 @@ namespace p2p {
         const auto dir = listDir(pubkey); mkdir(dir.c_str(), 0777); mkdir((dir + "/records").c_str(), 0777); mkdir((dir + "/media").c_str(), 0777); makeDirs(m_dir, pubkey);
         lt::entry e(lt::entry::dictionary_t); e["v"] = 1; e["name"] = name; e["desc"] = desc;
         e["pk"] = std::string(pk.bytes.data(), 32); e["seq"] = 0; e["segs"] = lt::entry::list_type(); e["packs"] = lt::entry::list_type();
+        e["record_count"] = 0; e["shard_counts"] = lt::entry::list_type();
         if (meta) e["meta"] = lt::entry::list_type();
         if (!writeFile(dir + "/manifest.ben", encodeSigned(e, pk, sk))) return "cannot write the manifest";
         Loaded l; auto err = read(dir, l); if (!err.empty()) return err;
@@ -1187,6 +1231,24 @@ namespace p2p {
         auto candidate = encodeSigned(e, pk, sk);
         Loaded next; err = read(dir, next, &candidate, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {}); if (!err.empty()) return err;
         for (const auto &f : next.files) if (f.kind == "records" && !f.selected) return "record disk budget exceeded";
+        // Publishing already verifies and scans every live record. Persist its bounded
+        // per-shard totals in the signed manifest so subscribers can report exact
+        // catalog totals and count complete selected shards without rebuilding an index.
+        for (const auto &f : next.files) if (f.kind == "records")
+            next.observedShardRecords.emplace(f.shard, 0);
+        lt::entry::list_type shardCounts;
+        for (const auto &entry : next.observedShardRecords) {
+            lt::entry item(lt::entry::dictionary_t);
+            item["s"] = entry.first;
+            item["n"] = entry.second;
+            shardCounts.push_back(std::move(item));
+        }
+        e["record_count"] = next.card.records;
+        e["shard_counts"] = std::move(shardCounts);
+        candidate = encodeSigned(e, pk, sk);
+        next.card.totalRecords = next.card.records;
+        next.hasShardRecords = true;
+        next.shardRecords = next.observedShardRecords;
         auto p = policy(pubkey); int64_t mediaBytes = 0;
         for (const auto &f : next.files) if (f.kind != "records") mediaBytes += f.bytes;
         if (mediaBytes > p.mediaBytes) return "media disk budget exceeded";
