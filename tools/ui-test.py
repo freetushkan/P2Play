@@ -2053,7 +2053,7 @@ def browser():
         page.select_option("#library-sort", "title")
         page.select_option("#library-order", "asc")
         page.wait_for_function("""() => {
-            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.owner') || '{}');
+            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.' + document.querySelector('#identity-name').textContent) || '{}');
             return state.query === 'Edited Browser Entry' &&
                    state.mark === 'Edited mark' && state.sort === 'title' &&
                    state.order === 'asc' && state.expanded === true;
@@ -2078,6 +2078,11 @@ def browser():
         page.wait_for_function(
             "document.querySelector('#library-filter-count').textContent === '(2/2)'")
         filter_disclosure.locator("summary").click()
+        page.wait_for_function("""() => {
+            const user = document.querySelector('#identity-name').textContent;
+            const state = JSON.parse(localStorage.getItem('p2play.libraryFilters.' + user) || '{}');
+            return state.expanded === false;
+        }""")
         page.reload()
         page.wait_for_selector("#library-view:not([hidden])")
         page.wait_for_function(
