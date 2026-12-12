@@ -1629,6 +1629,19 @@ def ui_assets():
           "torrent-active-dot" in app and ".torrent-active-dot" in css and
           en.get("Active torrent") == "Active torrent" and ru.get("Active torrent") == "Активный торрент",
           "library active-torrent marker uses the active state and localized label")
+    check('id="library-filter-disclosure"' in page and
+          'id="library-filter-form"' in page and ">Apply</button>" not in page and
+          'function saveLibraryFilterState()' in app and
+          'function restoreLibraryFilterState()' in app and
+          'expanded:!!(disclosure&&disclosure.open)' in app and
+          'disclosure.open=saved.expanded' in app and
+          'localStorage.setItem(libraryFilterStorageKey(),JSON.stringify(state))' in app and
+          'addEventListener("input",function(){scheduleLibraryFilterApply(280);})' in app and
+          '["library-mark","library-sort","library-order"].forEach' in app and
+          'addEventListener("toggle",saveLibraryFilterState)' in app and
+          'if(!SILO)restoreLibraryFilterState();' in app and
+          'if(requestId!==libraryRequestSequence)return;' in app,
+          "library filters persist their disclosure and values, auto-apply on changes and ignore stale results")
 
     # Verify the actual card metadata construction: the marker must precede the
     # size text and carry an accessible label (in addition to testing the predicate).
