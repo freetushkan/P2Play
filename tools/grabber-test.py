@@ -401,6 +401,77 @@ class GrabberTests(unittest.TestCase):
         finally:
             state.close()
 
+    def test_rutracker_inventory_accepts_long_forum_labels_and_keeps_provider_ids(self):
+        long_label = (
+            "Кино, Видео и ТВ - Зарубежное кино - "
+            "Классика мирового кинематографа"
+        )
+        self.assertGreater(len(("category:" + long_label).encode("utf-8")), 128)
+        xml = self.rutracker_xml.replace(
+            b'<forum id="100">Movies</forum>',
+            f'<forum id="100">{long_label}</forum>'.encode("utf-8"),
+        )
+        xml = xml.replace(
+            b"<content>&lt;p&gt;Sanitized &lt;b&gt;description&lt;/b&gt;"
+            b"&lt;script&gt;bad()&lt;/script&gt;&lt;/p&gt;</content>",
+            b"<content>&lt;p&gt;IMDb tt0133093; Kinopoisk: 301&lt;/p&gt;</content>",
+        )
+        source_path = self.root / "rutracker-long-category.xml.xz"
+        source_path.write_bytes(lzma.compress(xml))
+
+        default_profile = json.loads(
+            (Path(__file__).resolve().parent / "grabber-profile.example.json")
+            .read_text(encoding="utf-8")
+        )
+        source = dict(next(
+            item for item in default_profile["sources"] if item.get("id") == "rutracker"
+        ))
+        source.update({
+            "path": str(source_path),
+            "forum_include_ids": ["100"],
+            "category_groups": {"Movie": ["100"]},
+            "description_identifier_groups": ["Movie"],
+            "extra_fields": {
+                "description": False, "history": False, "duplicate_hints": False,
+            },
+        })
+        self.profile.write_text(
+            json.dumps({"version": 1, "sources": [source]}), encoding="utf-8"
+        )
+        root = self.root / "rutracker-long-category-inventory"
+        report = gi.run_inventory(
+            self.profile, root / "report.json", root / "inventory.sqlite3"
+        )
+
+        result = report["sources"]["rutracker"]
+        self.assertEqual(result["status"], "success", result)
+        self.assertEqual(result.get("rejected", 0), 0)
+        self.assertEqual(result["metrics"]["active_records"], 1)
+        self.assertEqual(result["metrics"]["deleted_topics"], 1)
+        categories = {item["name"]: item for item in result["categories"]}
+        self.assertEqual(categories[long_label]["records"], 1)
+        self.assertEqual(categories[long_label]["deleted_topics"], 1)
+        self.assertEqual(result["identifier_counts"]["by_provider"]["imdb"], {
+            "distinct": 1, "records": 1,
+        })
+        self.assertEqual(result["identifier_counts"]["by_provider"]["kinopoisk"], {
+            "distinct": 1, "records": 1,
+        })
+
+        state = g.State(root / "inventory.sqlite3")
+        try:
+            row = state.db.execute(
+                "SELECT record_json FROM observations WHERE source_id=? AND ih=?",
+                ("rutracker", "d" * 40),
+            ).fetchone()
+            record = json.loads(row["record_json"])
+            self.assertIn("category:Movie", record["tags"])
+            self.assertIn("id:imdb:tt0133093", record["tags"])
+            self.assertIn("id:kinopoisk:301", record["tags"])
+            self.assertFalse(any(tag.endswith(long_label) for tag in record["tags"]))
+        finally:
+            state.close()
+
     def test_rutracker_description_sample_scanner_preserves_markup_and_filters_forums(self):
         output = self.root / "work" / "rutracker-samples.jsonl"
         count = rutracker_samples.scan(self.rutracker_path, output, {"100"})

@@ -284,7 +284,8 @@ def _rutracker_topic(element: ET.Element, state, run_id: str, source_id: str, so
 
     from grabber_policy import forum_group
     group = forum_group(source, forum_id)
-    if group and not getattr(state, "inventory_mode", False):
+    inventory_mode = bool(getattr(state, "inventory_mode", False))
+    if group and not inventory_mode:
         categories = [group]
 
     title = g._clean_text(_direct_text(element, "title"), "title")
@@ -317,7 +318,10 @@ def _rutracker_topic(element: ET.Element, state, run_id: str, source_id: str, so
     record = g._canonical_source_record({
         "ih": ih, "title": title, "date": date, "size": size,
         "files": file_count if file_count else None,
-        "tags": g._tags_for(categories, {}),
+        # Inventory retains the full native forum path in categories/provenance.
+        # Publish only the configured short group as a category tag; ungrouped
+        # forum labels may exceed MediaMesh's 128-byte tag limit.
+        "tags": g._tags_for([group] if group else ([] if inventory_mode else categories), {}),
         "trackers": [tracker],
     }, {})
     old_versions = []
