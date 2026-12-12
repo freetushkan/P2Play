@@ -361,6 +361,7 @@ namespace p2p {
         bool m_activeDisablePex = false;
         bool m_dhtBootstrapAdded = false;
         std::unique_ptr<lt::session> m_session;
+        std::chrono::steady_clock::time_point m_nextDhtDiagnostics;
         HttpServer m_http;
 
         std::mutex m_mutex;                  // m_torrents and the Torrent fields
