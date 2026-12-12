@@ -1814,9 +1814,14 @@ if (formatRate(1048576) !== "8.39 Mbit/s") process.exit(1);
           ru.get("General") == "Основные",
           "list empty states and General are translated")
     check('tr(discovery?"No public lists available.":"No lists subscribed.")' in app and
-          'tr(discovery?"Subscribe":"Request refresh")' in app and
-          'l.description||tr("No description")' in app and 'tr("Version ")+l.seq' in app,
-          "list descriptions, versions and subscription actions are localized")
+          'tr("Subscribe")' in app and 'tr(SILO?"Request refresh":"Refresh list")' in app and
+          'tr("Configure")' in app and 'tr("Unsubscribe")' in app and
+          'l.description||tr("No description")' in app and
+          'tr("Version ")+String(l.seq||0)' in app and
+          'tr("Nodes with a copy: ")+count' in app and
+          all(key in ru for key in ["Subscribe", "Request refresh", "Refresh list", "Configure",
+                                    "Unsubscribe", "Nodes with a copy: ", "No description", "Version "]),
+          "list descriptions, versions, holder counts and management actions are localized")
     check('class="account-avatar button-icon"' in page and 'class="button-icon"' in page,
           "user and search actions have vector icons")
 
