@@ -309,7 +309,12 @@ namespace p2p {
         }
 
 
+        // Independently operated bootstrap nodes checked for Mainline DHT replies
+        // over IPv4 on 2026-10-27. Retired routers are kept below only as a migration
+        // marker for settings files that persisted the former built-in default.
         const char *kDefaultDhtBootstrapNodes =
+            "dht.ftorrent.com:51420,dht.libtorrent.org:25401,dht.transmissionbt.com:6881";
+        const char *kLegacyDhtBootstrapNodes =
             "router.utorrent.com:6881,router.bittorrent.com:6881,dht.transmissionbt.com:6881,"
             "dht.aelitis.com:6881,dht.libtorrent.org:25401,dht.anacrolix.link:42069,"
             "router.bittorrent.cloud:42069";
@@ -1062,7 +1067,10 @@ return "P2Play/" P2P_NATIVE_VERSION;
         if (s.contains("P2PDhtBootstrap") && s["P2PDhtBootstrap"].is_string()) {
             m_settings.dhtBootstrap = s["P2PDhtBootstrap"].get<std::string>();
         }
-        if (m_settings.dhtBootstrap.empty()) {
+        // Refresh only the former built-in default. Explicit user bootstrap lists
+        // remain untouched; new installations receive the current default as before.
+        if (m_settings.dhtBootstrap.empty() ||
+            m_settings.dhtBootstrap == kLegacyDhtBootstrapNodes) {
             m_settings.dhtBootstrap = kDefaultDhtBootstrapNodes;
             s["P2PDhtBootstrap"] = m_settings.dhtBootstrap;
             m_store.setSettings(s);
