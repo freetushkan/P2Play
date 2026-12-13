@@ -28,7 +28,12 @@ typedef struct p2play_config {
     void *http_user;
     const char *http_prefix; /* optional URL path prefix, e.g. "/media/p2play" */
     int loopback_only;       /* nonzero: bind the HTTP listener to 127.0.0.1 only */
-    const char *log_path;    /* optional path to the host's active log file */
+    /* Optional: embedded host's active log file, exposed by GET /api/v1/system/log. */
+    const char *log_path;
+    /* Optional: stable API token for the embedded owner's account. */
+    const char *owner_token;
+    /* Nonzero only when the caller embeds the core and owns the owner's identity. */
+    int embedded_host;
 } p2play_config;
 
 /* 0 on success; one core per process */

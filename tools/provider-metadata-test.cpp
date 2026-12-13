@@ -76,7 +76,41 @@ int main() {
  };
  assert(!lookup({"category:drama", "id:tmdb:movie-42"}, noProviderFetch, resolved, &lookupError));
  assert(lookupError.empty() && unexpectedCalls == 0);
+
+ // The typed IMDb tag stored on MediaMesh records resolves to the exact
+ // IMDb/Cinemeta endpoints expected for the provider's canonical identifier.
+ std::vector<std::string> imdbUrls;
+ auto exactImdbFetch = [&](const std::string &url, size_t, std::string &body,
+                            std::string &contentType, std::string &error) {
+     imdbUrls.push_back(url);
+     contentType = "application/json";
+     error.clear();
+     if (url == std::string(Endpoints::kImdbSuggestionBase) + "tt0119303.json") {
+         body = R"({"d":[{"id":"tt0119303","l":"Example title","qid":"movie",
+                          "i":{"imageUrl":"https://img.example/tt0119303.jpg"}}]})";
+         return true;
+     }
+     if (url == std::string(Endpoints::kCinemetaMetadataBase) + "movie/tt0119303.json") {
+         body = R"({"meta":{"name":"Example title","poster":"https://img.example/tt0119303-cinemeta.jpg"}})";
+         return true;
+     }
+     error = "unexpected provider URL";
+     return false;
+ };
+ LookupResult exactImdb;
+ assert(lookup({"id:imdb:tt0119303"}, exactImdbFetch, exactImdb, &lookupError));
+ assert(imdbUrls.size() == 2);
+ assert(imdbUrls[0] == std::string(Endpoints::kImdbSuggestionBase) + "tt0119303.json");
+ assert(imdbUrls[1] == std::string(Endpoints::kCinemetaMetadataBase) + "movie/tt0119303.json");
+ assert(exactImdb.posterUrl == "https://img.example/tt0119303-cinemeta.jpg");
  using namespace p2p::CoverPolicy;
+ const std::vector<std::string> imdbPosterTags = {"id:imdb:tt0119303", "category:Drama"};
+ assert(hasImdbPosterId(imdbPosterTags));
+ assert(shouldPrioritizeImdbPoster(true, imdbPosterTags, false));
+ assert(!shouldPrioritizeImdbPoster(false, imdbPosterTags, false));
+ assert(!shouldPrioritizeImdbPoster(true, imdbPosterTags, true));
+ assert(!hasImdbPosterId({"id:tmdb:movie-42", "category:Drama"}));
+ assert(!hasImdbPosterId({"id:kinopoisk:301", "category:Drama"}));
  Mode mode = Mode::Off;
  assert(parse("all", &mode) && mode == Mode::All);
  assert(parse("library", &mode) && mode == Mode::Library);

@@ -21,6 +21,15 @@ def check(cond, what):
 
 
 def start_daemon(daemon, data, users=True):
+    # Local API tests must not join public DHT or MediaMesh discovery by default.
+    # Network integration tests write their explicit private-network settings first.
+    settings_path = os.path.join(data, "settings.json")
+    if not os.path.exists(settings_path):
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "DisableDHT": True, "DisableMeshDirectory": True,
+                "DisableUPNP": True, "EnableLPD": False,
+            }, f)
     if users and not os.path.exists(os.path.join(data, "auth.json")):
         with open(os.path.join(data, "auth.json"), "w", encoding="utf-8") as f:
             json.dump({"users": [{"username": "owner", "password": OWNER_PASSWORD,

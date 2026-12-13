@@ -1,0 +1,320 @@
+diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
+--- a/src/peer_connection.cpp
++++ b/src/peer_connection.cpp
+@@ -1583,7 +1583,7 @@
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		peer_log(peer_log_alert::incoming_message, "REJECT_PIECE", "piece: %d s: %x l: %x"
+-			, static_cast<int>(r.piece), r.start, r.length);
++			, static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 
+ #ifndef TORRENT_DISABLE_EXTENSIONS
+@@ -2399,7 +2399,7 @@
+ 			&& r.piece < t->torrent_file().end_piece();
+ 
+ 		peer_log(peer_log_alert::incoming_message, "REQUEST"
+-			, "piece: %d s: %x l: %x", static_cast<int>(r.piece), r.start, r.length);
++			, "piece: %d s: %x l: %x", static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 
+ #ifndef TORRENT_DISABLE_SUPERSEEDING
+@@ -2840,7 +2840,7 @@
+ 		if (should_log(peer_log_alert::incoming_message))
+ 		{
+ 			peer_log(peer_log_alert::incoming_message, "PIECE", "piece: %d s: %x l: %x ds: %d qs: %d q: %d"
+-				, static_cast<int>(p.piece), p.start, p.length, statistics().download_rate()
++				, static_cast<int>(p.piece), static_cast<unsigned int>(p.start), static_cast<unsigned int>(p.length), statistics().download_rate()
+ 				, int(m_desired_queue_size), int(m_download_queue.size()));
+ 		}
+ #endif
+@@ -2973,7 +2973,7 @@
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		peer_log(peer_log_alert::info, "FILE_ASYNC_WRITE", "piece: %d s: %x l: %x"
+-			, static_cast<int>(p.piece), p.start, p.length);
++			, static_cast<int>(p.piece), static_cast<unsigned int>(p.start), static_cast<unsigned int>(p.length));
+ #endif
+ 		m_download_queue.erase(b);
+ 		if (m_download_queue.empty())
+@@ -3154,7 +3154,7 @@
+ 		if (should_log(peer_log_alert::info))
+ 		{
+ 			peer_log(peer_log_alert::info, "FILE_ASYNC_WRITE_COMPLETE", "piece: %d s: %x l: %x e: %s"
+-				, static_cast<int>(p.piece), p.start, p.length, error.ec.message().c_str());
++				, static_cast<int>(p.piece), static_cast<unsigned int>(p.start), static_cast<unsigned int>(p.length), error.ec.message().c_str());
+ 		}
+ #endif
+ 
+@@ -3289,7 +3289,7 @@
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		peer_log(peer_log_alert::incoming_message, "CANCEL"
+-			, "piece: %d s: %x l: %x", static_cast<int>(r.piece), r.start, r.length);
++			, "piece: %d s: %x l: %x", static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 
+ 		auto const i = std::find(m_requests.begin(), m_requests.end(), r);
+@@ -4169,7 +4169,7 @@
+ 			{
+ 				peer_log(peer_log_alert::outgoing_message, "REQUEST"
+ 					, "piece: %d s: %x l: %x ds: %dB/s dqs: %d rqs: %d blk: %s"
+-					, static_cast<int>(r.piece), r.start, r.length, statistics().download_rate()
++					, static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length), statistics().download_rate()
+ 					, int(m_desired_queue_size), int(m_download_queue.size())
+ 					, m_request_large_blocks?"large":"single");
+ 			}
+@@ -5369,7 +5369,7 @@
+ #ifndef TORRENT_DISABLE_LOGGING
+ 				peer_log(peer_log_alert::info, "PIECE_FAILED"
+ 					, "piece: %d s: %x l: %x piece failed hash check"
+-					, static_cast<int>(r.piece), r.start , r.length);
++					, static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 				write_reject_request(r);
+ 			}
+@@ -5377,7 +5377,7 @@
+ 			{
+ #ifndef TORRENT_DISABLE_LOGGING
+ 				peer_log(peer_log_alert::info, "FILE_ASYNC_READ"
+-					, "piece: %d s: %x l: %x", static_cast<int>(r.piece), r.start, r.length);
++					, "piece: %d s: %x l: %x", static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 				m_reading_bytes += r.length;
+ #ifndef TORRENT_DISABLE_SHARE_MODE
+@@ -5589,7 +5589,7 @@
+ 		{
+ 			peer_log(peer_log_alert::info, "FILE_ASYNC_READ_COMPLETE"
+ 				, "piece: %d s: %x l: %x b: %p e: %s rtt: %d us"
+-				, static_cast<int>(r.piece), r.start, r.length
++				, static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length)
+ 				, static_cast<void*>(buffer.data())
+ 				, error.ec.message().c_str(), disk_rtt);
+ 		}
+@@ -5643,7 +5643,7 @@
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		peer_log(peer_log_alert::outgoing_message
+ 			, "PIECE", "piece: %d s: %x l: %x"
+-			, static_cast<int>(r.piece), r.start, r.length);
++			, static_cast<int>(r.piece), static_cast<unsigned int>(r.start), static_cast<unsigned int>(r.length));
+ #endif
+ 
+ 		m_counters.blend_stats_counter(counters::request_latency, disk_rtt, 5);
+diff --git a/src/session_impl.cpp b/src/session_impl.cpp
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -6404,7 +6404,7 @@
+ 				{
+ 					session_log(">>> SET_DSCP [ tcp (%s %d) value: %x e: %s ]"
+ 						, l->sock->local_endpoint().address().to_string().c_str()
+-						, l->sock->local_endpoint().port(), value, ec.message().c_str());
++						, l->sock->local_endpoint().port(), static_cast<unsigned int>(value), ec.message().c_str());
+ 				}
+ #endif
+ 			}
+@@ -6420,7 +6420,7 @@
+ 					session_log(">>> SET_DSCP [ udp (%s %d) value: %x e: %s ]"
+ 						, l->udp_sock->sock.local_endpoint().address().to_string().c_str()
+ 						, l->udp_sock->sock.local_port()
+-						, value, ec.message().c_str());
++						, static_cast<unsigned int>(value), ec.message().c_str());
+ 				}
+ #endif
+ 			}
+diff --git a/src/torrent_info.cpp b/src/torrent_info.cpp
+--- a/src/torrent_info.cpp
++++ b/src/torrent_info.cpp
+@@ -535,7 +535,7 @@
+ 				// pad files don't need a path element, we'll just store them
+ 				// under the .pad directory
+ 				char cnt[20];
+-				std::snprintf(cnt, sizeof(cnt), "%" PRIu64, file_size);
++				std::snprintf(cnt, sizeof(cnt), "%" PRId64, file_size);
+ 				path = combine_path(".pad", cnt);
+ 			}
+ 			else
+@@ -821,11 +821,11 @@
+ 				for (char const c : path)
+ 				{
+ 					if (c == TORRENT_SEPARATOR)
+-						files.insert({local_crc.checksum(), {path_index, count}});
++						files.insert({static_cast<std::uint32_t>(local_crc.checksum()), {path_index, count}});
+ 					local_crc.process_byte(to_lower(c) & 0xff);
+ 					++count;
+ 				}
+-				files.insert({local_crc.checksum(), {path_index, int(path.size())}});
++				files.insert({static_cast<std::uint32_t>(local_crc.checksum()), {path_index, int(path.size())}});
+ 				--path_index;
+ 			}
+ 		}
+@@ -875,7 +875,7 @@
+ 
+ 				boost::crc_optimal<32, 0x1EDC6F41, 0xFFFFFFFF, 0xFFFFFFFF, true, true> crc;
+ 				process_string_lowercase(crc, filename);
+-				std::uint32_t const new_hash = crc.checksum();
++				std::uint32_t const new_hash = static_cast<std::uint32_t>(crc.checksum());
+ 				if (files.find(new_hash) == files.end())
+ 				{
+ 					files.insert({new_hash, {i, 0}});
+diff --git a/src/tracker_manager.cpp b/src/tracker_manager.cpp
+--- a/src/tracker_manager.cpp
++++ b/src/tracker_manager.cpp
+@@ -391,7 +391,7 @@
+ 			// now, this may not have been meant to be a tracker response,
+ 			// but chances are pretty good, so it's probably worth logging
+ 			m_ses.session_log("incoming UDP tracker packet from %s has invalid "
+-				"transaction ID (%x)", std::string(hostname).c_str(), int(transaction));
++				"transaction ID (%x)", std::string(hostname).c_str(), static_cast<unsigned int>(transaction));
+ #endif
+ 			return false;
+ 		}
+diff --git a/src/udp_tracker_connection.cpp b/src/udp_tracker_connection.cpp
+--- a/src/udp_tracker_connection.cpp
++++ b/src/udp_tracker_connection.cpp
+@@ -378,7 +378,7 @@
+ 		{
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		if (cb) cb->debug_log("*** UDP_TRACKER_PACKET [ tid: %x ]"
+-				, int(transaction));
++				, static_cast<unsigned int>(transaction));
+ #endif
+ 			return false;
+ 		}
+@@ -405,7 +405,7 @@
+ #ifndef TORRENT_DISABLE_LOGGING
+ 		if (cb)
+ 			cb->debug_log("*** UDP_TRACKER_RESPONSE [ tid: %x ]"
+-				, int(transaction));
++				, static_cast<unsigned int>(transaction));
+ #endif
+ 
+ 		switch (m_state)
+diff --git a/src/upnp.cpp b/src/upnp.cpp
+--- a/src/upnp.cpp
++++ b/src/upnp.cpp
+@@ -353,7 +353,7 @@
+ #ifndef TORRENT_DISABLE_LOGGING
+ 	if (should_log())
+ 	{
+-		log("deleting port map: [ protocol: %s ext_port: %u "
++		log("deleting port map: [ protocol: %s ext_port: %d "
+ 			"local_ep: %s device: %s]"
+ 			, (m.protocol == portmap_protocol::tcp?"tcp":"udp"), m.external_port
+ 			, print_endpoint(m.local_ep).c_str()
+@@ -546,7 +546,7 @@
+ 		{
+ 			if (p.method().empty())
+ 			{
+-				log("HTTP status %u from %s"
++				log("HTTP status %d from %s"
+ 					, p.status_code(), print_endpoint(from).c_str());
+ 			}
+ 			else
+@@ -753,7 +753,7 @@
+ 	{
+ 		TORRENT_ASSERT(d.disabled);
+ #ifndef TORRENT_DISABLE_LOGGING
+-		log("mapping %u aborted", static_cast<int>(i));
++		log("mapping %d aborted", static_cast<int>(i));
+ #endif
+ 		return;
+ 	}
+@@ -777,9 +777,9 @@
+ 		"<NewPortMappingDescription>%s</NewPortMappingDescription>"
+ 		"<NewLeaseDuration>%d</NewLeaseDuration>"
+ 		"</u:%s></s:Body></s:Envelope>"
+-		, soap_action, d.service_namespace.c_str(), d.mapping[i].external_port
++		, soap_action, d.service_namespace.c_str(), static_cast<unsigned int>(d.mapping[i].external_port)
+ 		, to_string(d.mapping[i].protocol)
+-		, d.mapping[i].local_ep.port()
++		, static_cast<unsigned int>(d.mapping[i].local_ep.port())
+ 		, local_endpoint.c_str()
+ 		, m_settings.get_bool(settings_pack::anonymous_mode)
+ 			? "" : m_settings.get_str(settings_pack::user_agent).c_str()
+@@ -827,7 +827,7 @@
+ 		|| m.protocol == portmap_protocol::none)
+ 	{
+ #ifndef TORRENT_DISABLE_LOGGING
+-		log("mapping %u does not need updating, skipping", static_cast<int>(i));
++		log("mapping %d does not need updating, skipping", static_cast<int>(i));
+ #endif
+ 		m.act = portmap_action::none;
+ 		next(d, i);
+@@ -900,7 +900,7 @@
+ 	{
+ 		TORRENT_ASSERT(d.disabled);
+ #ifndef TORRENT_DISABLE_LOGGING
+-		log("unmapping %u aborted", static_cast<int>(i));
++		log("unmapping %d aborted", static_cast<int>(i));
+ #endif
+ 		return;
+ 	}
+@@ -917,7 +917,7 @@
+ 		"<NewProtocol>%s</NewProtocol>"
+ 		"</u:%s></s:Body></s:Envelope>"
+ 		, soap_action, d.service_namespace.c_str()
+-		, d.mapping[i].external_port
++		, static_cast<unsigned int>(d.mapping[i].external_port)
+ 		, to_string(d.mapping[i].protocol)
+ 		, soap_action);
+ 
+diff --git a/src/copy_file.cpp b/src/copy_file.cpp
+--- a/src/copy_file.cpp
++++ b/src/copy_file.cpp
+@@ -372,7 +372,7 @@
+ 	// there's no point in passing O_TRUNC. However, in order to preserve sparse
+ 	// regions, we *do* need to truncate the output file.
+ 	aux::file_descriptor const outfd = ::open(f2.c_str()
+-		, input_is_sparse ? (O_RDWR | O_CREAT | O_TRUNC) : (O_RDWR | O_CREAT), in_stat.st_mode);
++		, input_is_sparse ? (O_RDWR | O_CREAT | O_TRUNC) : (O_RDWR | O_CREAT), static_cast<mode_t>(in_stat.st_mode & 07777));
+ 	if (outfd.fd() < 0)
+ 	{
+ 		se.operation = operation_t::file_open;
+diff --git a/src/enum_net.cpp b/src/enum_net.cpp
+--- a/src/enum_net.cpp
++++ b/src/enum_net.cpp
+@@ -162,12 +162,12 @@
+ #if !defined TORRENT_WINDOWS && !defined TORRENT_BUILD_SIMULATOR
+ 	struct socket_closer
+ 	{
+-		socket_closer(int s) : m_socket(s) {}
++		[[maybe_unused]] socket_closer(int s) : m_socket(s) {}
+ 		socket_closer(socket_closer const&) = delete;
+ 		socket_closer(socket_closer &&) = delete;
+ 		socket_closer& operator=(socket_closer const&) = delete;
+ 		socket_closer& operator=(socket_closer &&) = delete;
+-		~socket_closer() { ::close(m_socket); }
++		[[maybe_unused]] ~socket_closer() { ::close(m_socket); }
+ 	private:
+ 		int m_socket;
+ 	};
+@@ -198,7 +198,7 @@
+ #endif
+ 	}
+ 
+-	address sockaddr_to_address(sockaddr const* sin, int assume_family = -1)
++	[[maybe_unused]] address sockaddr_to_address(sockaddr const* sin, int assume_family = -1)
+ 	{
+ 		if (sin->sa_family == AF_INET || assume_family == AF_INET)
+ 			return inaddr_to_address(&reinterpret_cast<sockaddr_in const*>(sin)->sin_addr
+@@ -215,7 +215,7 @@
+ 	}
+ #endif
+ 
+-	bool valid_addr_family(int family)
++	[[maybe_unused]] bool valid_addr_family(int family)
+ 	{
+ 		return (family == AF_INET
+ 			|| family == AF_INET6
+diff --git a/src/posix_storage.cpp b/src/posix_storage.cpp
+--- a/src/posix_storage.cpp
++++ b/src/posix_storage.cpp
+@@ -50,7 +50,7 @@
+ // on this platform. It's supposed to make file
+ // related functions support 64-bit offsets.
+ #if TORRENT_HAS_FTELLO
+-static_assert(sizeof(ftello(nullptr)) >= 8, "64 bit file operations are required");
++// off_t below is the authoritative large-file ABI check; avoid a fake null FILE* call.
+ #endif
+ static_assert(sizeof(off_t) >= 8, "64 bit file operations are required");
+ #endif

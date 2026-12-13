@@ -67,8 +67,12 @@ class Node:
         with open(os.path.join(self.data, "settings.json"), "w", encoding="utf-8") as stream:
             json.dump({
                 "PeersListenPort": self.bt,
+                # A raw reference peer connects over loopback; no automatic
+                # DHT or LAN discovery is required for this wire-interop test.
                 "DisableDHT": True,
                 "DisableUPNP": True,
+                "EnableLPD": False,
+                "DisableMeshDirectory": False,
             }, stream)
         with open(os.path.join(self.data, "auth.json"), "w", encoding="utf-8") as stream:
             json.dump({

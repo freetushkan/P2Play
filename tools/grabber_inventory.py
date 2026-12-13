@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import json
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import sqlite3
@@ -708,11 +709,45 @@ def _visible_source(source):
             and source.get("metrics", {}).get("unique_infohashes", 0) > 0)
 
 
+@contextmanager
+def _sqlite_progress(db: sqlite3.Connection, label: str, low: float, high: float):
+    """Keep long SQLite work visible in the CLI heartbeat without touching stdout."""
+    gp.stage(label, low, high)
+    progress = gp.active()
+    if progress is None:
+        yield
+        return
+    operations = 0
+
+    def heartbeat():
+        nonlocal operations
+        operations += 10000
+        progress.update(operations, None, "SQLite VM instructions")
+        return 0
+
+    db.set_progress_handler(heartbeat, 10000)
+    try:
+        yield
+    finally:
+        db.set_progress_handler(None, 0)
+
+
+def _ensure_publishable_hash_index(db: sqlite3.Connection) -> None:
+    # The table's WITHOUT ROWID primary key is (source_id, ih). Pairwise
+    # intersection and coverage queries probe by ih only, so they need this
+    # reverse covering index to avoid a full scan for every outer row.
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS inventory_publishable_hashes_by_hash "
+        "ON inventory_publishable_hashes(ih, source_id)"
+    )
+
+
 def _ensure_publishable_hash_table(db: sqlite3.Connection) -> None:
     exists = db.execute(
         "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='inventory_publishable_hashes'"
     ).fetchone()
     if exists:
+        _ensure_publishable_hash_index(db)
         return
     db.execute(
         "CREATE TEMP TABLE inventory_publishable_hashes ("
@@ -724,6 +759,7 @@ def _ensure_publishable_hash_table(db: sqlite3.Connection) -> None:
                 "INSERT OR IGNORE INTO inventory_publishable_hashes(source_id,ih) VALUES(?,?)",
                 (row["source_id"], row["ih"]),
             )
+    _ensure_publishable_hash_index(db)
 
 
 def _build_publishable_hashes(state: g.State, skip_zero_seeds: bool = False) -> None:
@@ -750,19 +786,22 @@ def _build_publishable_hashes(state: g.State, skip_zero_seeds: bool = False) -> 
             "INSERT OR IGNORE INTO inventory_publishable_hashes(source_id,ih) VALUES(?,?)",
             (row["source_id"], row["ih"]),
         )
+    with _sqlite_progress(state.db, "indexing live hashes for cross-source lookup", 64, 65):
+        _ensure_publishable_hash_index(state.db)
 
 
 def _intersections(db: sqlite3.Connection) -> List[Dict[str, Any]]:
     _ensure_publishable_hash_table(db)
-    rows = db.execute(
-        """
-        SELECT a.source_id AS source_a, b.source_id AS source_b, COUNT(*) AS shared_infohashes
-        FROM inventory_publishable_hashes a
-        JOIN inventory_publishable_hashes b ON a.ih=b.ih AND a.source_id < b.source_id
-        GROUP BY a.source_id,b.source_id
-        ORDER BY a.source_id,b.source_id
-        """
-    )
+    with _sqlite_progress(db, "calculating pairwise source intersections", 96.25, 97):
+        rows = db.execute(
+            """
+            SELECT a.source_id AS source_a, b.source_id AS source_b, COUNT(*) AS shared_infohashes
+            FROM inventory_publishable_hashes a
+            JOIN inventory_publishable_hashes b ON a.ih=b.ih AND a.source_id < b.source_id
+            GROUP BY a.source_id,b.source_id
+            ORDER BY a.source_id,b.source_id
+            """
+        ).fetchall()
     return [
         {"source_a": row["source_a"], "source_b": row["source_b"],
          "shared_infohashes": int(row["shared_infohashes"])}
@@ -774,15 +813,17 @@ def _source_coverage(db: sqlite3.Connection, source_ids: Sequence[str]) -> List[
     """Coverage by the UNION of other stored live inventories, not pairwise sums."""
     _ensure_publishable_hash_table(db)
     counts = {}
-    for row in db.execute(
-        """SELECT a.source_id, COUNT(*) AS active,
-                  SUM(CASE WHEN EXISTS (
-                      SELECT 1 FROM inventory_publishable_hashes b
-                      WHERE b.ih=a.ih AND b.source_id!=a.source_id
-                  ) THEN 1 ELSE 0 END) AS covered
-           FROM inventory_publishable_hashes a
-           GROUP BY a.source_id ORDER BY a.source_id"""
-    ):
+    with _sqlite_progress(db, "calculating per-source coverage", 97, 97.7):
+        rows = db.execute(
+            """SELECT a.source_id, COUNT(*) AS active,
+                      SUM(CASE WHEN EXISTS (
+                          SELECT 1 FROM inventory_publishable_hashes b
+                          WHERE b.ih=a.ih AND b.source_id!=a.source_id
+                      ) THEN 1 ELSE 0 END) AS covered
+               FROM inventory_publishable_hashes a
+               GROUP BY a.source_id ORDER BY a.source_id"""
+        ).fetchall()
+    for row in rows:
         counts[row["source_id"]] = (int(row["active"]), int(row["covered"]))
     result = []
     for source_id in sorted(set(source_ids) | set(counts)):
@@ -984,7 +1025,6 @@ def _write_reports(
         """SELECT COUNT(DISTINCT ih) FROM observations
            WHERE substr(record_json,1,7)!='{"del":'"""
     ).fetchone()[0]
-    gp.stage("calculating source intersections and coverage", 96, 98)
     result = {
         "version": 1,
         "run_id": run_id,
@@ -1021,6 +1061,7 @@ def _write_reports(
         }
     else:
         result["visible_totals"] = {key: 0 for key in result["totals"]}
+    gp.stage("building directional coverage matrix", 97.7, 98)
     result["source_coverage_matrix"] = _coverage_matrix(source_reports, result["source_intersections"])
     result["catalog_size_basis"] = "live NDJSON projected through the selected publish field whitelist and provider IDs; zlib level 6, independent <=8 MiB segments; estimate, not final publisher/SQLite size"
 

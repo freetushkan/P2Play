@@ -39,7 +39,7 @@ API P2Play.
 | GET /api/v1/torrents/{hash}/files/{index}/stream | Range-capable stream с cookie/Bearer auth |
 | POST /api/v1/torrents/{hash}/wake | Активировать раздачу для streaming/metadata |
 | GET /api/v1/torrents/{hash}/cache, /peers | Диагностика RAM cache, readers и peer connections |
-| GET /api/v1/progress | Per-user Continue Watching |
+| GET /api/v1/history | Per-user Continue Watching |
 | GET/PUT /api/v1/settings | Настройки движка; PUT только owner |
 | GET/POST /api/v1/users и /api/v1/users/{id} | Управление пользователями с Silo rank checks |
 | GET /api/v1/system/stats | Uptime, sessions, readers и глобальная cache статистика |
@@ -91,6 +91,12 @@ Silo не проксирует маршруты /api/v1 и не получает
   отсутствии имени показывается сокращённый ключ. `shard` относится к
   объединённой записи, а не к каждому из списков; точной привязки
   «список → шард» этот API не предоставляет. Подписи поддерживают RU/EN.
+- Карточка списка возвращает `records` — число живых записей в полностью
+  загруженных выбранных шардах данного узла — и `total_records` — подписанный
+  общий live-count списка. `net.records_ready` и агрегаты `selected_record_files`,
+  `present_record_files`, `selected_record_bytes`, `present_record_bytes`
+  показывают готовность выбранных шардов. Неполный шард намеренно не участвует
+  в поиске, чтобы не выдавать устаревшие записи до получения всех сегментов.
 
 - Вкладка Library доступна только в core-host.
 - Добавление magnet/link или binary .torrent, optional title/category.

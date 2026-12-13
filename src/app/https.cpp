@@ -57,6 +57,7 @@ namespace {
         out[count] = '\0';
     }
 
+#if defined(P2P_HAS_EMBEDDED_CA) || defined(__SWITCH__)
     bool writeFile(const std::string &path, const std::string &data) {
         std::FILE *file = std::fopen(path.c_str(), "wb");
         if (file == nullptr) return false;
@@ -64,10 +65,14 @@ namespace {
         const bool closed = std::fclose(file) == 0;
         return ok && closed;
     }
+#endif
 
 #if defined(P2P_HAS_EMBEDDED_CA)
     bool writeEmbeddedCa(const std::string &path) {
-        const std::string pem(kEmbeddedCaBundle);
+        std::string pem;
+        for (const char *part : kEmbeddedCaBundleParts) {
+            pem += part;
+        }
         if (!writeFile(path, pem)) {
             logMessage("[HTTPS] cannot write bundled CA certificates to " + path);
             return false;
@@ -257,6 +262,8 @@ bool httpsInit(const std::string &dataDir, int androidBridgePort, const std::str
     }
     return gReady;
 #else
+    (void) androidBridgePort;
+    (void) androidBridgeToken;
     std::call_once(gCurlInit, [] { gCurlInitResult = curl_global_init(CURL_GLOBAL_DEFAULT); });
     if (gCurlInitResult != CURLE_OK) {
         logMessage(std::string("[HTTPS] curl global init failed: ") + curl_easy_strerror(gCurlInitResult));

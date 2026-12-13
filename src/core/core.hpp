@@ -35,7 +35,7 @@ namespace p2p {
 
     struct CoreConfig {
         std::string dataDir;
-        std::string logPath;      // host-owned active log file; falls back to <dataDir>/p2play.log
+        std::string logPath;      // embedded host's active log; standalone uses <dataDir>/p2play.log
         uint16_t httpPort = 8660;   // P2Play's default HTTP port
         bool httpLoopbackOnly = false; // embedded hosts can keep the Web UI/API on localhost
         std::string httpPrefix;     // optional URL path prefix, e.g. /media/p2play
@@ -44,6 +44,8 @@ namespace p2p {
         std::string ownerPassword;
         std::function<void(const std::string &)> log;
         std::function<int(const std::string &, const std::string &, size_t, std::string &, std::string &, std::string &, std::string &)> httpGet;
+        std::string ownerToken;      // embedded host: stable API identity of the owner
+        bool embeddedHost = false;  // set by the C API used by embedded hosts
     };
 
     // P2Play's settings (BTSets) the core uses; the others are kept and given back
@@ -359,6 +361,7 @@ namespace p2p {
         bool m_activeDisablePex = false;
         bool m_dhtBootstrapAdded = false;
         std::unique_ptr<lt::session> m_session;
+        std::chrono::steady_clock::time_point m_nextDhtDiagnostics;
         HttpServer m_http;
 
         std::mutex m_mutex;                  // m_torrents and the Torrent fields

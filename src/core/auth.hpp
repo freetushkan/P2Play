@@ -43,6 +43,8 @@ namespace p2p {
         void load(const std::string &dir);
         // Embedded host: update only the fixed owner's password, preserving ID and token.
         std::string setOwnerPassword(const std::string &password);
+        // Embedded host: preserve its stable owner API token across data-directory changes.
+        std::string setOwnerToken(const std::string &token);
 
         // the owner has a password (else the first login sets it)
         bool passwordSet() const;

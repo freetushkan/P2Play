@@ -1103,28 +1103,50 @@ namespace p2p {
             std::lock_guard<std::mutex> lock(m_meshMutex);
             auto it = m_meshNet.find(pk);
             if (it == m_meshNet.end()) {
-                return json{{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
-            }
-            const auto &net = it->second;
-            handle = net.fetching.is_valid() ? net.fetching : net.seeding;
-            std::vector<std::string> peerHintEndpoints = net.peers;
-            for (const auto &entry : net.holderPeers) {
-                for (const auto &endpoint : entry.second) {
-                    if (std::find(peerHintEndpoints.begin(), peerHintEndpoints.end(), endpoint)
-                        == peerHintEndpoints.end()) {
-                        peerHintEndpoints.push_back(endpoint);
+                j = {{"seeding", false}, {"fetching", false}, {"wanted", false}, {"meta_child", false}};
+            } else {
+                const auto &net = it->second;
+                handle = net.fetching.is_valid() ? net.fetching : net.seeding;
+                std::vector<std::string> peerHintEndpoints = net.peers;
+                for (const auto &entry : net.holderPeers) {
+                    for (const auto &endpoint : entry.second) {
+                        if (std::find(peerHintEndpoints.begin(), peerHintEndpoints.end(), endpoint)
+                            == peerHintEndpoints.end()) {
+                            peerHintEndpoints.push_back(endpoint);
+                        }
                     }
                 }
-            }
-            j = {{"seeding", net.seeding.is_valid()}, {"fetching", net.fetching.is_valid()},
-                 {"wanted", net.wanted}, {"meta_child", !net.metaParents.empty()},
-                 {"selective", true}, {"records_ready", net.recordsReady},
-                 {"peer_hints", peerHintEndpoints.size()},
-                 {"media_pending", net.mediaDeadlines.size()}, {"error", net.netError}};
-            if (!net.versionIh.is_all_zeros()) {
-                j["version_ih"] = hexOf(net.versionIh.data(), 32);
+                j = {{"seeding", net.seeding.is_valid()}, {"fetching", net.fetching.is_valid()},
+                     {"wanted", net.wanted}, {"meta_child", !net.metaParents.empty()},
+                     {"selective", true}, {"peer_hints", peerHintEndpoints.size()},
+                     {"media_pending", net.mediaDeadlines.size()}, {"error", net.netError}};
+                if (!net.versionIh.is_all_zeros()) {
+                    j["version_ih"] = hexOf(net.versionIh.data(), 32);
+                }
             }
         }
+
+        // Derive readiness from installed, signed record files rather than a worker flag.
+        // This remains accurate after restart, policy changes and offline imports.
+        int recordFiles = 0, selectedRecordFiles = 0, presentRecordFiles = 0;
+        int64_t selectedRecordBytes = 0, presentRecordBytes = 0;
+        for (const MeshFile &file : m_mesh.plan(pk)) {
+            if (file.kind != "records") continue;
+            ++recordFiles;
+            if (!file.selected) continue;
+            ++selectedRecordFiles;
+            selectedRecordBytes += file.bytes;
+            if (file.present) {
+                ++presentRecordFiles;
+                presentRecordBytes += file.bytes;
+            }
+        }
+        j["record_files"] = recordFiles;
+        j["selected_record_files"] = selectedRecordFiles;
+        j["present_record_files"] = presentRecordFiles;
+        j["selected_record_bytes"] = selectedRecordBytes;
+        j["present_record_bytes"] = presentRecordBytes;
+        j["records_ready"] = selectedRecordFiles == presentRecordFiles;
 
         // Keep the API diagnostic aggregate-only: peer IP addresses are written to the
         // owner log, not exposed to every authenticated client reading list status.

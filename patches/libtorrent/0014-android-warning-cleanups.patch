@@ -1,0 +1,241 @@
+diff --git a/include/libtorrent/peer_class_type_filter.hpp b/include/libtorrent/peer_class_type_filter.hpp
+--- a/include/libtorrent/peer_class_type_filter.hpp
++++ b/include/libtorrent/peer_class_type_filter.hpp
+@@ -75,7 +75,7 @@
+ 
+ 			TORRENT_ASSERT(st < num_socket_types);
+ 			if (st >= num_socket_types) return;
+-			m_peer_class_type[st] |= 1 << static_cast<std::uint32_t>(peer_class);
++			m_peer_class_type[st] |= std::uint32_t{1} << static_cast<std::uint32_t>(peer_class);
+ 		}
+ 		void remove(socket_type_t const st, peer_class_t const peer_class)
+ 		{
+@@ -84,7 +84,7 @@
+ 
+ 			TORRENT_ASSERT(st < num_socket_types);
+ 			if (st >= num_socket_types) return;
+-			m_peer_class_type[st] &= ~(1 << static_cast<std::uint32_t>(peer_class));
++			m_peer_class_type[st] &= ~(std::uint32_t{1} << static_cast<std::uint32_t>(peer_class));
+ 		}
+ 
+ 		// ``disallow()`` and ``allow()`` adds and removes a peer class to be
+@@ -99,7 +99,7 @@
+ 
+ 			TORRENT_ASSERT(st < num_socket_types);
+ 			if (st >= num_socket_types) return;
+-			m_peer_class_type_mask[st] &= ~(1 << static_cast<std::uint32_t>(peer_class));
++			m_peer_class_type_mask[st] &= ~(std::uint32_t{1} << static_cast<std::uint32_t>(peer_class));
+ 		}
+ 		void allow(socket_type_t const st, peer_class_t const peer_class)
+ 		{
+@@ -108,7 +108,7 @@
+ 
+ 			TORRENT_ASSERT(st < num_socket_types);
+ 			if (st >= num_socket_types) return;
+-			m_peer_class_type_mask[st] |= 1 << static_cast<std::uint32_t>(peer_class);
++			m_peer_class_type_mask[st] |= std::uint32_t{1} << static_cast<std::uint32_t>(peer_class);
+ 		}
+ 
+ 		// takes a bitmask of peer classes and returns a new bitmask of
+diff --git a/src/cpuid.cpp b/src/cpuid.cpp
+--- a/src/cpuid.cpp
++++ b/src/cpuid.cpp
+@@ -61,7 +61,7 @@
+ #if defined TORRENT_ANDROID
+ #include <dlfcn.h>
+ namespace {
+-unsigned long int helper_getauxval(unsigned long int type)
++[[maybe_unused]] unsigned long int helper_getauxval(unsigned long int type)
+ {
+     using getauxval_t = unsigned long int(*)(unsigned long int);
+     getauxval_t pf_getauxval = reinterpret_cast<getauxval_t>(dlsym(RTLD_DEFAULT, "getauxval"));
+diff --git a/src/crc32c.cpp b/src/crc32c.cpp
+--- a/src/crc32c.cpp
++++ b/src/crc32c.cpp
+@@ -81,7 +81,7 @@
+ 
+ 		boost::crc_optimal<32, 0x1EDC6F41, 0xFFFFFFFF, 0xFFFFFFFF, true, true> crc;
+ 		crc.process_bytes(&v, 4);
+-		return crc.checksum();
++		return static_cast<std::uint32_t>(crc.checksum());
+ 	}
+ 
+ 	std::uint32_t crc32c(std::uint64_t const* buf, int num_words)
+@@ -149,2 +149,2 @@
+-		return crc.checksum();
++		return static_cast<std::uint32_t>(crc.checksum());
+ 	}
+diff --git a/src/bt_peer_connection.cpp b/src/bt_peer_connection.cpp
+--- a/src/bt_peer_connection.cpp
++++ b/src/bt_peer_connection.cpp
+@@ -1682,7 +1682,7 @@
+ 				{
+ 					static char const* err_msg[] = {"no such peer", "not connected", "no support", "no self"};
+ 					peer_log(peer_log_alert::incoming_message, "HOLEPUNCH"
+-						, "msg:failed ERROR: %d msg: %s", error
++						, "msg:failed ERROR: %u msg: %s", error
+ 						, ((error > 0 && error < 5)?err_msg[error-1]:"unknown message id"));
+ 				}
+ #endif
+diff --git a/src/drive_info.cpp b/src/drive_info.cpp
+--- a/src/drive_info.cpp
++++ b/src/drive_info.cpp
+@@ -126,7 +126,7 @@
+ 		return def;
+ 
+ 	char device_id[50];
+-	std::snprintf(device_id, sizeof(device_id), "%d:%d\n", major(st.st_dev), minor(st.st_dev));
++	std::snprintf(device_id, sizeof(device_id), "%u:%u\n", major(st.st_dev), minor(st.st_dev));
+ 
+ 	directory dir(opendir("/sys/block"));
+ 	if (dir.dir() == nullptr)
+diff --git a/src/entry.cpp b/src/entry.cpp
+--- a/src/entry.cpp
++++ b/src/entry.cpp
+@@ -52,37 +52,37 @@
+ 		{
+ 			if (val < 10)
+ 			{
+-				buf[0] = '0' + static_cast<char>(val);
++				buf[0] = static_cast<char>('0' + static_cast<char>(val));
+ 				return {buf.data(), std::size_t(1)};
+ 			}
+ 			if (val < 100)
+ 			{
+-				buf[0] = '0' + (val / 10) % 10;
++				buf[0] = static_cast<char>('0' + (val / 10) % 10);
+-				buf[1] = '0' + val % 10;
++				buf[1] = static_cast<char>('0' + val % 10);
+ 				return {buf.data(), std::size_t(2)};
+ 			}
+ 			if (val < 1000)
+ 			{
+-				buf[0] = '0' + (val / 100) % 10;
++				buf[0] = static_cast<char>('0' + (val / 100) % 10);
+-				buf[1] = '0' + (val / 10) % 10;
++				buf[1] = static_cast<char>('0' + (val / 10) % 10);
+-				buf[2] = '0' + val % 10;
++				buf[2] = static_cast<char>('0' + val % 10);
+ 				return {buf.data(), std::size_t(3)};
+ 			}
+ 			if (val < 10000)
+ 			{
+-				buf[0] = '0' + (val / 1000) % 10;
++				buf[0] = static_cast<char>('0' + (val / 1000) % 10);
+-				buf[1] = '0' + (val / 100) % 10;
++				buf[1] = static_cast<char>('0' + (val / 100) % 10);
+-				buf[2] = '0' + (val / 10) % 10;
++				buf[2] = static_cast<char>('0' + (val / 10) % 10);
+-				buf[3] = '0' + val % 10;
++				buf[3] = static_cast<char>('0' + val % 10);
+ 				return {buf.data(), std::size_t(4)};
+ 			}
+ 			if (val < 100000)
+ 			{
+-				buf[0] = '0' + (val / 10000) % 10;
++				buf[0] = static_cast<char>('0' + (val / 10000) % 10);
+-				buf[1] = '0' + (val / 1000) % 10;
++				buf[1] = static_cast<char>('0' + (val / 1000) % 10);
+-				buf[2] = '0' + (val / 100) % 10;
++				buf[2] = static_cast<char>('0' + (val / 100) % 10);
+-				buf[3] = '0' + (val / 10) % 10;
++				buf[3] = static_cast<char>('0' + (val / 10) % 10);
+-				buf[4] = '0' + val % 10;
++				buf[4] = static_cast<char>('0' + val % 10);
+ 				return {buf.data(), std::size_t(5)};
+ 			}
+ 		}
+diff --git a/src/file_storage.cpp b/src/file_storage.cpp
+--- a/src/file_storage.cpp
++++ b/src/file_storage.cpp
+@@ -894,10 +894,10 @@
+ 			for (char const c : str)
+ 			{
+ 				if (c == TORRENT_SEPARATOR)
+-					table.insert(crc.checksum());
++					table.insert(static_cast<std::uint32_t>(crc.checksum()));
+ 				crc.process_byte(to_lower(c) & 0xff);
+ 			}
+-			table.insert(crc.checksum());
++			table.insert(static_cast<std::uint32_t>(crc.checksum()));
+ 		}
+ 	}
+ 
+@@ -980,7 +980,7 @@
+ 			process_string_lowercase(crc, fe.filename());
+ 		}
+ 
+-		return crc.checksum();
++		return static_cast<std::uint32_t>(crc.checksum());
+ 	}
+ 
+ 	std::string file_storage::file_path(file_index_t const index, std::string const& save_path) const
+diff --git a/src/lsd.cpp b/src/lsd.cpp
+--- a/src/lsd.cpp
++++ b/src/lsd.cpp
+@@ -68,7 +68,7 @@
+ 		"Port: %d\r\n"
+ 		"Infohash: %s\r\n"
+ 		"cookie: %x\r\n"
+-		"\r\n\r\n", host, listen_port, info_hash_hex, cookie);
++		"\r\n\r\n", host, listen_port, info_hash_hex, static_cast<unsigned int>(cookie));
+ }
+ } // anonymous namespace
+ 
+@@ -169,7 +169,7 @@
+ 			, lsd_port);
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+-		debug_log("==> LSD: ih: %s port: %u [iface: %s]", aux::to_hex(ih).c_str()
++		debug_log("==> LSD: ih: %s port: %d [iface: %s]", aux::to_hex(ih).c_str()
+ 			, listen_port, m_listen_address.to_string().c_str());
+ #endif
+ 
+@@ -290,7 +290,7 @@
+ 		{
+ #ifndef TORRENT_DISABLE_LOGGING
+ 			debug_log("<== LSD: ignoring packet (cookie matched our own): %x"
+-				, m_cookie);
++				, static_cast<unsigned int>(m_cookie));
+ #endif
+ 			return;
+ 		}
+diff --git a/src/natpmp.cpp b/src/natpmp.cpp
+--- a/src/natpmp.cpp
++++ b/src/natpmp.cpp
+@@ -533,7 +533,7 @@
+ 	if (should_log())
+ 	{
+ 		log("==> port map [ mapping: %d action: %s"
+-			" transport: %s proto: %s local: %u external: %u ttl: %u ]"
++			" transport: %s proto: %s local: %d external: %d ttl: %d ]"
+ 			, static_cast<int>(i), to_string(m.act)
+ 			, version_to_string(m_version)
+ 			, to_string(m.protocol)
+@@ -660,7 +660,7 @@
+ 	if (version != version_natpmp && version != version_pcp)
+ 	{
+ #ifndef TORRENT_DISABLE_LOGGING
+-		log("unexpected version: %u", version);
++		log("unexpected version: %d", version);
+ #endif
+ 		return;
+ 	}
+@@ -858,7 +858,7 @@
+ 		if (i->expires < now)
+ 		{
+ #ifndef TORRENT_DISABLE_LOGGING
+-			log("mapping %u expired", static_cast<int>(index));
++			log("mapping %d expired", static_cast<int>(index));
+ #endif
+ 			i->act = portmap_action::add;
+ 			if (m_next_refresh == index) m_next_refresh = port_mapping_t{-1};
+@@ -895,7 +895,7 @@
+ 	COMPLETE_ASYNC("natpmp::mapping_expired");
+ 	if (e || m_abort) return;
+ #ifndef TORRENT_DISABLE_LOGGING
+-	log("mapping %u expired", static_cast<int>(i));
++	log("mapping %d expired", static_cast<int>(i));
+ #endif
+ 	m_mappings[i].act = portmap_action::add;
+ 	if (m_next_refresh == i) m_next_refresh = port_mapping_t{-1};

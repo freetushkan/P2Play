@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const tags = require("../plugins/mediamesh/identifier-tags.js");
 assert.deepEqual(tags.parse("id:imdb:tt0133093"), {provider:"imdb",value:"tt0133093",label:"IMDb"});
+assert.deepEqual(tags.parse("id:imdb:tt0119303"), {provider:"imdb",value:"tt0119303",label:"IMDb"});
 assert.deepEqual(tags.parse("id:kinopoisk:000301"), {provider:"kinopoisk",value:"301",label:"Kinopoisk"});
 assert.deepEqual(tags.parse("id:tmdb:movie-42"), {provider:"tmdb",value:"movie-42",label:"TMDb"});
 assert.equal(tags.parse("imdb:tt0133093"),null);

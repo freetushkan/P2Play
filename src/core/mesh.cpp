@@ -27,6 +27,15 @@
 namespace p2p {
     using nlohmann::json;
     namespace {
+        struct MeshMediaRefField {
+            const char *kind;
+            MeshMediaRef *ref;
+        };
+
+        std::array<MeshMediaRefField, 2> mediaRefFields(MeshRecord &record) {
+            return {{{"description", &record.descriptionRef},
+                     {"poster", &record.posterRef}}};
+        }
         constexpr int64_t kMaxBudget = 16ll << 30;
         constexpr size_t kMaxManifest = 4u << 20;
         constexpr size_t kMaxRecords = 1000000;
@@ -102,6 +111,19 @@ namespace p2p {
             return !s.empty() && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](char c) {
                 return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
             });
+        }
+        bool shardSelector(const std::string &s) {
+            return s == "*" || shardName(s) ||
+                   (s.size() > 1 && s.front() == '!' && shardName(s.substr(1)));
+        }
+        bool validShardSelection(const std::set<std::string> &selectors) {
+            const bool hasWildcard = selectors.count("*") != 0;
+            return hasWildcard || std::none_of(selectors.begin(), selectors.end(),
+                [](const std::string &s) { return s.size() > 1 && s.front() == '!'; });
+        }
+        bool shardSelected(const std::set<std::string> &selectors, const std::string &shard) {
+            if (selectors.count("*")) return selectors.count("!" + shard) == 0;
+            return selectors.count(shard) != 0;
         }
         bool packName(const std::string &s) {
             return s.size() == 70 && s.substr(0, 2) == "p-" && s.substr(66) == ".bin" && hexString(s.substr(2, 64), 64);
@@ -247,7 +269,8 @@ namespace p2p {
             auto j = json::parse(raw, nullptr, false);
             if (!j.is_object() || !j.contains("shards") || !j["shards"].is_array()) return p;
             MeshPolicy x; x.shards.clear();
-            for (const auto &v : j["shards"]) { if (!v.is_string()) return p; auto s = v.get<std::string>(); if (s != "*" && !shardName(s)) return p; x.shards.insert(s); }
+            for (const auto &v : j["shards"]) { if (!v.is_string()) return p; auto s = v.get<std::string>(); if (!shardSelector(s)) return p; x.shards.insert(s); }
+            if (!validShardSelection(x.shards)) return p;
             if (j.contains("mirror_media") && !j["mirror_media"].is_boolean()) return p;
             x.mirrorMedia = j.value("mirror_media", false);
 #if defined(__SWITCH__) || defined(__PS4__) || defined(__PS5__)
@@ -386,6 +409,31 @@ namespace p2p {
         out.card.name = std::string(m.dict_find_string_value("name")); out.card.desc = std::string(m.dict_find_string_value("desc"));
         out.card.seq = m.dict_find_int_value("seq", -1);
         if (out.card.seq < 0 || out.card.name.empty() || out.card.name.size() > 256 || out.card.desc.size() > 4096) return "bad list metadata";
+        const auto recordCountNode = m.dict_find("record_count");
+        const auto shardCountsNode = m.dict_find("shard_counts");
+        if (recordCountNode || shardCountsNode) {
+            auto shardCounts = m.dict_find_list("shard_counts");
+            if (!recordCountNode || !shardCounts || shardCounts.list_size() > kMaxSegments ||
+                recordCountNode.type() != lt::bdecode_node::int_t) return "bad signed record counts";
+            int64_t total = 0;
+            for (int i = 0; i < shardCounts.list_size(); ++i) {
+                auto item = shardCounts.list_at(i);
+                if (item.type() != lt::bdecode_node::dict_t) return "bad signed shard count";
+                auto shardNode = item.dict_find("s");
+                auto countNode = item.dict_find("n");
+                if (shardNode.type() != lt::bdecode_node::string_t ||
+                    countNode.type() != lt::bdecode_node::int_t) return "bad signed shard count";
+                const std::string shard(shardNode.string_value());
+                const int64_t count = countNode.int_value();
+                if (!shardName(shard) || count < 0 || count > static_cast<int64_t>(kMaxRecords) ||
+                    total > static_cast<int64_t>(kMaxRecords) - count ||
+                    !out.shardRecords.emplace(shard, count).second) return "bad signed shard count";
+                total += count;
+            }
+            if (recordCountNode.int_value() != total) return "signed record count mismatch";
+            out.card.totalRecords = static_cast<int>(total);
+            out.hasShardRecords = true;
+        }
         auto metaNode = m.dict_find("meta");
         auto metaItems = m.dict_find_list("meta");
         if (metaNode) {
@@ -431,8 +479,16 @@ namespace p2p {
             auto actual = fileSize(dir + "/" + d.path); d.present = actual >= 0;
             d.signedSize = b >= 0;
             d.bytes = b < 0 ? (actual < 0 ? static_cast<int64_t>(kMaxSegmentBytes) : actual) : b;
-            d.selected = p.shards.count("*") || p.shards.count(shard);
+            d.selected = shardSelected(p.shards, shard);
             out.files.push_back(d);
+        }
+        if (out.hasShardRecords) {
+            std::set<std::string> descriptorShards;
+            for (const auto &file : out.files) if (file.kind == "records") descriptorShards.insert(file.shard);
+            if (descriptorShards.size() != out.shardRecords.size()) return "signed shard counts disagree with record descriptors";
+            for (const auto &shard : descriptorShards)
+                if (out.shardRecords.find(shard) == out.shardRecords.end())
+                    return "signed shard count missing";
         }
         // Admission and availability are atomic per shard: never index an earlier
         // segment while a later update/tombstone in the same shard is absent.
@@ -445,6 +501,14 @@ namespace p2p {
             f.selected = admitted.count(f.shard) != 0;
             if (f.selected && !f.present) unavailable.insert(f.shard);
         }
+        if (out.hasShardRecords) {
+            // The signed count is exact for a complete shard. A partially downloaded
+            // shard contributes zero until every segment (including tombstones) arrives.
+            for (const auto &entry : out.shardRecords) {
+                if (admitted.count(entry.first) && !unavailable.count(entry.first))
+                    out.card.records += static_cast<int>(entry.second);
+            }
+        }
         for (int i = 0; packs && i < packs.list_size(); ++i) {
             auto s = packs.list_at(i); if (s.type() != lt::bdecode_node::dict_t) return "bad pack entry";
             std::string f(s.dict_find_string_value("f")), h(s.dict_find_string_value("h")), k(s.dict_find_string_value("k"));
@@ -454,12 +518,13 @@ namespace p2p {
             media[f] = d; out.files.push_back(d);
         }
         if (!loadRecords) {
-            // The manifest is signed and supplies a bounded record count per segment.
-            // Keep a lightweight total for the list card without loading record payloads.
-            // The exact live count is resolved by a search/read when it is needed.
-            for (const auto &d : out.files) {
-                if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
-                    out.card.records += static_cast<int>(std::min<int64_t>(d.records, std::numeric_limits<int>::max() - out.card.records));
+            // New manifests carry exact live counts; older ones can only expose a
+            // signed line-count upper bound without reading the full append history.
+            if (!out.hasShardRecords) {
+                for (const auto &d : out.files) {
+                    if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
+                        out.card.records += static_cast<int>(std::min<int64_t>(d.records, std::numeric_limits<int>::max() - out.card.records));
+                }
             }
             return "";
         }
@@ -493,12 +558,12 @@ namespace p2p {
                 else if (retainRecords) records.erase(removed);
                 return "";
             }
-            for (auto item : {std::make_pair("description", &r.descriptionRef),
-                              std::make_pair("poster", &r.posterRef)}) {
-                const auto &ref = *item.second;
+            const auto mediaRefs = mediaRefFields(r);
+            for (const auto &item : mediaRefs) {
+                const auto &ref = *item.ref;
                 if (ref.empty()) continue;
                 auto f = media.find(ref.pack);
-                if (f == media.end() || f->second.kind != item.first ||
+                if (f == media.end() || f->second.kind != item.kind ||
                     ref.offset > f->second.bytes - ref.length) return "media reference outside signed pack";
             }
             r.lists.insert(out.card.pubkey);
@@ -508,6 +573,7 @@ namespace p2p {
                 // live row without retaining a catalog-wide MeshRecord index.
                 if (!seen.insert(r.ih).second) return "";
                 ++liveRecords;
+                ++out.observedShardRecords[r.shard];
                 if (recordVisitor) recordVisitor(r);
                 return "";
             }
@@ -591,15 +657,25 @@ namespace p2p {
         }
         if (retainRecords) {
             for (auto &r : records) out.records.push_back(std::move(r.second));
-            out.card.records = static_cast<int>(out.records.size());
+            if (!out.hasShardRecords) out.card.records = static_cast<int>(out.records.size());
         } else if (visitLatest) {
             out.card.records = static_cast<int>(std::min<size_t>(
                 liveRecords, static_cast<size_t>(std::numeric_limits<int>::max())));
-        } else {
-            // Lightweight manifest-only reads expose a signed upper-bound (line count,
-            // including tombstones). Callers needing a live total use visitor-only mode.
+            if (!out.hasShardRecords) {
+                const bool completeCatalog = std::all_of(out.files.begin(), out.files.end(),
+                    [](const MeshFile &file) {
+                        return file.kind != "records" || (file.selected && file.present);
+                    });
+                // An older signed manifest has no global live-count summary.
+                // If this node has every shard, the validation scan above can safely
+                // supply the exact total without keeping a persistent catalog index.
+                if (completeCatalog) out.card.totalRecords = out.card.records;
+            }
+        } else if (!out.hasShardRecords) {
+            // Older manifests have no signed live-record summary. Keep the local
+            // fallback bounded to fully present selected shards.
             for (const auto &d : out.files) {
-                if (d.kind == "records" && d.selected)
+                if (d.kind == "records" && d.selected && d.present && !unavailable.count(d.shard))
                     out.card.records += static_cast<int>(std::min<int64_t>(d.records,
                         std::numeric_limits<int>::max() - out.card.records));
             }
@@ -867,6 +943,7 @@ namespace p2p {
         const auto dir = listDir(pubkey); mkdir(dir.c_str(), 0777); mkdir((dir + "/records").c_str(), 0777); mkdir((dir + "/media").c_str(), 0777); makeDirs(m_dir, pubkey);
         lt::entry e(lt::entry::dictionary_t); e["v"] = 1; e["name"] = name; e["desc"] = desc;
         e["pk"] = std::string(pk.bytes.data(), 32); e["seq"] = 0; e["segs"] = lt::entry::list_type(); e["packs"] = lt::entry::list_type();
+        e["record_count"] = 0; e["shard_counts"] = lt::entry::list_type();
         if (meta) e["meta"] = lt::entry::list_type();
         if (!writeFile(dir + "/manifest.ben", encodeSigned(e, pk, sk))) return "cannot write the manifest";
         Loaded l; auto err = read(dir, l); if (!err.empty()) return err;
@@ -1063,9 +1140,10 @@ namespace p2p {
             std::map<std::string, MeshMediaRef> dedup;
             std::string lastName, lastPack;
             for (auto r : old.records) {
-                for (auto item : {std::make_pair("description", &r.descriptionRef), std::make_pair("poster", &r.posterRef)}) {
-                    auto &ref = *item.second; if (ref.empty()) continue;
-                    const std::string key = std::string(item.first) + "\n" + ref.sha256 + "\n" + ref.type;
+                const auto mediaRefs = mediaRefFields(r);
+                for (const auto &item : mediaRefs) {
+                    auto &ref = *item.ref; if (ref.empty()) continue;
+                    const std::string key = std::string(item.kind) + "\n" + ref.sha256 + "\n" + ref.type;
                     auto reused = dedup.find(key);
                     if (reused != dedup.end()) { ref = reused->second; continue; }
                     if (lastName != ref.pack) {
@@ -1074,11 +1152,11 @@ namespace p2p {
                         lastName = ref.pack;
                     }
                     auto slice = lastPack.substr(static_cast<size_t>(ref.offset), static_cast<size_t>(ref.length));
-                    if (hashHex(slice) != ref.sha256 || !validMedia(item.first, ref.type, slice)) return "snapshot media hash mismatch";
-                    auto &name = active[item.first]; auto n = name.empty() ? -1 : fileSize(staging + "/" + name);
+                    if (hashHex(slice) != ref.sha256 || !validMedia(item.kind, ref.type, slice)) return "snapshot media hash mismatch";
+                    auto &name = active[item.kind]; auto n = name.empty() ? -1 : fileSize(staging + "/" + name);
                     if (n < 0 || n + ref.length > static_cast<int64_t>(kMaxPackBytes)) {
                         auto random = lt::dht::ed25519_create_seed(); name = "p-" + hex(random.data(), random.size()) + ".bin"; n = 0;
-                        if (!immutableFile(staging + "/" + name + ".kind", item.first, tx) || !immutableFile(staging + "/" + name, "", tx)) return "cannot stage snapshot pack";
+                        if (!immutableFile(staging + "/" + name + ".kind", item.kind, tx) || !immutableFile(staging + "/" + name, "", tx)) return "cannot stage snapshot pack";
                     }
                     FILE *f = std::fopen((staging + "/" + name).c_str(), "ab"); if (!f) return "cannot append snapshot pack";
                     bool ok = std::fwrite(slice.data(), 1, slice.size(), f) == slice.size(); ok = std::fclose(f) == 0 && ok;
@@ -1106,15 +1184,16 @@ namespace p2p {
             std::istringstream lines(t.second); std::string line;
             while (std::getline(lines, line)) {
                 MeshRecord r; std::string del; err = parseRecord(json::parse(line, nullptr, false), r, del); if (!err.empty()) return err;
-                for (auto item : {std::make_pair("description", &r.descriptionRef), std::make_pair("poster", &r.posterRef)}) {
-                    const auto &ref = *item.second; if (ref.empty()) continue;
-                    if (packKinds.count(ref.pack) && packKinds[ref.pack] != item.first) return "mixed media pack kinds";
-                    referenced.insert(ref.pack); packKinds[ref.pack] = item.first;
+                const auto mediaRefs = mediaRefFields(r);
+                for (const auto &item : mediaRefs) {
+                    const auto &ref = *item.ref; if (ref.empty()) continue;
+                    if (packKinds.count(ref.pack) && packKinds[ref.pack] != item.kind) return "mixed media pack kinds";
+                    referenced.insert(ref.pack); packKinds[ref.pack] = item.kind;
                     std::string pack;
                     auto source = fileSize(dir + "/media/" + ref.pack) >= 0 ? dir + "/media/" + ref.pack : staging + "/" + ref.pack;
                     if (!readFile(source, pack, kMaxPackBytes) || ref.offset > static_cast<int64_t>(pack.size())-ref.length) return "missing media referenced by record";
                     auto slice = pack.substr(static_cast<size_t>(ref.offset), static_cast<size_t>(ref.length));
-                    if (hashHex(slice) != ref.sha256 || !validMedia(item.first, ref.type, slice)) return "invalid media referenced by record";
+                    if (hashHex(slice) != ref.sha256 || !validMedia(item.kind, ref.type, slice)) return "invalid media referenced by record";
                 }
             }
         }
@@ -1157,11 +1236,32 @@ namespace p2p {
                 s["n"] = static_cast<int64_t>(std::count(text.begin(), text.end(), '\n')); segs.push_back(s);
             }
         }
+        // Counts describe the next version, not the previous manifest inherited by e.
+        e.dict().erase("record_count");
+        e.dict().erase("shard_counts");
         e["seq"] = old.card.seq + 1;
         if (snapshot) e["snapshot"] = old.card.seq;
         auto candidate = encodeSigned(e, pk, sk);
         Loaded next; err = read(dir, next, &candidate, nullptr, true, false, {}, {}, 0, [](const MeshRecord &) {}); if (!err.empty()) return err;
         for (const auto &f : next.files) if (f.kind == "records" && !f.selected) return "record disk budget exceeded";
+        // Publishing already verifies and scans every live record. Persist its bounded
+        // per-shard totals in the signed manifest so subscribers can report exact
+        // catalog totals and count complete selected shards without rebuilding an index.
+        for (const auto &f : next.files) if (f.kind == "records")
+            next.observedShardRecords.emplace(f.shard, 0);
+        lt::entry::list_type shardCounts;
+        for (const auto &entry : next.observedShardRecords) {
+            lt::entry item(lt::entry::dictionary_t);
+            item["s"] = entry.first;
+            item["n"] = entry.second;
+            shardCounts.push_back(std::move(item));
+        }
+        e["record_count"] = next.card.records;
+        e["shard_counts"] = std::move(shardCounts);
+        candidate = encodeSigned(e, pk, sk);
+        next.card.totalRecords = next.card.records;
+        next.hasShardRecords = true;
+        next.shardRecords = next.observedShardRecords;
         auto p = policy(pubkey); int64_t mediaBytes = 0;
         for (const auto &f : next.files) if (f.kind != "records") mediaBytes += f.bytes;
         if (mediaBytes > p.mediaBytes) return "media disk budget exceeded";
@@ -1257,7 +1357,8 @@ namespace p2p {
 #endif
         MeshList l; const bool have = list(pk, l);
         if (p.shards.size() > kMaxSegments) return "too many shards";
-        for (const auto &s : p.shards) if (s != "*" && !shardName(s)) return "bad shard";
+        for (const auto &s : p.shards) if (!shardSelector(s)) return "bad shard";
+        if (!validShardSelection(p.shards)) return "shard exclusions require the all-shards selector";
         for (auto b : {p.recordBytes, p.mediaBytes, p.cacheBytes}) if (b < 0 || b > kMaxBudget) return "bad disk budget";
         Loaded next; auto err = have ? read(listDir(pk), next, nullptr, &p, true, false) : std::string(); if (!err.empty()) return err;
         if (l.own) {
@@ -1291,7 +1392,20 @@ namespace p2p {
         // Keep the prior bytes for rollback if a signed segment is semantically invalid.
         std::string previous; bool had = readFile(dest, previous, f->kind == "records" ? kMaxSegmentBytes : kMaxPackBytes);
         if (!writeFile(dest, bytes)) return "cannot install file";
-        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, false);
+        MeshList held;
+        bool countLegacyCatalog = list(pk, held) && held.totalRecords < 0;
+        if (countLegacyCatalog) {
+            const auto updatedPlan = plan(pk);
+            countLegacyCatalog = std::all_of(updatedPlan.begin(), updatedPlan.end(),
+                [&](const MeshFile &file) {
+                    return file.kind != "records" ||
+                           (file.selected && (file.present || file.path == path));
+                });
+        }
+        std::function<void(const MeshRecord &)> countVisitor;
+        if (countLegacyCatalog) countVisitor = [](const MeshRecord &) {};
+        Loaded next; auto err = read(listDir(pk), next, nullptr, nullptr, true, false,
+                                    {}, {}, 0, countVisitor);
         if (!err.empty()) { if (had) writeFile(dest, previous); else std::remove(dest.c_str()); return err; }
         { std::lock_guard<std::mutex> lock(m_mutex); m_lists[pk] = std::move(next); ; }
         return "";

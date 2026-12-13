@@ -106,7 +106,7 @@ def parser():
                          help="JSON-профиль (по умолчанию: встроенный)")
         cmd.add_argument("--work-dir", type=Path, help="папка для подготовленных файлов, отчётов и ключей")
         if action in {"prepare", "inventory"}:
-            cmd.add_argument("--local-dir", type=Path, help="папка со снимками; без скачивания")
+            cmd.add_argument("--local-dir", type=Path, help="каталог кэша: локальный файл или загрузка по URL при отсутствии")
             fields = cmd.add_mutually_exclusive_group()
             fields.add_argument("--keep", metavar="A,B", help="оставить только эти поля (+ ih,title,shard)")
             fields.add_argument("--drop", metavar="A,B", help="убрать эти поля из белого списка профиля")
@@ -145,16 +145,21 @@ def selected_fields(pub, keep, drop):
 
 
 def local_file(directory, sid):
+    directory = Path(directory).expanduser().resolve()
     if sid == 'rutracker':
         options = sorted(p for p in directory.glob('rutracker*')
                          if p.is_file() and p.name.endswith(('.xml', '.xml.xz')))
         if len(options) != 1:
-            raise ValueError('В --local-dir нужен ровно один rutracker*.xml или rutracker*.xml.xz.')
+            raise ValueError(
+                'В --local-dir нужен ровно один rutracker*.xml или rutracker*.xml.xz; '
+                'автоматическая загрузка RuTracker не настроена.'
+            )
         return options[0]
-    path = directory / {'rutor': 'rutor.ls', 'torrents-csv-data': 'torrents.csv'}[sid]
-    if not path.is_file():
-        raise ValueError(f'Нет локального файла: {path}. Сеть не используется.')
-    return path
+    names = {'rutor': 'rutor.ls', 'torrents-csv-data': 'torrents.csv'}
+    try:
+        return directory / names[sid]
+    except KeyError as exc:
+        raise ValueError(f'Неизвестный локальный источник: {sid}') from exc
 
 
 def load(path):
@@ -239,9 +244,29 @@ def build_work_profile(sid, folder, profile, args, local_source_ids=None):
         if (args.local_dir and source_id in {"rutor", "torrents-csv-data", "rutracker"}
                 and source.get("enabled", True) is True
                 and (local_source_ids is None or source_id in local_source_ids)):
-            source["path"] = str(local_file(args.local_dir.expanduser().resolve(), source_id))
-        elif source_id == "rutracker" and not source.get("path") and sid is not None:
-            raise ValueError("Для RuTracker задай --local-dir или path в профиле.")
+            cache_dir = args.local_dir.expanduser().resolve()
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cached_path = local_file(cache_dir, source_id)
+            if cached_path.is_file():
+                # A cached snapshot always wins over a configured remote URL.
+                source["path"] = str(cached_path)
+                source.pop("download_path", None)
+            else:
+                if source_id == "rutracker":
+                    # RuTracker snapshots are operator-supplied; this adapter has no remote URL.
+                    raise ValueError(
+                        f"В --local-dir не найден {cached_path.name}; "
+                        "автоматическая загрузка RuTracker не настроена."
+                    )
+                if not source.get("url") or source.get("remote_enabled") is not True:
+                    raise ValueError(
+                        f"В --local-dir не найден {cached_path.name}, "
+                        f"а удалённая загрузка для {source_id} не включена в профиле."
+                    )
+                # --local-dir is a persistent source cache: fetch missing snapshots there.
+                source.pop("path", None)
+                source.pop("repo", None)
+                source["download_path"] = str(cached_path)
         for key in ("path", "repo"):
             if source.get(key):
                 raw = str(source[key]).strip()

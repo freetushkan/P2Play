@@ -412,6 +412,8 @@ settings in its `settings.json`:
 remain available. Restart the daemon after changing either setting. For normal
 Internet-connected nodes, leave both settings false.
 
+CI follows the same isolation boundary. API-only test daemons set both DisableDHT and DisableMeshDirectory, with LSD and UPnP disabled. Tests that exercise real MediaMesh discovery may keep the directory swarm enabled, but must bootstrap DHT only through the other daemons created by that test run, with AllowPrivateDhtNodes enabled and EnableLPD and UPnP disabled. They must never inherit the public bootstrap list. Protocol-only BEP 10 tests instead disable DHT and LSD and connect raw test peers directly over loopback.
+
 ## 9. Current implementation boundaries
 
 This document describes the existing P2Play profile, including its current limitations:
